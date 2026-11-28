@@ -5430,6 +5430,56 @@ export async function fetchVoiceInputSettings(): Promise<{ enabled: boolean; ter
   }
 }
 
+/** 言い換え表の文字の上限（行の上限 300 × 1行の長さに余裕を見た値） */
+export const VOICE_TERMS_TEXT_MAX = 30_000
+
+/**
+ * 設定画面の「音声入力の言い換え表」が読む値（2026-11-28）。行が無い時は value '' と updatedAt null。
+ * 読めない時は例外（画面は「読み込めませんでした」を出し、保存させない）
+ */
+export async function fetchVoiceTermsRow(): Promise<{ value: string; updatedAt: string | null }> {
+  const sb = await getClient()
+  const res = (await sb
+    .from('app_settings')
+    .select('value,updated_at')
+    .eq('key', 'voice_terms')
+    .limit(1)
+    .maybeSingle()) as Res<unknown>
+  if (res.error !== null) throw readError(res)
+  const r = asRecord(res.data)
+  if (r === null) return { value: '', updatedAt: null }
+  return { value: typeof r.value === 'string' ? r.value : '', updatedAt: str(r.updated_at) }
+}
+
+/**
+ * 言い換え表を保存する（事務・管理者の画面から・2026-11-28）。app_settings はアプリから書けない（F40）ので、
+ * voice_terms の1つだけを書く関数 voice_terms_save（0068・事務所と管理者だけ）を呼ぶ。
+ * 読んだ時の updatedAt と今の値が同じ時だけ書く（ほかの端末が先に保存していたら断り、上書きしない）
+ */
+export async function saveVoiceTerms(
+  value: string,
+  prevUpdatedAt: string | null,
+): Promise<{ value: string; updatedAt: string | null }> {
+  assertBuildCurrent()
+  if (typeof value !== 'string' || value.length > VOICE_TERMS_TEXT_MAX)
+    throw new DbError('server', '言い換え表が長すぎます。行を減らしてください。')
+  const sb = await getClient()
+  const res = (await sb.rpc('voice_terms_save', { p_value: value, p_prev: prevUpdatedAt })) as Res<unknown>
+  if (res.error !== null) {
+    const code = errCode(res)
+    if (code === 'PGRST202' || code === '42883')
+      throw new DbError('server', 'まだ言い換え表を保存できません（サーバーの準備がまだです）。読む・試すはできます。')
+    if (code === '42501') throw new DbError('forbidden', '言い換え表を直せるのは事務所・管理者のログインだけです。')
+    throw writeError(res)
+  }
+  const r = asRecord(res.data)
+  if (r === null || r.result !== 'ok') throw new DbError('server', VOICE_TERMS_CONFLICT)
+  return { value: typeof r.value === 'string' ? r.value : value, updatedAt: str(r.updated_at) }
+}
+
+const VOICE_TERMS_CONFLICT =
+  'ほかの端末で言い換え表が先に保存されていました。上書きしていません。「読み直す」を押して、もう一度直してください。'
+
 async function readAppSetting(key: string): Promise<string | null> {
   const sb = await getClient()
   const res = (await sb

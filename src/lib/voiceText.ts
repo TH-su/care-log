@@ -46,28 +46,54 @@ const JA = '\\u3000-\\u303f\\u3040-\\u30ff\\u3400-\\u9fff\\uff00-\\uffef'
 const SPACE_BETWEEN_JA = new RegExp(`([${JA}])[ \\u3000]+(?=[${JA}])`, 'g')
 const SPACE_AROUND_MARK = /[ 　]*([。、\n])[ 　]*/g
 
+/** 言い換え表の1行の読めなかった理由（設定画面で行の番号と一緒に出す） */
+export interface VoiceTermProblem {
+  /** 1 から数えた行の番号 */
+  readonly line: number
+  readonly reason: string
+}
+
 /**
- * 言い換え表の文字（1行に「認識で出る語=記録の語」）を読む。
- * 崩れた行（= が無い・片側が空・長すぎる・改行や制御文字）は飛ばし、上限を超えた分は捨てる。
- * 同じ「認識で出る語」は後の行が勝つ。
+ * 言い換え表の文字（1行に「認識で出る語=記録の語」）を読み、読めなかった行とその理由も返す。
+ * 空の行は飛ばす（理由は出さない）。同じ「認識で出る語」は後の行が勝ち、前の行に理由を付ける。
+ * 上限を超えた行は読まない。
  */
-export function parseVoiceTerms(raw: string | null | undefined): VoiceTerm[] {
-  if (typeof raw !== 'string' || raw.trim() === '') return []
-  const map = new Map<string, string>()
-  for (const line of raw.split(/\r?\n/)) {
-    const i = line.indexOf('=')
-    if (i <= 0) continue
-    const from = line.slice(0, i).trim()
-    const to = line.slice(i + 1).trim()
-    if (from === '' || to === '') continue
-    if (from.length > VOICE_TERM_LEN_MAX || to.length > VOICE_TERM_LEN_MAX) continue
+export function checkVoiceTerms(raw: string | null | undefined): { terms: VoiceTerm[]; problems: VoiceTermProblem[] } {
+  const problems: VoiceTermProblem[] = []
+  if (typeof raw !== 'string' || raw.trim() === '') return { terms: [], problems }
+  const map = new Map<string, { to: string; line: number }>()
+  const lines = raw.split(/\r?\n/)
+  lines.forEach((text, i) => {
+    const line = i + 1
+    if (text.trim() === '') return
+    const eq = text.search(/[=＝]/)
+    if (eq < 0) return void problems.push({ line, reason: '「=」がありません（「認識の語=記録の語」の形で書きます）' })
+    const from = text.slice(0, eq).trim()
+    const to = text.slice(eq + 1).trim()
+    if (from === '') return void problems.push({ line, reason: '「=」の左（認識で出る語）が空です' })
+    if (to === '') return void problems.push({ line, reason: '「=」の右（記録で使う語）が空です' })
+    if (from.length > VOICE_TERM_LEN_MAX || to.length > VOICE_TERM_LEN_MAX)
+      return void problems.push({ line, reason: `語が長すぎます（${VOICE_TERM_LEN_MAX}字まで）` })
     // eslint-disable-next-line no-control-regex
-    if (/[\u0000-\u001f\u007f=]/.test(from) || /[\u0000-\u001f\u007f]/.test(to)) continue
-    map.delete(from) // 後の行を後ろへ（並びの順を後勝ちにそろえる）
-    map.set(from, to)
-    if (map.size > VOICE_TERMS_MAX) map.delete(map.keys().next().value as string)
-  }
-  return [...map].map(([from, to]) => ({ from, to }))
+    if (/[\u0000-\u001f\u007f]/.test(from + to) || /[=＝]/.test(to))
+      return void problems.push({ line, reason: '使えない文字（「=」の2つ目・制御文字）があります' })
+    if (from === to) return void problems.push({ line, reason: '左右が同じ語です（言い換えになりません）' })
+    const prev = map.get(from)
+    if (prev !== undefined) {
+      problems.push({ line: prev.line, reason: `同じ語が ${line} 行目にもあります（後の行を使います）` })
+      map.delete(from)
+    } else if (map.size >= VOICE_TERMS_MAX) {
+      return void problems.push({ line, reason: `${VOICE_TERMS_MAX}件を超えたので読みません` })
+    }
+    map.set(from, { to, line })
+  })
+  problems.sort((a, b) => a.line - b.line)
+  return { terms: [...map].map(([from, v]) => ({ from, to: v.to })), problems }
+}
+
+/** 言い換え表の文字を読む（崩れた行は飛ばす。理由が要る時は checkVoiceTerms） */
+export function parseVoiceTerms(raw: string | null | undefined): VoiceTerm[] {
+  return checkVoiceTerms(raw).terms
 }
 
 /** 既定の表と施設の表を合わせる（同じ語は施設の表が勝つ） */
