@@ -43,11 +43,14 @@ import {
   deleteNote,
   isNoteRpcMissing,
   noteDeleted,
+  fetchVoiceInputSettings,
 } from '../lib/db'
 import { reporterLabel } from '../lib/reporterName'
 import { addDays, fmtDayLabel, fmtTimeHM, todayIso } from '../lib/format'
 import { fmtRecordTime, noteIsNextMorning, noteTimeFor } from '../lib/nextMorning'
 import { appendPhrase, NOTE_PHRASE_CATEGORIES, PHRASE_BLANK } from '../lib/notePhrases'
+import { insertDictation } from '../lib/voiceText'
+import { VoiceInputButton } from '../components/VoiceInputButton'
 import {
   adoptDraftRows,
   DRAFT_TAB_ID,
@@ -732,6 +735,54 @@ export function NoteFormPage() {
     if (vanishes) setBodySel({ start: prev.length, end: prev.length })
   }, [phraseUndo, update])
 
+  /**
+   * 音声入力の確定した文を、本文のカーソルの位置へ入れる（2026-11-28）。
+   * 確定は描画を待たずに続けて届くことがあるので、最後に入れた本文とカーソルを voiceLast に同期で持ち、
+   * 描画がまだ追いついていない間はそこへ続けて入れる（古い本文から作り直して前の文を消さない）。
+   * 描画が追いついた後は本文欄のカーソル（本文欄から離れても残っている selectionStart）を使う。
+   * 手入力と同じく定型句の「1つ戻す」は使えなくする（戻すと話した分まで消えるため）
+   */
+  const voiceLast = useRef<{ base: string; body: string; caret: number } | null>(null)
+  const formBodyNow = useRef(form.body)
+  formBodyNow.current = form.body
+  const insertVoice = useCallback(
+    (text: string) => {
+      const el = bodyRef.current
+      const pending = voiceLast.current
+      let cur: string
+      let s: number
+      let e: number
+      if (pending !== null && formBodyNow.current === pending.base && pending.base !== pending.body) {
+        // まだ描画されていない前の文がある（描画が追いつくと formBodyNow が入れた後の本文になる。その後に手で打っても base とは違う）
+        cur = pending.body
+        s = pending.caret
+        e = pending.caret
+      } else {
+        cur = formBodyNow.current
+        const live = el !== null && el.value === cur
+        s = live ? el.selectionStart : cur.length
+        e = live ? el.selectionEnd : cur.length
+      }
+      const next = insertDictation(cur, s, e, text)
+      voiceLast.current = { base: formBodyNow.current, body: next.body, caret: next.caret }
+      setPhraseUndo((p) => (p.length === 0 ? p : []))
+      update({ body: next.body }, 'body')
+      setTouched(true)
+      // カーソルだけを入れた文の後ろへ動かす（本文欄へフォーカスは移さない＝iPad でキーボードを開かない）
+      requestAnimationFrame(() => {
+        const t = bodyRef.current
+        if (t && t.value === next.body) {
+          try {
+            t.setSelectionRange(next.caret, next.caret)
+          } catch {
+            // 位置を置けなくても文は入っている
+          }
+        }
+      })
+    },
+    [update],
+  )
+
   // 本文を書き換えた描画の後に、選択範囲（最初の「＿」か末尾）を置く。
   // bodySel はフォーカスを移す時（「＿」のある文・最後の1つを戻した時）だけ設定される
   useEffect(() => {
@@ -1342,6 +1393,7 @@ export function NoteFormPage() {
                 <p id={ids.bodyHint} className="mt-1 text-sm text-ink2">
                   引き継ぎたい事実と、次に必要な対応を書きます。
                 </p>
+                <VoiceInputButton onText={insertVoice} disabled={inputsDisabled} targetLabel="本文" loadSettings={fetchVoiceInputSettings} />
                 {fieldError('body')}
               </div>
 
