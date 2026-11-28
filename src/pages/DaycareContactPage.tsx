@@ -51,6 +51,7 @@ import {
   fetchDaycareVitalUnmeasured,
   fetchDaycareVitalsLive,
   fetchMyRole,
+  fetchVoiceInputSettings,
   fetchResidentTargets,
   fetchTrainingSessions,
   getAppSetting,
@@ -110,6 +111,7 @@ import { useVitalLimits } from '../hooks/useVitalLimits'
 import { VitalLimitsFailedNote } from '../components/VitalLimitsFailedNote'
 import { RecorderBar } from '../components/RecorderBar'
 import { registerUnsaved } from '../lib/leaveGuard'
+import { onceVoiceLoader, VoiceInsertButton } from '../components/VoiceInsertButton'
 import { ConfirmDialog, ErrorBlock, LoadingBlock, ModalShell } from '../components/ui'
 import { ContactSheetView, DaycareContactPrint, useContactSheetOverflow } from '../components/print/DaycareContactSheet'
 import type { DaycareContactPrintHandle } from '../components/print/DaycareContactSheet'
@@ -404,6 +406,9 @@ export function DaycareContactPage({ staff = undefined, actorId = null }: Daycar
       if (reloadTimer.current !== null) window.clearTimeout(reloadTimer.current)
     }
   }, [load])
+
+  // 音声入力の旗と言い換え表は、この画面で1回だけ読む（欄ごとに読みに行かない）
+  const voiceLoad = useMemo(() => onceVoiceLoader(fetchVoiceInputSettings), [])
 
   // ── 一覧と紙面 ──
   const board = useMemo(
@@ -852,6 +857,15 @@ export function DaycareContactPage({ staff = undefined, actorId = null }: Daycar
           onChange={(e) => onInput(key, e.target.value)}
           className="block w-full rounded border border-border-strong bg-surface p-2 text-base text-ink disabled:bg-surface2 disabled:text-ink3"
           aria-describedby={`${id}-count`}
+        />
+        <VoiceInsertButton
+          targetId={id}
+          value={value}
+          onChange={(v) => onInput(key, v)}
+          disabled={!notesWritable || busy}
+          targetLabel={labelledName !== null ? `${labelledName}さんの${label}` : label}
+          loadSettings={voiceLoad}
+          maxLength={max}
         />
         <div className="flex flex-wrap items-center gap-gap">
           <span id={`${id}-count`} className="text-sm text-ink2">
