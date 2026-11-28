@@ -51,6 +51,7 @@ import {
   fetchDaycareVitalUnmeasured,
   fetchDaycareVitalsLive,
   fetchMyRole,
+  fetchVoiceInputSettings,
   fetchResidentTargets,
   fetchTrainingSessions,
   getAppSetting,
@@ -110,6 +111,8 @@ import { useVitalLimits } from '../hooks/useVitalLimits'
 import { VitalLimitsFailedNote } from '../components/VitalLimitsFailedNote'
 import { RecorderBar } from '../components/RecorderBar'
 import { registerUnsaved } from '../lib/leaveGuard'
+import { onceVoiceLoader, VoiceInsertButton } from '../components/VoiceInsertButton'
+import { VOICE_LIVE_MSG, voiceActiveNow } from '../components/VoiceInputButton'
 import { ConfirmDialog, ErrorBlock, LoadingBlock, ModalShell } from '../components/ui'
 import { ContactSheetView, DaycareContactPrint, useContactSheetOverflow } from '../components/print/DaycareContactSheet'
 import type { DaycareContactPrintHandle } from '../components/print/DaycareContactSheet'
@@ -405,6 +408,9 @@ export function DaycareContactPage({ staff = undefined, actorId = null }: Daycar
     }
   }, [load])
 
+  // 音声入力の旗と言い換え表は、この画面で1回だけ読む（欄ごとに読みに行かない）
+  const voiceLoad = useMemo(() => onceVoiceLoader(fetchVoiceInputSettings), [])
+
   // ── 一覧と紙面 ──
   const board = useMemo(
     () =>
@@ -589,6 +595,10 @@ export function DaycareContactPage({ staff = undefined, actorId = null }: Daycar
   /** 欄を保存する（変えた欄だけ）。送り先（日・人・欄）は押した時のもので固定する。基準は入れ始めた時の保存の行 */
   const save = async (key: FieldKey) => {
     if (data === null || saving.has(key)) return
+    if (voiceActiveNow()) {
+      setMsg(key, { tone: 'warn', text: VOICE_LIVE_MSG })
+      return
+    }
     if (actorId === null) {
       setMsg(key, { tone: 'warn', text: MSG_NO_RECORDER })
       return
@@ -852,6 +862,15 @@ export function DaycareContactPage({ staff = undefined, actorId = null }: Daycar
           onChange={(e) => onInput(key, e.target.value)}
           className="block w-full rounded border border-border-strong bg-surface p-2 text-base text-ink disabled:bg-surface2 disabled:text-ink3"
           aria-describedby={`${id}-count`}
+        />
+        <VoiceInsertButton
+          targetId={id}
+          value={value}
+          onChange={(v) => onInput(key, v)}
+          disabled={!notesWritable || busy}
+          targetLabel={labelledName !== null ? `${labelledName}さんの${label}` : label}
+          loadSettings={voiceLoad}
+          maxLength={max}
         />
         <div className="flex flex-wrap items-center gap-gap">
           <span id={`${id}-count`} className="text-sm text-ink2">

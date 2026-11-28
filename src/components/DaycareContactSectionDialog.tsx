@@ -10,7 +10,7 @@
 //   4欄の列が無い DB（0064 未適用）は書けない。止める時は隠さずに押せなくして理由の文
 // ・保存していない文があるまま閉じる時は確かめる。開いている間は離れる前の確かめ（registerUnsaved）を効かせる
 // ・端末に何も残さない（localStorage を使わない）。氏名・記録を console に出さない。押す所は 44px 以上・画面の文字は 15px 以上
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import {
   DbError,
   FORBIDDEN_REASON,
@@ -18,6 +18,7 @@ import {
   cachedMyRole,
   contactSectionsReady,
   fetchMyRole,
+  fetchVoiceInputSettings,
   getKindInputGate,
   kindBlockedMessage,
   saveDaycareContactField,
@@ -38,6 +39,8 @@ import type { ContactSectionField, DaycareContactNote } from '../lib/daycareCont
 import { registerUnsaved } from '../lib/leaveGuard'
 import { fmtDayLabel } from '../lib/format'
 import { ModalShell } from './ui'
+import { onceVoiceLoader, VoiceInsertButton } from './VoiceInsertButton'
+import { VOICE_LIVE_MSG, voiceActiveNow } from './VoiceInputButton'
 import type { DaycareContactNotesState } from '../hooks/useDaycareContactNotes'
 import { MSG_CONTACT_ENTRY_SECTIONS } from '../hooks/useDaycareContactNotes'
 
@@ -171,6 +174,8 @@ function SectionDialogBody({ residentId, name, day, today, fields, actorId, cont
                     : MSG_GATE_UNKNOWN
               : null
   const inputsOn = phase === 'ready' && blocked === null && gate !== null && !saving
+  // 音声入力の旗と言い換え表は、この窓で1回だけ読む（欄ごとに読みに行かない）
+  const voiceLoad = useMemo(() => onceVoiceLoader(fetchVoiceInputSettings), [])
   const canSave = inputsOn && actorId !== null && dirtyFields.length > 0
 
   const setMsg = (f: ContactSectionField, m: FieldMsg | null) =>
@@ -189,6 +194,10 @@ function SectionDialogBody({ residentId, name, day, today, fields, actorId, cont
   /** 変えた欄だけを1つずつ送る（送り先＝人・日は開いた時のもので固定） */
   const save = async () => {
     if (!canSave || actorId === null) return
+    if (voiceActiveNow()) {
+      for (const f of dirtyFields) setMsg(f, { tone: 'warn', text: VOICE_LIVE_MSG })
+      return
+    }
     setSaving(true)
     /** この回の保存で返ってきた最後の行（行の無い方に2欄を書く時、2欄目を足し直さずにこの行を直す） */
     let latest: DaycareContactNote | null = null
@@ -322,6 +331,15 @@ function SectionDialogBody({ residentId, name, day, today, fields, actorId, cont
                     onChange={(e) => onInput(f, e.target.value)}
                     className="block w-full rounded border border-border-strong bg-surface p-2 text-base text-ink disabled:bg-surface2 disabled:text-ink3"
                     aria-describedby={`${id}-count`}
+                  />
+                  <VoiceInsertButton
+                    targetId={id}
+                    value={value}
+                    onChange={(v) => onInput(f, v)}
+                    disabled={!inputsOn}
+                    targetLabel={CONTACT_SECTION_LABEL[f]}
+                    loadSettings={voiceLoad}
+                    maxLength={CONTACT_SECTION_MAX}
                   />
                   <div className="flex flex-wrap items-center gap-gap">
                     <span id={`${id}-count`} className="text-sm text-ink2">

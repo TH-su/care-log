@@ -224,8 +224,8 @@ if (VT === null) {
     it('申送の本文へ入れる側は、描画の前に続けて届いた確定を前の文の後ろへ入れる（古い本文から作り直さない）', async () => {
       const { readFile } = await import('node:fs/promises')
       const src = await readFile(new URL('../src/pages/NoteFormPage.tsx', import.meta.url), 'utf8')
-      assert.match(src, /formBodyNow\.current === pending\.base && pending\.base !== pending\.body/)
-      assert.match(src, /voiceLast\.current = \{ base: formBodyNow\.current, body: next\.body, caret: next\.caret \}/)
+      assert.match(src, /formBodyNow\.current === pending\.base && pending\.base !== pending\.body && Date\.now\(\) - pending\.at < VOICE_PENDING_MS/)
+      assert.match(src, /voiceLast\.current = \{ base: formBodyNow\.current, body: next\.body, caret: next\.caret, at: Date\.now\(\) \}/)
     })
 
     it('ホーム画面に追加した形（iPad の standalone）を見分ける', () => {
@@ -255,6 +255,31 @@ if (VT === null) {
       await new Promise((r) => setTimeout(r, 0))
       assert.equal(made[0].started, 2)
       uninstall()
+    })
+
+    it('止めた後は、最後の確定と終わりの知らせが届くまで stopping（その間に届いた確定は渡す）', async () => {
+      const made = install()
+      const states = []
+      const finals = []
+      const eng = createWebSpeechEngine({ onInterim() {}, onFinal: (t) => finals.push(t), onState: (st) => states.push(st) }, { local: false })
+      eng.start()
+      await Promise.resolve()
+      made[0].stop = () => {}
+      eng.stop()
+      assert.equal(states.at(-1), 'stopping')
+      made[0].onresult(result(['最後の一言'], ''))
+      assert.deepEqual(finals, ['最後の一言'])
+      made[0].onend()
+      assert.equal(states.at(-1), 'idle')
+      assert.equal(made[0].started, 1)
+      uninstall()
+    })
+
+    it('止めた後に終わりの知らせが来ない端末でも、待つのは決まった長さまで（受け口を外して idle）', async () => {
+      const { readFile } = await import('node:fs/promises')
+      const src = await readFile(new URL('../src/lib/voiceEngine.ts', import.meta.url), 'utf8')
+      assert.match(src, /const STOP_WAIT_MS = 3000/)
+      assert.match(src, /stopTimer = setTimeout\(\(\) => \{\s*stopTimer = null\s*quiet\(\)\s*h\.onState\('idle'\)/)
     })
 
     it('短い間に何度も止まる時は諦めて知らせる', () => {

@@ -130,8 +130,9 @@ import {
 import { PrintArea } from '../components/print/PrintArea'
 import type { PrintAreaHandle } from '../components/print/PrintArea'
 import { IncidentReportSheet } from './IncidentReportSheet'
-import { VoiceInputButton } from '../components/VoiceInputButton'
-import { insertDictation } from '../lib/voiceText'
+import { onceVoiceLoader, VoiceInsertButton } from '../components/VoiceInsertButton'
+import type { VoiceSettingsLoader } from '../components/VoiceInsertButton'
+import { VOICE_LIVE_MSG, voiceActiveNow } from '../components/VoiceInputButton'
 
 const ERR_LOAD = '事故・ヒヤリハットの記録を読み込めませんでした。通信状態を確認して、再試行してください。'
 const ERR_GATE =
@@ -772,10 +773,7 @@ export function IncidentFormPage({ staff: staffProp, actorId }: IncidentFormPage
   }, [pendingNow])
   const editable = !locked && !pendingNow && !queuedInsert && !busy && !notFound
   // 音声入力の旗と言い換え表は、この画面で1回だけ読む（文章の欄ごとに読みに行かない）
-  const voiceLoad = useMemo(() => {
-    let p: Promise<{ enabled: boolean; terms: string | null }> | null = null
-    return () => (p ??= fetchVoiceInputSettings())
-  }, [])
+  const voiceLoad = useMemo(() => onceVoiceLoader(fetchVoiceInputSettings), [])
   const voice = useMemo(() => ({ load: voiceLoad, off: !editable }), [voiceLoad, editable])
   const reasonId = `${uid}-locked`
 
@@ -888,6 +886,10 @@ export function IncidentFormPage({ staff: staffProp, actorId }: IncidentFormPage
    */
   async function save(extra: Partial<FormState> = {}, opts: { resyncName?: boolean } = {}): Promise<SaveOutcome> {
     if (form === null || !editable) return { status: 'failed' }
+    if (voiceActiveNow()) {
+      setMsg({ tone: 'warn', text: VOICE_LIVE_MSG })
+      return { status: 'failed' }
+    }
     if (operatorId === null) {
       setMsg({ tone: 'warn', text: MSG_NO_OPERATOR })
       return { status: 'failed' }
@@ -1955,46 +1957,6 @@ function TextArea({
   /** 音声入力のボタンを出す（読み込みは画面で1回・入力できない間は止める） */
   voice?: VoiceOpt
 }) {
-  const ref = useRef<HTMLTextAreaElement>(null)
-  const nowRef = useRef(value ?? '')
-  nowRef.current = value ?? ''
-  const onChangeRef = useRef(onChange)
-  onChangeRef.current = onChange
-  // 前に入れた文がまだ描画されていない間に次の文が来ても、前の文を消さない（申送の本文と同じ考え方）
-  const lastRef = useRef<{ base: string; body: string; caret: number } | null>(null)
-  const placedRef = useRef(false)
-  const insertVoice = useCallback((text: string) => {
-    const el = ref.current
-    const pending = lastRef.current
-    let cur: string
-    let s: number
-    let e: number
-    if (pending !== null && nowRef.current === pending.base && pending.base !== pending.body) {
-      cur = pending.body
-      s = pending.caret
-      e = pending.caret
-    } else {
-      cur = nowRef.current
-      // 一度も触っていない欄（既存の報告を開いた直後など）は末尾に足す（カーソルが先頭のままの端末で頭に入らないように）
-      const live = el !== null && el.value === cur && placedRef.current
-      s = live ? el.selectionStart : cur.length
-      e = live ? el.selectionEnd : cur.length
-    }
-    const next = insertDictation(cur, s, e, text)
-    lastRef.current = { base: nowRef.current, body: next.body, caret: next.caret }
-    onChangeRef.current(next.body === '' ? null : next.body)
-    // カーソルだけを入れた文の後ろへ動かす（欄へフォーカスは移さない＝iPad でキーボードを開かない）
-    requestAnimationFrame(() => {
-      const t = ref.current
-      if (t && t.value === next.body) {
-        try {
-          t.setSelectionRange(next.caret, next.caret)
-        } catch {
-          // 位置を置けなくても文は入っている
-        }
-      }
-    })
-  }, [])
   return (
     <div>
       <label htmlFor={id} className="block text-sm text-ink2">
@@ -2002,21 +1964,21 @@ function TextArea({
         {required ? <RequiredMark /> : null}
       </label>
       <textarea
-        ref={ref}
         id={id}
         value={value ?? ''}
         rows={rows}
-        onChange={(e) => {
-          lastRef.current = null // 手で直したら、前に音声で入れた控えは使わない（消した文が次の音声で戻らないように）
-          onChange(e.target.value === '' ? null : e.target.value)
-        }}
-        onFocus={() => {
-          placedRef.current = true
-        }}
+        onChange={(e) => onChange(e.target.value === '' ? null : e.target.value)}
         className="mt-1 w-full rounded border border-border bg-surface px-3 py-2 text-base text-ink"
       />
       {voice !== undefined ? (
-        <VoiceInputButton onText={insertVoice} disabled={voice.off} targetLabel={label} loadSettings={voice.load} compact />
+        <VoiceInsertButton
+          targetId={id}
+          value={value ?? ''}
+          onChange={(v) => onChange(v === '' ? null : v)}
+          disabled={voice.off}
+          targetLabel={label}
+          loadSettings={voice.load}
+        />
       ) : null}
     </div>
   )
@@ -2024,7 +1986,7 @@ function TextArea({
 
 /** 事故報告の文章の欄に音声入力を付ける時の値（2026-11-29 代表者「推奨どおり、事故報告にも音声入力を付けて」） */
 interface VoiceOpt {
-  load: () => Promise<{ enabled: boolean; terms: string | null }>
+  load: VoiceSettingsLoader
   off: boolean
 }
 

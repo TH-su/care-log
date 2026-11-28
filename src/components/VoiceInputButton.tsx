@@ -9,7 +9,7 @@
 // - 画面が隠れた・入力できなくなった・画面を離れた時はマイクを必ず放す
 // - 画面だけ（印刷には出さない）
 
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { createWebSpeechEngine, iosStandalone, voiceErrorMessage, webSpeechSupported } from '../lib/voiceEngine'
 import type { VoiceEngine, VoiceErrorKind, VoiceState } from '../lib/voiceEngine'
 import { DEFAULT_VOICE_TERMS, mergeVoiceTerms, parseVoiceTerms, tidyDictation } from '../lib/voiceText'
@@ -31,12 +31,41 @@ export interface VoiceInputButtonProps {
 // 同時に聞くのは1つの欄だけ（別の欄の「音声入力」を押したら、聞いていた欄のマイクを放す）
 let activeRelease: (() => void) | null = null
 
+// 聞き取り中（止めた後に最後の文を待つ間を含む）の欄の数。画面はこの間「保存」を押させない
+// （保存の後に届いた文が、保存されないまま欄から消えないように・反証レビュー 2026-11-29）
+const liveSet = new Set<object>()
+const liveSubs = new Set<() => void>()
+function setLive(id: object, on: boolean) {
+  const had = liveSet.has(id)
+  if (on === had) return
+  if (on) liveSet.add(id)
+  else liveSet.delete(id)
+  for (const f of liveSubs) f()
+}
+function subscribeLive(f: () => void) {
+  liveSubs.add(f)
+  return () => {
+    liveSubs.delete(f)
+  }
+}
+/** 保存の関数の頭で確かめる（描画を待たずに今の状態を返す） */
+export function voiceActiveNow(): boolean {
+  return liveSet.size > 0
+}
+/** 聞き取り中に保存を押した時の知らせ */
+export const VOICE_LIVE_MSG = '音声入力の聞き取りが終わってから保存してください（「止める」を押し、文字が入るのを待ってから）。'
+/** どこかの欄で音声入力が聞き取り中（または最後の文を待っている）か。保存のボタンを止めるのに使う */
+export function useVoiceActive(): boolean {
+  return useSyncExternalStore(subscribeLive, () => liveSet.size > 0, () => false)
+}
+
 export function VoiceInputButton({ onText, disabled = false, targetLabel, loadSettings, compact = false }: VoiceInputButtonProps) {
   const [ready, setReady] = useState<{ terms: VoiceTerm[]; local: boolean; standalone: boolean } | null>(null)
   const [state, setState] = useState<VoiceState>('idle')
   const [error, setError] = useState<VoiceErrorKind | undefined>(undefined)
   const [interim, setInterim] = useState('')
   const engineRef = useRef<VoiceEngine | null>(null)
+  const liveId = useRef({}).current
   const onTextRef = useRef(onText)
   onTextRef.current = onText
   const termsRef = useRef<VoiceTerm[]>([])
@@ -96,8 +125,14 @@ export function VoiceInputButton({ onText, disabled = false, targetLabel, loadSe
 
   // 入力できなくなったら止める（送信を押した等）
   useEffect(() => {
-    if (disabled) release()
-  }, [disabled, release])
+    if (disabled) handOver()
+  }, [disabled, handOver])
+
+  // 聞き取り中かどうかを画面へ知らせる（外れる時・画面を離れる時は必ず外す）
+  useEffect(() => {
+    setLive(liveId, state === 'starting' || state === 'listening' || state === 'stopping')
+  }, [state, liveId])
+  useEffect(() => () => setLive(liveId, false), [liveId])
 
   const start = useCallback(() => {
     if (ready === null || disabled) return
@@ -151,13 +186,14 @@ export function VoiceInputButton({ onText, disabled = false, targetLabel, loadSe
     )
 
   const on = state === 'starting' || state === 'listening'
+  const stopping = state === 'stopping'
   return (
     <div className="mt-2 print:hidden">
       <div className="flex flex-wrap items-center gap-gap">
         <button
           type="button"
           onClick={on ? stop : start}
-          disabled={disabled && !on}
+          disabled={stopping || (disabled && !on)}
           aria-pressed={on}
           aria-label={on ? `音声入力を止める（${targetLabel}）` : `音声入力で${targetLabel}に入れる`}
           className={
@@ -167,16 +203,18 @@ export function VoiceInputButton({ onText, disabled = false, targetLabel, loadSe
           }
         >
           <span aria-hidden="true" className="mr-1">
-            {on ? '■' : '🎤'}
+            {on ? '■' : stopping ? '…' : '🎤'}
           </span>
-          {on ? '止める' : '音声入力'}
+          {on ? '止める' : stopping ? '文字にしています' : '音声入力'}
         </button>
         <span className="text-sm text-ink2" aria-live="polite">
           {state === 'starting'
             ? 'マイクを準備しています…'
             : state === 'listening'
-              ? '聞き取り中です。話し終えたら「止める」を押してください。'
-              : '押して話すと、カーソルの位置に文字が入ります。'}
+              ? '聞き取り中です。話し終えたら「止める」を押してください（聞いている間は保存できません）。'
+              : stopping
+                ? '最後の文を文字にしています…'
+                : '押して話すと、カーソルの位置に文字が入ります。'}
         </span>
       </div>
       {on && interim !== '' && (

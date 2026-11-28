@@ -8,7 +8,8 @@
 //   ブラウザの会社（Apple・Google・Microsoft）の認識サーバーを通る（2026-11-28 調べ・仮置き）
 
 /** 道具の状態（画面の表示に使う） */
-export type VoiceState = 'idle' | 'starting' | 'listening' | 'error'
+/** stopping = 止めるを押した後、話していた最中の分が確定して届くのを待っている間（その間は保存させない） */
+export type VoiceState = 'idle' | 'starting' | 'listening' | 'stopping' | 'error'
 
 /** 止まった理由（職員に分かる言葉で出す） */
 export type VoiceErrorKind = 'denied' | 'unsupported' | 'network' | 'audio' | 'other'
@@ -105,6 +106,8 @@ export async function webSpeechLocalAvailable(): Promise<boolean> {
 
 /** 認識が自分で止まった時に続けて聞き直す上限（短い間に何度も止まる時は諦める） */
 const RESTART_MAX_IN_WINDOW = 5
+/** 止めるを押してから、最後の確定と終わりの知らせを待つ長さ（来なければ受け口を外して終える） */
+const STOP_WAIT_MS = 3000
 const RESTART_WINDOW_MS = 10_000
 
 /** 止まった理由の言葉 → 種類 */
@@ -133,6 +136,24 @@ export function createWebSpeechEngine(h: VoiceHandlers, opt: { local: boolean })
   let rec: SrInstance | null = null
   let wanted = false
   let restarts: number[] = []
+  let stopTimer: ReturnType<typeof setTimeout> | null = null
+  /** 受け口を外して止める（遅れて届く知らせを捨てる） */
+  const quiet = () => {
+    const r = rec
+    rec = null
+    if (r) {
+      r.onresult = null
+      r.onerror = null
+      r.onend = null
+      r.onstart = null
+      try {
+        r.abort()
+      } catch {
+        // すでに止まっている
+      }
+    }
+    h.onInterim('')
+  }
 
   const make = (): SrInstance => {
     const r = new C()
@@ -162,6 +183,8 @@ export function createWebSpeechEngine(h: VoiceHandlers, opt: { local: boolean })
       const kind = classifySpeechError(e.error)
       if (kind === null) return
       wanted = false
+      if (stopTimer !== null) clearTimeout(stopTimer)
+      stopTimer = null
       h.onInterim('')
       h.onState('error', kind)
     }
@@ -169,6 +192,11 @@ export function createWebSpeechEngine(h: VoiceHandlers, opt: { local: boolean })
       h.onInterim('')
       if (!wanted) {
         rec = null
+        if (stopTimer !== null) {
+          clearTimeout(stopTimer)
+          stopTimer = null
+          h.onState('idle')
+        }
         return
       }
       // iPad の Safari などは話の切れ目で自分から止まる。止めるボタンを押すまでは聞き直す
@@ -210,30 +238,34 @@ export function createWebSpeechEngine(h: VoiceHandlers, opt: { local: boolean })
     },
     stop() {
       wanted = false
-      // 止めると、話している最中の分が確定した文として届いてから終わる
+      if (rec === null) {
+        h.onState('idle')
+        return
+      }
+      // 止めると、話している最中の分が確定した文として届いてから終わる（onend で idle）。
+      // 届くまでは stopping（画面は保存させない）。終わりの知らせが来ない端末のために、待つのは STOP_WAIT_MS まで
+      h.onState('stopping')
+      if (stopTimer !== null) clearTimeout(stopTimer)
+      stopTimer = setTimeout(() => {
+        stopTimer = null
+        quiet()
+        h.onState('idle')
+      }, STOP_WAIT_MS)
       try {
-        rec?.stop()
+        rec.stop()
       } catch {
         // すでに止まっている
+        if (stopTimer !== null) clearTimeout(stopTimer)
+        stopTimer = null
+        quiet()
+        h.onState('idle')
       }
-      h.onState('idle')
     },
     abort() {
       wanted = false
-      const r = rec
-      rec = null
-      if (r) {
-        r.onresult = null
-        r.onerror = null
-        r.onend = null
-        r.onstart = null
-        try {
-          r.abort()
-        } catch {
-          // すでに止まっている
-        }
-      }
-      h.onInterim('')
+      if (stopTimer !== null) clearTimeout(stopTimer)
+      stopTimer = null
+      quiet()
       h.onState('idle')
     },
   }
