@@ -140,9 +140,11 @@ type Gate = { value: boolean; observed: boolean; forbidden?: true; outdated?: tr
 type Msg = { tone: 'info' | 'warn' | 'danger'; text: string }
 /** 小窓（新しい記録は row=null・その方・その日を押した時に固定する） */
 // orig＝開いた時の入力（書きかけかどうかの基準）。askClose＝閉じてよいかを小窓の中で確かめている時（2026-11-28 点検）
-type Editor = { rid: number; day: string; row: DaycareTrainingSession | null; input: TrainingInput; note?: string; showErr?: true; orig?: string; askClose?: true }
+type Editor = { rid: number; day: string; row: DaycareTrainingSession | null; input: TrainingInput; note?: string; showErr?: true; orig?: string; askClose?: true; kept?: true; gone?: true }
 const MSG_DISCARD_TITLE = '保存していない入力があります'
 const MSG_DISCARD_BODY = 'このまま閉じると、入れた内容は記録に残りません。閉じてよろしいですか。'
+// ぶつかった相手が取り消しだった・読み直せなかった時（偽って「読み直しました」と出さない＝2026-11-28 反証）
+const MSG_GONE = 'この記録は、他の端末で取り消されたか、今は読み直せませんでした。閉じて一覧を確かめてください。'
 
 export interface DaycareTrainingPageProps {
   staff?: Staff[] | null
@@ -495,15 +497,39 @@ export function DaycareTrainingPage({ staff = undefined, actorId = null }: Dayca
       .join('・')
     return typed === '' ? '' : `この端末で書いた内容（保存されていません）: ${typed}`
   }
-  const isDirty = (e: Editor | null) => e !== null && e.orig !== undefined && JSON.stringify(e.input) !== e.orig
+  // kept＝この端末で書いた文を知らせの中にだけ残している（写すか閉じるまで書きかけとして数える）
+  const isDirty = (e: Editor | null) => e !== null && (e.kept === true || (e.orig !== undefined && JSON.stringify(e.input) !== e.orig))
   const dirtyRef = useRef(false)
   dirtyRef.current = isDirty(editor)
   // 小窓に書きかけがある間は、画面を離れる前の確かめに数える（2026-11-28 点検）
   useEffect(() => registerUnsaved(() => dirtyRef.current), [])
+  // 確かめに切り替えた時は〔戻って書く〕へ、戻った時は〔閉じる〕へフォーカスを移す（窓の外へ Tab で出ない＝2026-11-28 反証）
+  const backRef = useRef<HTMLButtonElement>(null)
+  const closeRef = useRef<HTMLButtonElement>(null)
+  const asking = editor?.askClose === true
+  const editorOpen = editor !== null
+  const askedOnce = useRef(false)
+  useEffect(() => {
+    if (!editorOpen) {
+      askedOnce.current = false
+      return
+    }
+    if (asking) {
+      askedOnce.current = true
+      backRef.current?.focus()
+    } else if (askedOnce.current) closeRef.current?.focus()
+  }, [asking, editorOpen])
+  /** 開き直して、この端末で書いた文を知らせに残した時は、書きかけとして数える */
+  const openRowKept = (row: DaycareTrainingSession, note: string, kept: boolean) => {
+    openRow(row, note)
+    if (kept) setEditor((cur) => (cur === null ? cur : { ...cur, kept: true }))
+  }
   /** 小窓を閉じる。保存の途中は閉じない（失敗の知らせを出せなくなる）。書きかけがある時は確かめる（2026-11-28 点検） */
   const tryClose = () => {
     if (busy) return
-    if (editor !== null && editor.askClose !== true && isDirty(editor)) {
+    // 確かめを出している間は、覆いの2度押し・Esc で閉じない（閉じるのは〔保存せずに閉じる〕だけ＝2026-11-28 反証）
+    if (editor !== null && editor.askClose === true) return
+    if (editor !== null && isDirty(editor)) {
       setEditor({ ...editor, askClose: true })
       return
     }
@@ -615,8 +641,8 @@ export function DaycareTrainingPage({ staff = undefined, actorId = null }: Dayca
         } catch {
           latest = null
         }
-        if (latest !== null) openRow(latest, note)
-        else setEditor((cur) => (cur === null ? cur : { ...cur, note }))
+        if (latest !== null) openRowKept(latest, note, keep !== '')
+        else setEditor((cur) => (cur === null ? cur : { ...cur, note: keep === '' ? MSG_GONE : `${MSG_GONE} ${keep}`, gone: true, kept: keep !== '' ? true : cur.kept }))
         return
       }
       setEditor(null)
@@ -1224,7 +1250,7 @@ export function DaycareTrainingPage({ staff = undefined, actorId = null }: Dayca
               <p className="text-base text-ink">{MSG_DISCARD_BODY}</p>
             </div>
             <div className="flex flex-wrap justify-end gap-gap border-t border-border p-4">
-              <button type="button" onClick={() => setEditor((cur) => (cur === null ? cur : { ...cur, askClose: undefined }))} className={btn}>
+              <button type="button" ref={backRef} onClick={() => setEditor((cur) => (cur === null ? cur : { ...cur, askClose: undefined }))} className={btn}>
                 戻って書く
               </button>
               <button type="button" onClick={() => setEditor(null)} className={btn}>
@@ -1407,10 +1433,10 @@ export function DaycareTrainingPage({ staff = undefined, actorId = null }: Dayca
                 <span />
               )}
               <div className="flex gap-gap">
-                <button type="button" disabled={busy} onClick={tryClose} className={btn}>
+                <button type="button" ref={closeRef} disabled={busy} onClick={tryClose} className={btn}>
                   閉じる
                 </button>
-                <button type="button" disabled={!canWrite || busy} onClick={() => void saveEditor()} className={primaryBtn}>
+                <button type="button" disabled={!canWrite || busy || ed.gone === true} onClick={() => void saveEditor()} className={primaryBtn}>
                   {ed.row === null ? '記録する' : '直す'}
                 </button>
               </div>
