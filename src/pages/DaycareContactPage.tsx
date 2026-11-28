@@ -112,6 +112,7 @@ import { VitalLimitsFailedNote } from '../components/VitalLimitsFailedNote'
 import { RecorderBar } from '../components/RecorderBar'
 import { registerUnsaved } from '../lib/leaveGuard'
 import { onceVoiceLoader, VoiceInsertButton } from '../components/VoiceInsertButton'
+import { VOICE_LIVE_MSG, voiceActiveNow } from '../components/VoiceInputButton'
 import { ConfirmDialog, ErrorBlock, LoadingBlock, ModalShell } from '../components/ui'
 import { ContactSheetView, DaycareContactPrint, useContactSheetOverflow } from '../components/print/DaycareContactSheet'
 import type { DaycareContactPrintHandle } from '../components/print/DaycareContactSheet'
@@ -594,6 +595,10 @@ export function DaycareContactPage({ staff = undefined, actorId = null }: Daycar
   /** 欄を保存する（変えた欄だけ）。送り先（日・人・欄）は押した時のもので固定する。基準は入れ始めた時の保存の行 */
   const save = async (key: FieldKey) => {
     if (data === null || saving.has(key)) return
+    if (voiceActiveNow()) {
+      setMsg(key, { tone: 'warn', text: VOICE_LIVE_MSG })
+      return
+    }
     if (actorId === null) {
       setMsg(key, { tone: 'warn', text: MSG_NO_RECORDER })
       return

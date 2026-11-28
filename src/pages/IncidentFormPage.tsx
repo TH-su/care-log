@@ -132,6 +132,7 @@ import type { PrintAreaHandle } from '../components/print/PrintArea'
 import { IncidentReportSheet } from './IncidentReportSheet'
 import { onceVoiceLoader, VoiceInsertButton } from '../components/VoiceInsertButton'
 import type { VoiceSettingsLoader } from '../components/VoiceInsertButton'
+import { VOICE_LIVE_MSG, voiceActiveNow } from '../components/VoiceInputButton'
 
 const ERR_LOAD = '事故・ヒヤリハットの記録を読み込めませんでした。通信状態を確認して、再試行してください。'
 const ERR_GATE =
@@ -885,6 +886,10 @@ export function IncidentFormPage({ staff: staffProp, actorId }: IncidentFormPage
    */
   async function save(extra: Partial<FormState> = {}, opts: { resyncName?: boolean } = {}): Promise<SaveOutcome> {
     if (form === null || !editable) return { status: 'failed' }
+    if (voiceActiveNow()) {
+      setMsg({ tone: 'warn', text: VOICE_LIVE_MSG })
+      return { status: 'failed' }
+    }
     if (operatorId === null) {
       setMsg({ tone: 'warn', text: MSG_NO_OPERATOR })
       return { status: 'failed' }

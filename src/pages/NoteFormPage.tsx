@@ -50,7 +50,8 @@ import { addDays, fmtDayLabel, fmtTimeHM, todayIso } from '../lib/format'
 import { fmtRecordTime, noteIsNextMorning, noteTimeFor } from '../lib/nextMorning'
 import { appendPhrase, NOTE_PHRASE_CATEGORIES, PHRASE_BLANK } from '../lib/notePhrases'
 import { insertDictation } from '../lib/voiceText'
-import { VoiceInputButton } from '../components/VoiceInputButton'
+import { VOICE_LIVE_MSG, VoiceInputButton, voiceActiveNow } from '../components/VoiceInputButton'
+import { VOICE_PENDING_MS } from '../components/VoiceInsertButton'
 import {
   adoptDraftRows,
   DRAFT_TAB_ID,
@@ -742,7 +743,7 @@ export function NoteFormPage() {
    * 描画が追いついた後は本文欄のカーソル（本文欄から離れても残っている selectionStart）を使う。
    * 手入力と同じく定型句の「1つ戻す」は使えなくする（戻すと話した分まで消えるため）
    */
-  const voiceLast = useRef<{ base: string; body: string; caret: number } | null>(null)
+  const voiceLast = useRef<{ base: string; body: string; caret: number; at: number } | null>(null)
   const formBodyNow = useRef(form.body)
   formBodyNow.current = form.body
   const insertVoice = useCallback(
@@ -752,7 +753,8 @@ export function NoteFormPage() {
       let cur: string
       let s: number
       let e: number
-      if (pending !== null && formBodyNow.current === pending.base && pending.base !== pending.body) {
+      // 控えを使うのは入れてから短い間だけ（他の端末の直しで本文が戻った時に、消された文を戻さない）
+      if (pending !== null && formBodyNow.current === pending.base && pending.base !== pending.body && Date.now() - pending.at < VOICE_PENDING_MS) {
         // まだ描画されていない前の文がある（描画が追いつくと formBodyNow が入れた後の本文になる。その後に手で打っても base とは違う）
         cur = pending.body
         s = pending.caret
@@ -764,7 +766,7 @@ export function NoteFormPage() {
         e = live ? el.selectionEnd : cur.length
       }
       const next = insertDictation(cur, s, e, text)
-      voiceLast.current = { base: formBodyNow.current, body: next.body, caret: next.caret }
+      voiceLast.current = { base: formBodyNow.current, body: next.body, caret: next.caret, at: Date.now() }
       setPhraseUndo((p) => (p.length === 0 ? p : []))
       update({ body: next.body }, 'body')
       setTouched(true)
@@ -886,6 +888,10 @@ export function NoteFormPage() {
     async (ev: FormEvent<HTMLFormElement>) => {
       ev.preventDefault()
       if (saving) return
+      if (voiceActiveNow()) {
+        setFormError(VOICE_LIVE_MSG)
+        return
+      }
       const found = validate(form)
       const keys = Object.keys(found) as ErrorKey[]
       if (keys.length > 0) {

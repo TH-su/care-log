@@ -40,6 +40,7 @@ import { registerUnsaved } from '../lib/leaveGuard'
 import { fmtDayLabel } from '../lib/format'
 import { ModalShell } from './ui'
 import { onceVoiceLoader, VoiceInsertButton } from './VoiceInsertButton'
+import { VOICE_LIVE_MSG, voiceActiveNow } from './VoiceInputButton'
 import type { DaycareContactNotesState } from '../hooks/useDaycareContactNotes'
 import { MSG_CONTACT_ENTRY_SECTIONS } from '../hooks/useDaycareContactNotes'
 
@@ -193,6 +194,10 @@ function SectionDialogBody({ residentId, name, day, today, fields, actorId, cont
   /** 変えた欄だけを1つずつ送る（送り先＝人・日は開いた時のもので固定） */
   const save = async () => {
     if (!canSave || actorId === null) return
+    if (voiceActiveNow()) {
+      for (const f of dirtyFields) setMsg(f, { tone: 'warn', text: VOICE_LIVE_MSG })
+      return
+    }
     setSaving(true)
     /** この回の保存で返ってきた最後の行（行の無い方に2欄を書く時、2欄目を足し直さずにこの行を直す） */
     let latest: DaycareContactNote | null = null
