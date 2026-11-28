@@ -24,9 +24,14 @@ export interface VoiceInputButtonProps {
   targetLabel: string
   /** 旗と言い換え表を読む（本物の画面は db.ts の fetchVoiceInputSettings・見本は架空の値） */
   loadSettings(): Promise<{ enabled: boolean; terms: string | null }>
+  /** 1画面に何個も置く時の短い表示（説明の長い1行は聞いている間だけ出す） */
+  compact?: boolean
 }
 
-export function VoiceInputButton({ onText, disabled = false, targetLabel, loadSettings }: VoiceInputButtonProps) {
+// 同時に聞くのは1つの欄だけ（別の欄の「音声入力」を押したら、聞いていた欄のマイクを放す）
+let activeRelease: (() => void) | null = null
+
+export function VoiceInputButton({ onText, disabled = false, targetLabel, loadSettings, compact = false }: VoiceInputButtonProps) {
   const [ready, setReady] = useState<{ terms: VoiceTerm[]; local: boolean; standalone: boolean } | null>(null)
   const [state, setState] = useState<VoiceState>('idle')
   const [error, setError] = useState<VoiceErrorKind | undefined>(undefined)
@@ -57,7 +62,10 @@ export function VoiceInputButton({ onText, disabled = false, targetLabel, loadSe
   const release = useCallback(() => {
     engineRef.current?.abort()
     engineRef.current = null
+    if (activeRelease === releaseRef.current) activeRelease = null
   }, [])
+  const releaseRef = useRef(release)
+  releaseRef.current = release
 
   // 画面を離れた時・画面が隠れた時（別のアプリ・タブ）はマイクを放す
   useEffect(() => {
@@ -82,6 +90,8 @@ export function VoiceInputButton({ onText, disabled = false, targetLabel, loadSe
     if (ready === null || disabled) return
     setError(undefined)
     release()
+    if (activeRelease !== null && activeRelease !== release) activeRelease()
+    activeRelease = release
     const engine = createWebSpeechEngine(
       {
         onInterim: (t) => setInterim(t),
@@ -161,11 +171,13 @@ export function VoiceInputButton({ onText, disabled = false, targetLabel, loadSe
           {voiceErrorMessage(error)}
         </p>
       )}
+      {(!compact || on) && (
       <p className="mt-1 text-sm text-ink2">
         {ready.local
           ? '音声はこの端末の中だけで文字にします。音声は保存しません。'
           : '音声はブラウザの会社の認識サービスで文字にします（アプリは音声を保存しません）。「句点」「読点」「改行」と話すと記号になります。'}
       </p>
+      )}
     </div>
   )
 }

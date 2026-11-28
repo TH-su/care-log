@@ -36,6 +36,7 @@ import {
   fetchOfficeProfile,
   fetchQueuedOpTarget,
   fetchStaff,
+  fetchVoiceInputSettings,
   FORBIDDEN_REASON,
   getAppSetting,
   getKindInputGate,
@@ -129,6 +130,8 @@ import {
 import { PrintArea } from '../components/print/PrintArea'
 import type { PrintAreaHandle } from '../components/print/PrintArea'
 import { IncidentReportSheet } from './IncidentReportSheet'
+import { VoiceInputButton } from '../components/VoiceInputButton'
+import { insertDictation } from '../lib/voiceText'
 
 const ERR_LOAD = '事故・ヒヤリハットの記録を読み込めませんでした。通信状態を確認して、再試行してください。'
 const ERR_GATE =
@@ -768,6 +771,12 @@ export function IncidentFormPage({ staff: staffProp, actorId }: IncidentFormPage
     pendingRef.current = pendingNow
   }, [pendingNow])
   const editable = !locked && !pendingNow && !queuedInsert && !busy && !notFound
+  // 音声入力の旗と言い換え表は、この画面で1回だけ読む（文章の欄ごとに読みに行かない）
+  const voiceLoad = useMemo(() => {
+    let p: Promise<{ enabled: boolean; terms: string | null }> | null = null
+    return () => (p ??= fetchVoiceInputSettings())
+  }, [])
+  const voice = useMemo(() => ({ load: voiceLoad, off: !editable }), [voiceLoad, editable])
   const reasonId = `${uid}-locked`
 
   // この記録の、止まっている（自動では送らない）追記・修正・取り消し（F53）。止まっても件数は減らないので、
@@ -1258,8 +1267,8 @@ export function IncidentFormPage({ staff: staffProp, actorId }: IncidentFormPage
               <p className="mt-1 text-ink2">ほかの端末でまだ送られていない記録は、ここには出ません。</p>
             </div>
           ) : null}
-          <TextArea id={`${uid}-situation`} label="発生時状況、事故内容の詳細" required value={d.situation} onChange={(v) => setDetail({ situation: v })} rows={4} />
-          <TextArea id={`${uid}-response`} label="発生時の対応" required value={d.response} onChange={(v) => setDetail({ response: v })} rows={3} />
+          <TextArea voice={voice} id={`${uid}-situation`} label="発生時状況、事故内容の詳細" required value={d.situation} onChange={(v) => setDetail({ situation: v })} rows={4} />
+          <TextArea voice={voice} id={`${uid}-response`} label="発生時の対応" required value={d.response} onChange={(v) => setDetail({ response: v })} rows={3} />
           <div>
             <span className="block text-sm text-ink2">
               記録者<span className="text-danger">（必須）</span>
@@ -1437,7 +1446,7 @@ export function IncidentFormPage({ staff: staffProp, actorId }: IncidentFormPage
         {/* ── 4 事故の概要（発生日時・場所・種別・発生時状況は第1報の節） ── */}
         <Section title="4 事故の概要" defaultOpen={open}>
           <p className="text-sm text-ink2">発生日時・発生場所・事故の種別・発生時状況は、上の「第1報」の節にあります。</p>
-          <TextArea id={`${uid}-special`} label="その他特記すべき事項" value={d.special_notes} onChange={(v) => setDetail({ special_notes: v })} />
+          <TextArea voice={voice} id={`${uid}-special`} label="その他特記すべき事項" value={d.special_notes} onChange={(v) => setDetail({ special_notes: v })} />
         </Section>
 
         {/* ── 5 事故発生時の対応（発生時の対応は第1報の節） ── */}
@@ -1473,14 +1482,14 @@ export function IncidentFormPage({ staff: staffProp, actorId }: IncidentFormPage
               {d.diagnosis_kinds.includes('other') ? (
                 <TextField id={`${uid}-diag-other`} label="診断内容（その他の内容）" required value={d.diagnosis_other} onChange={(v) => setDetail({ diagnosis_other: v })} />
               ) : null}
-              <TextArea id={`${uid}-treat`} label="検査、処置等の概要" value={d.treatment} onChange={(v) => setDetail({ treatment: v })} />
+              <TextArea voice={voice} id={`${uid}-treat`} label="検査、処置等の概要" value={d.treatment} onChange={(v) => setDetail({ treatment: v })} />
             </>
           )}
         </Section>
 
         {/* ── 6 事故発生後の状況 ── */}
         <Section title="6 事故発生後の状況" defaultOpen={open}>
-          <TextArea id={`${uid}-after`} label="利用者の状況" value={d.after_status} onChange={(v) => setDetail({ after_status: v })} />
+          <TextArea voice={voice} id={`${uid}-after`} label="利用者の状況" value={d.after_status} onChange={(v) => setDetail({ after_status: v })} />
           {nearmiss ? (
             <p className="text-sm text-ink2">ヒヤリハットでは家族等への報告・関係機関の欄を隠しています（区分を事故にすると出ます）。</p>
           ) : (
@@ -1531,20 +1540,20 @@ export function IncidentFormPage({ staff: staffProp, actorId }: IncidentFormPage
               </fieldset>
             </>
           )}
-          <TextArea id={`${uid}-followup`} label="本人、家族、関係先等への追加対応予定" value={d.followup} onChange={(v) => setDetail({ followup: v })} />
+          <TextArea voice={voice} id={`${uid}-followup`} label="本人、家族、関係先等への追加対応予定" value={d.followup} onChange={(v) => setDetail({ followup: v })} />
         </Section>
 
         {/* ── 7〜9 ── */}
         <Section title="7〜9 原因分析・再発防止策・その他" defaultOpen={open}>
-          <TextArea id={`${uid}-cause`} label="7 事故の原因分析（本人要因、職員要因、環境要因の分析）" value={d.cause} onChange={(v) => setDetail({ cause: v })} rows={4} />
-          <TextArea
+          <TextArea voice={voice} id={`${uid}-cause`} label="7 事故の原因分析（本人要因、職員要因、環境要因の分析）" value={d.cause} onChange={(v) => setDetail({ cause: v })} rows={4} />
+          <TextArea voice={voice}
             id={`${uid}-prev`}
             label="8 再発防止策（手順変更、環境変更、その他の対応、再発防止策の評価時期および結果等）"
             value={d.prevention}
             onChange={(v) => setDetail({ prevention: v })}
             rows={4}
           />
-          <TextArea id={`${uid}-other`} label="9 その他特記すべき事項" value={d.other_notes} onChange={(v) => setDetail({ other_notes: v })} />
+          <TextArea voice={voice} id={`${uid}-other`} label="9 その他特記すべき事項" value={d.other_notes} onChange={(v) => setDetail({ other_notes: v })} />
         </Section>
 
         {msg !== null ? <MessageLine msg={msg} /> : null}
@@ -1935,6 +1944,7 @@ function TextArea({
   onChange,
   required = false,
   rows = 3,
+  voice,
 }: {
   id: string
   label: string
@@ -1942,7 +1952,47 @@ function TextArea({
   onChange: (v: string | null) => void
   required?: boolean
   rows?: number
+  /** 音声入力のボタンを出す（読み込みは画面で1回・入力できない間は止める） */
+  voice?: VoiceOpt
 }) {
+  const ref = useRef<HTMLTextAreaElement>(null)
+  const nowRef = useRef(value ?? '')
+  nowRef.current = value ?? ''
+  const onChangeRef = useRef(onChange)
+  onChangeRef.current = onChange
+  // 前に入れた文がまだ描画されていない間に次の文が来ても、前の文を消さない（申送の本文と同じ考え方）
+  const lastRef = useRef<{ base: string; body: string; caret: number } | null>(null)
+  const insertVoice = useCallback((text: string) => {
+    const el = ref.current
+    const pending = lastRef.current
+    let cur: string
+    let s: number
+    let e: number
+    if (pending !== null && nowRef.current === pending.base && pending.base !== pending.body) {
+      cur = pending.body
+      s = pending.caret
+      e = pending.caret
+    } else {
+      cur = nowRef.current
+      const live = el !== null && el.value === cur
+      s = live ? el.selectionStart : cur.length
+      e = live ? el.selectionEnd : cur.length
+    }
+    const next = insertDictation(cur, s, e, text)
+    lastRef.current = { base: nowRef.current, body: next.body, caret: next.caret }
+    onChangeRef.current(next.body === '' ? null : next.body)
+    // カーソルだけを入れた文の後ろへ動かす（欄へフォーカスは移さない＝iPad でキーボードを開かない）
+    requestAnimationFrame(() => {
+      const t = ref.current
+      if (t && t.value === next.body) {
+        try {
+          t.setSelectionRange(next.caret, next.caret)
+        } catch {
+          // 位置を置けなくても文は入っている
+        }
+      }
+    })
+  }, [])
   return (
     <div>
       <label htmlFor={id} className="block text-sm text-ink2">
@@ -1950,14 +2000,24 @@ function TextArea({
         {required ? <RequiredMark /> : null}
       </label>
       <textarea
+        ref={ref}
         id={id}
         value={value ?? ''}
         rows={rows}
         onChange={(e) => onChange(e.target.value === '' ? null : e.target.value)}
         className="mt-1 w-full rounded border border-border bg-surface px-3 py-2 text-base text-ink"
       />
+      {voice !== undefined ? (
+        <VoiceInputButton onText={insertVoice} disabled={voice.off} targetLabel={label} loadSettings={voice.load} compact />
+      ) : null}
     </div>
   )
+}
+
+/** 事故報告の文章の欄に音声入力を付ける時の値（2026-11-29 代表者「推奨どおり、事故報告にも音声入力を付けて」） */
+interface VoiceOpt {
+  load: () => Promise<{ enabled: boolean; terms: string | null }>
+  off: boolean
 }
 
 function DateField({
