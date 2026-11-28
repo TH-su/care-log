@@ -1962,6 +1962,7 @@ function TextArea({
   onChangeRef.current = onChange
   // 前に入れた文がまだ描画されていない間に次の文が来ても、前の文を消さない（申送の本文と同じ考え方）
   const lastRef = useRef<{ base: string; body: string; caret: number } | null>(null)
+  const placedRef = useRef(false)
   const insertVoice = useCallback((text: string) => {
     const el = ref.current
     const pending = lastRef.current
@@ -1974,7 +1975,8 @@ function TextArea({
       e = pending.caret
     } else {
       cur = nowRef.current
-      const live = el !== null && el.value === cur
+      // 一度も触っていない欄（既存の報告を開いた直後など）は末尾に足す（カーソルが先頭のままの端末で頭に入らないように）
+      const live = el !== null && el.value === cur && placedRef.current
       s = live ? el.selectionStart : cur.length
       e = live ? el.selectionEnd : cur.length
     }
@@ -2004,7 +2006,13 @@ function TextArea({
         id={id}
         value={value ?? ''}
         rows={rows}
-        onChange={(e) => onChange(e.target.value === '' ? null : e.target.value)}
+        onChange={(e) => {
+          lastRef.current = null // 手で直したら、前に音声で入れた控えは使わない（消した文が次の音声で戻らないように）
+          onChange(e.target.value === '' ? null : e.target.value)
+        }}
+        onFocus={() => {
+          placedRef.current = true
+        }}
         className="mt-1 w-full rounded border border-border bg-surface px-3 py-2 text-base text-ink"
       />
       {voice !== undefined ? (

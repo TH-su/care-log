@@ -28,7 +28,21 @@ describe('事故報告の音声入力', () => {
   })
   it('同時に聞くのは1つの欄だけ（別の欄を押したら前の欄のマイクを放す）', () => {
     assert.match(btn, /let activeRelease/)
-    assert.match(btn, /if \(activeRelease !== null && activeRelease !== release\) activeRelease\(\)/)
+    assert.match(btn, /if \(activeRelease !== null && activeRelease !== handOver\) activeRelease\(\)/)
+  })
+  it('別の欄へ移る時は、聞き取り中の文を前の欄に入れてからマイクを放す（反証レビュー 2026-11-29）', () => {
+    const h = btn.slice(btn.indexOf('const handOver'), btn.indexOf('const release'))
+    assert.match(h, /tidyDictation\(pending, termsRef\.current\)/)
+    assert.match(h, /onTextRef\.current\(text\)/)
+    assert.ok(h.indexOf('onTextRef.current(text)') < h.indexOf('releaseRef.current()'))
+  })
+  it('手で直したら前に音声で入れた控えを捨てる（消した文が次の音声で戻らない・事故報告と申送の両方）', () => {
+    assert.match(form, /lastRef\.current = null/)
+    assert.match(read('../src/pages/NoteFormPage.tsx'), /voiceLast\.current = null/)
+  })
+  it('一度も触っていない欄は末尾に足し、短い表示ではホーム画面の案内を欄ごとに繰り返さない', () => {
+    assert.match(form, /el\.value === cur && placedRef\.current/)
+    assert.match(btn, /if \(ready\.standalone && compact\) return null/)
   })
   it('短い表示では、説明の長い1行は聞いている間だけ出す（申送の本文は今までどおり）', () => {
     assert.match(btn, /\(!compact \|\| on\) &&/)

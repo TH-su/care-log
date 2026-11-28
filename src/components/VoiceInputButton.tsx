@@ -59,13 +59,26 @@ export function VoiceInputButton({ onText, disabled = false, targetLabel, loadSe
     }
   }, [])
 
+  const interimRef = useRef('')
+  // 別の欄の「音声入力」が押された時: 聞き取り中の文をこの欄に入れてからマイクを放す（一言が消えないように）
+  const handOver = useCallback(() => {
+    const pending = interimRef.current
+    interimRef.current = ''
+    if (engineRef.current !== null && pending.trim() !== '') {
+      const text = tidyDictation(pending, termsRef.current)
+      if (text !== '') onTextRef.current(text)
+    }
+    releaseRef.current()
+  }, [])
   const release = useCallback(() => {
     engineRef.current?.abort()
     engineRef.current = null
-    if (activeRelease === releaseRef.current) activeRelease = null
+    if (activeRelease === handOverRef.current) activeRelease = null
   }, [])
   const releaseRef = useRef(release)
   releaseRef.current = release
+  const handOverRef = useRef(handOver)
+  handOverRef.current = handOver
 
   // 画面を離れた時・画面が隠れた時（別のアプリ・タブ）はマイクを放す
   useEffect(() => {
@@ -90,12 +103,16 @@ export function VoiceInputButton({ onText, disabled = false, targetLabel, loadSe
     if (ready === null || disabled) return
     setError(undefined)
     release()
-    if (activeRelease !== null && activeRelease !== release) activeRelease()
-    activeRelease = release
+    if (activeRelease !== null && activeRelease !== handOver) activeRelease()
+    activeRelease = handOver
     const engine = createWebSpeechEngine(
       {
-        onInterim: (t) => setInterim(t),
+        onInterim: (t) => {
+          interimRef.current = t
+          setInterim(t)
+        },
         onFinal: (t) => {
+          interimRef.current = ''
           const text = tidyDictation(t, termsRef.current)
           if (text !== '') onTextRef.current(text)
         },
@@ -117,13 +134,15 @@ export function VoiceInputButton({ onText, disabled = false, targetLabel, loadSe
     }
     engineRef.current = engine
     engine.start()
-  }, [ready, disabled, release])
+  }, [ready, disabled, release, handOver])
 
   const stop = useCallback(() => {
     engineRef.current?.stop()
   }, [])
 
   if (ready === null) return null
+  // 短い表示（1画面に何個も並ぶ所）では、ホーム画面から開いた時の案内を欄ごとに繰り返さない
+  if (ready.standalone && compact) return null
   if (ready.standalone)
     return (
       <p className="mt-2 text-sm text-ink2 print:hidden">
