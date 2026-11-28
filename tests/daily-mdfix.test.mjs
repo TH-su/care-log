@@ -399,9 +399,10 @@ describe('★F21 「書いています」は、この起動中に手を入れた
     // 書いていない時は null を親へ
     assert.match(daily, /onComposing\(day, liveAt === null \? null : \{ residentId: liveResidentId, at: liveAt \}\)/)
   })
-  it('申し送りフォーム: 戻した書きかけだけでは配らない（本文を打った・定型句を入れた・対象を選んだ後だけ）', () => {
+  it('申し送りフォーム: 戻した書きかけだけでは配らない（本文を打った・定型句を入れた・音声入力で入れた・対象を選んだ後だけ）', () => {
     assert.match(form, /const composing = touched && \(form\.targetPicked \|\| form\.body\.trim\(\) !== ''\)/)
-    assert.equal((form.match(/setTouched\(true\)/g) ?? []).length, 3)
+    // 本文を打った・定型句を入れた・音声入力で入れた（2026-11-28）・対象を選んだ の4か所
+    assert.equal((form.match(/setTouched\(true\)/g) ?? []).length, 4)
   })
 })
 

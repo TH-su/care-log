@@ -5403,6 +5403,33 @@ export async function getAppSetting(key: string): Promise<string | null> {
   return run
 }
 
+/**
+ * 音声入力の設定（2026-11-28）。app_settings の voice_input_enabled（旗・無い時は切）と voice_terms（言い換え表の文字）。
+ * 旗を入れるのは代表者の判断（音声がブラウザの会社の認識サーバーを通るため）。読めない時は切として扱う（ボタンを出さない）
+ */
+export async function fetchVoiceInputSettings(): Promise<{ enabled: boolean; terms: string | null }> {
+  try {
+    const sb = await getClient()
+    const res = (await sb
+      .from('app_settings')
+      .select('key,value')
+      .in('key', ['voice_input_enabled', 'voice_terms'])
+      .limit(2)) as Res<unknown>
+    if (res.error !== null || !Array.isArray(res.data)) return { enabled: false, terms: null }
+    let enabled = false
+    let terms: string | null = null
+    for (const raw of res.data) {
+      const r = asRecord(raw)
+      const v = typeof r?.value === 'string' ? r.value : null
+      if (r?.key === 'voice_input_enabled') enabled = v !== null && TRUE_WORDS.has(v.trim().toLowerCase())
+      if (r?.key === 'voice_terms') terms = v
+    }
+    return { enabled, terms }
+  } catch {
+    return { enabled: false, terms: null }
+  }
+}
+
 async function readAppSetting(key: string): Promise<string | null> {
   const sb = await getClient()
   const res = (await sb
