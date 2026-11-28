@@ -1,4 +1,4 @@
-import { defineConfig } from 'vite'
+import { defineConfig, loadEnv } from 'vite'
 import type { Plugin } from 'vite'
 import react from '@vitejs/plugin-react'
 
@@ -39,13 +39,69 @@ export function versionJsonPlugin(stamp: BuildStamp): Plugin {
   }
 }
 
+// ── 差し込みへの守り（CSP・2026-11-28） ──────────────────────────────────────
+// GitHub Pages は応答ヘッダーを付けられないので、公開物の index.html に meta の Content-Security-Policy を入れる。
+// 同じ公開元（th-su.github.io）の localStorage にはログインのセッションと GAS の合言葉が並ぶため、
+// 万一の差し込みでも外へ持ち出せない・外のスクリプトを読めないようにする（守りの層を1枚足す）。
+// - ビルドの時だけ入れる（開発サーバーは React Refresh のインラインのスクリプトを差すため、入れると止まる）
+// - style-src の 'unsafe-inline' は要る: 印刷の画面（PrintArea・デイの連絡帳）が <style> を差し込んで用紙の CSS を入れる
+// - connect-src: Supabase（https と Realtime の wss）・GAS（script.google.com と、リダイレクト先の script.googleusercontent.com）
+// - frame-ancestors は meta では効かないので書かない
+
+/** Supabase の URL から接続先の origin を取る（https の正しい URL の時だけ。それ以外は載せない） */
+export function supabaseOrigins(raw: string | undefined): string[] {
+  const v = (raw ?? '').trim()
+  if (!v) return []
+  try {
+    const u = new URL(v)
+    if (u.protocol !== 'https:' || !/^[a-z0-9.-]+$/i.test(u.host)) return []
+    return [`https://${u.host}`, `wss://${u.host}`]
+  } catch {
+    return []
+  }
+}
+
+/** CSP の本文を作る */
+export function cspContent(supabaseUrl: string | undefined): string {
+  const connect = ["'self'", ...supabaseOrigins(supabaseUrl), 'https://script.google.com', 'https://script.googleusercontent.com']
+  return [
+    "default-src 'self'",
+    "script-src 'self'",
+    "style-src 'self' 'unsafe-inline'",
+    "img-src 'self' data: blob:",
+    "font-src 'self'",
+    `connect-src ${connect.join(' ')}`,
+    "object-src 'none'",
+    "base-uri 'self'",
+    "form-action 'self'",
+  ].join('; ')
+}
+
+/** 公開物の index.html の charset の直後（読み込むスクリプトより前）に CSP の meta を入れる */
+export function cspPlugin(supabaseUrl: string | undefined): Plugin {
+  return {
+    name: 'cl-csp-meta',
+    apply: 'build',
+    transformIndexHtml(html) {
+      // URL が渡されているのに通信先へ載せられない形（http・ポート付き等）なら、公開してから通信が全部止まるより先にビルドで止める
+      if ((supabaseUrl ?? '').trim() && supabaseOrigins(supabaseUrl).length === 0) {
+        throw new Error('VITE_SUPABASE_URL が https のホストだけの形でないため、CSP の通信先に載せられません（https://<ref>.supabase.co の形にしてください）')
+      }
+      const meta = `<meta http-equiv="Content-Security-Policy" content="${cspContent(supabaseUrl)}" />`
+      const marker = /<meta charset="UTF-8"\s*\/?>/i
+      if (!marker.test(html)) throw new Error('index.html に charset の meta が見つからないため CSP を入れられません')
+      return html.replace(marker, (m) => `${m}\n    ${meta}`)
+    },
+  }
+}
+
 const STAMP = buildStamp()
 
 // base: './' → GitHub Pages のサブパス配信でも相対パスで動作する
-export default defineConfig({
-  plugins: [react(), versionJsonPlugin(STAMP)],
+export default defineConfig(({ mode }) => ({
+  plugins: [react(), versionJsonPlugin(STAMP), cspPlugin(loadEnv(mode, '.', 'VITE_').VITE_SUPABASE_URL)],
   base: './',
   define: {
     __CL_BUILD__: JSON.stringify(STAMP),
   },
-})
+}))
