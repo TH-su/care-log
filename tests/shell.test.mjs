@@ -103,7 +103,7 @@ describe('★F28 版の印と新しい版の知らせ', { skip }, () => {
     assert.deepEqual(JSON.parse(emitted[0].source), stamp)
     const cfg = read('vite.config.ts')
     assert.match(cfg, /define:\s*\{\s*__CL_BUILD__: JSON\.stringify\(STAMP\)/)
-    assert.match(cfg, /plugins: \[react\(\), versionJsonPlugin\(STAMP\)\]/)
+    assert.match(cfg, /plugins: \[react\(\), versionJsonPlugin\(STAMP\)[,\]]/)
     const deploy = read('.github/workflows/deploy.yml')
     assert.match(deploy, /CL_BUILD_ID: \$\{\{ github\.sha \}\}/)
     assert.match(deploy, /CL_BUILD_SEQ: \$\{\{ github\.run_number \}\}/)
@@ -665,5 +665,52 @@ describe('F37 事故の追記の中身を、取り下げる前に見せる（sto
     const theirs = S.stoppedOpLines(op, (id) => `利用者0${id}`, { detail: { cause: null, prevention: '見守り（合成）' } })
     assert.deepEqual(theirs.find((l) => l.label === '原因'), { label: '原因', value: '未入力' })
     assert.deepEqual(theirs.find((l) => l.label === '再発防止策'), { label: '再発防止策', value: '見守り（合成）' })
+  })
+})
+
+// ─────────────────────────────────────────────────────────────────────────────
+// CSP（2026-11-28）: 公開物の index.html に meta の Content-Security-Policy を入れる
+// ─────────────────────────────────────────────────────────────────────────────
+
+describe('CSP の meta（公開物だけに入れる）', { skip }, () => {
+  beforeEach(() => need(VC, 'vite.config'))
+  const HOST = 'example-ref.supabase.co'
+
+  it('Supabase の https と wss・GAS とそのリダイレクト先だけを通信先に載せる', () => {
+    const c = VC.cspContent(`https://${HOST}/`)
+    const connect = c.split('; ').find((d) => d.startsWith('connect-src '))
+    assert.equal(
+      connect,
+      `connect-src 'self' https://${HOST} wss://${HOST} https://script.google.com https://script.googleusercontent.com`,
+    )
+    assert.match(c, /(^|; )script-src 'self'(;|$)/)
+    assert.match(c, /(^|; )default-src 'self'(;|$)/)
+    assert.match(c, /(^|; )object-src 'none'(;|$)/)
+    assert.match(c, /(^|; )base-uri 'self'(;|$)/)
+    assert.match(c, /(^|; )form-action 'self'(;|$)/)
+    // 印刷の画面は <style> を差し込むので、style だけ 'unsafe-inline' を残す
+    assert.match(c, /(^|; )style-src 'self' 'unsafe-inline'(;|$)/)
+    assert.doesNotMatch(c, /unsafe-eval/)
+    assert.doesNotMatch(c, /script-src[^;]*unsafe-inline/)
+  })
+
+  it('Supabase の URL が無い・https でない・壊れている時は載せない（ほかの宛先を開けない）', () => {
+    assert.deepEqual(VC.supabaseOrigins(undefined), [])
+    assert.deepEqual(VC.supabaseOrigins(''), [])
+    assert.deepEqual(VC.supabaseOrigins('http://insecure.example'), [])
+    assert.deepEqual(VC.supabaseOrigins('not a url'), [])
+    assert.deepEqual(VC.supabaseOrigins(`https://${HOST}/rest/v1`), [`https://${HOST}`, `wss://${HOST}`])
+  })
+
+  it('ビルドの時だけ、charset の直後（読み込むスクリプトより前）に入れる', () => {
+    const p = VC.cspPlugin(`https://${HOST}`)
+    assert.equal(p.apply, 'build')
+    const html = '<head>\n    <meta charset="UTF-8" />\n    <script type="module" src="./a.js"></script>\n</head>'
+    const out = p.transformIndexHtml(html)
+    const at = out.indexOf('http-equiv="Content-Security-Policy"')
+    assert.ok(at > out.indexOf('charset') && at < out.indexOf('<script'))
+    assert.throws(() => p.transformIndexHtml('<head></head>'))
+    // 設定に配線してある（Supabase の URL はビルドの環境から取る）
+    assert.match(read('vite.config.ts'), /cspPlugin\(loadEnv\(mode, '\.', 'VITE_'\)\.VITE_SUPABASE_URL\)/)
   })
 })
