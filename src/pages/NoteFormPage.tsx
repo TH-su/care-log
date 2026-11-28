@@ -1380,6 +1380,7 @@ export function NoteFormPage() {
                     // 手で入力したら定型句の「1つ戻す」は使えなくする（戻すと手入力まで消えるため・2026-09-26 裁定）。
                     // 定型句の差し込み・1つ戻すは onChange を通らない（insertPhrase / undoPhrase が update を直接呼ぶ）
                     setPhraseUndo((s) => (s.length === 0 ? s : []))
+                    voiceLast.current = null // 手で直したら、前に音声で入れた控えは使わない（消した文が次の音声で戻らないように）
                     update({ body: e.target.value }, 'body')
                     setTouched(true) // 本文を打った（「書いています」を配る・F21）
                   }}

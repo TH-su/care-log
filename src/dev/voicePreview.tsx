@@ -59,6 +59,14 @@ function Preview() {
         loadSettings={async () => ({ enabled: true, terms: null })}
         onText={(t) => setBody((b) => insertDictation(b, b.length, b.length, t).body)}
       />
+      <label htmlFor="c" className="mt-6 block text-sm text-ink2">発生時の対応（事故報告の短い表示）</label>
+      <textarea id="c" rows={3} className="mt-1 w-full rounded border border-border bg-surface px-3 py-2 text-base text-ink" />
+      <VoiceInputButton
+        targetLabel="発生時の対応"
+        compact
+        loadSettings={async () => ({ enabled: true, terms: null })}
+        onText={() => {}}
+      />
     </main>
   )
 }

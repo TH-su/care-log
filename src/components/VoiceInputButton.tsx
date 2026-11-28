@@ -24,9 +24,14 @@ export interface VoiceInputButtonProps {
   targetLabel: string
   /** 旗と言い換え表を読む（本物の画面は db.ts の fetchVoiceInputSettings・見本は架空の値） */
   loadSettings(): Promise<{ enabled: boolean; terms: string | null }>
+  /** 1画面に何個も置く時の短い表示（説明の長い1行は聞いている間だけ出す） */
+  compact?: boolean
 }
 
-export function VoiceInputButton({ onText, disabled = false, targetLabel, loadSettings }: VoiceInputButtonProps) {
+// 同時に聞くのは1つの欄だけ（別の欄の「音声入力」を押したら、聞いていた欄のマイクを放す）
+let activeRelease: (() => void) | null = null
+
+export function VoiceInputButton({ onText, disabled = false, targetLabel, loadSettings, compact = false }: VoiceInputButtonProps) {
   const [ready, setReady] = useState<{ terms: VoiceTerm[]; local: boolean; standalone: boolean } | null>(null)
   const [state, setState] = useState<VoiceState>('idle')
   const [error, setError] = useState<VoiceErrorKind | undefined>(undefined)
@@ -54,10 +59,26 @@ export function VoiceInputButton({ onText, disabled = false, targetLabel, loadSe
     }
   }, [])
 
+  const interimRef = useRef('')
+  // 別の欄の「音声入力」が押された時: 聞き取り中の文をこの欄に入れてからマイクを放す（一言が消えないように）
+  const handOver = useCallback(() => {
+    const pending = interimRef.current
+    interimRef.current = ''
+    if (engineRef.current !== null && pending.trim() !== '') {
+      const text = tidyDictation(pending, termsRef.current)
+      if (text !== '') onTextRef.current(text)
+    }
+    releaseRef.current()
+  }, [])
   const release = useCallback(() => {
     engineRef.current?.abort()
     engineRef.current = null
+    if (activeRelease === handOverRef.current) activeRelease = null
   }, [])
+  const releaseRef = useRef(release)
+  releaseRef.current = release
+  const handOverRef = useRef(handOver)
+  handOverRef.current = handOver
 
   // 画面を離れた時・画面が隠れた時（別のアプリ・タブ）はマイクを放す
   useEffect(() => {
@@ -82,10 +103,16 @@ export function VoiceInputButton({ onText, disabled = false, targetLabel, loadSe
     if (ready === null || disabled) return
     setError(undefined)
     release()
+    if (activeRelease !== null && activeRelease !== handOver) activeRelease()
+    activeRelease = handOver
     const engine = createWebSpeechEngine(
       {
-        onInterim: (t) => setInterim(t),
+        onInterim: (t) => {
+          interimRef.current = t
+          setInterim(t)
+        },
         onFinal: (t) => {
+          interimRef.current = ''
           const text = tidyDictation(t, termsRef.current)
           if (text !== '') onTextRef.current(text)
         },
@@ -107,13 +134,15 @@ export function VoiceInputButton({ onText, disabled = false, targetLabel, loadSe
     }
     engineRef.current = engine
     engine.start()
-  }, [ready, disabled, release])
+  }, [ready, disabled, release, handOver])
 
   const stop = useCallback(() => {
     engineRef.current?.stop()
   }, [])
 
   if (ready === null) return null
+  // 短い表示（1画面に何個も並ぶ所）では、ホーム画面から開いた時の案内を欄ごとに繰り返さない
+  if (ready.standalone && compact) return null
   if (ready.standalone)
     return (
       <p className="mt-2 text-sm text-ink2 print:hidden">
@@ -161,11 +190,13 @@ export function VoiceInputButton({ onText, disabled = false, targetLabel, loadSe
           {voiceErrorMessage(error)}
         </p>
       )}
+      {(!compact || on) && (
       <p className="mt-1 text-sm text-ink2">
         {ready.local
           ? '音声はこの端末の中だけで文字にします。音声は保存しません。'
           : '音声はブラウザの会社の認識サービスで文字にします（アプリは音声を保存しません）。「句点」「読点」「改行」と話すと記号になります。'}
       </p>
+      )}
     </div>
   )
 }
