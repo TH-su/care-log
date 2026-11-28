@@ -49,6 +49,7 @@ import {
 import type { DueCopyRow, DueCopySettings, HomeVisitDueRow, WeekScope } from '../lib/trainingDue'
 import { fmtDayLabel, isoDate } from '../lib/format'
 import { LS } from '../lib/types'
+import { registerUnsaved } from '../lib/leaveGuard'
 import type { Resident, Staff } from '../lib/types'
 import { ConfirmDialog, ModalShell, useToast } from './ui'
 
@@ -77,7 +78,12 @@ type Loaded =
   | { status: 'error' }
   | { status: 'ready'; visits: DaycareHomeVisit[]; copy: { rows: DueCopyRow[]; settings: DueCopySettings | null } | 'error' }
 /** 小窓（新しい記録は row=null。rid=null は方を選ぶ前） */
-type Editor = { rid: number | null; row: DaycareHomeVisit | null; input: HomeVisitInput; note?: string; showErr?: true }
+// orig＝開いた時の入力（書きかけかどうかの基準）。askClose＝閉じてよいかを小窓の中で確かめている時（2026-11-28 点検）
+type Editor = { rid: number | null; row: DaycareHomeVisit | null; input: HomeVisitInput; note?: string; showErr?: true; orig?: string; askClose?: true; kept?: true; gone?: true }
+const MSG_DISCARD_TITLE = '保存していない入力があります'
+const MSG_DISCARD_BODY = 'このまま閉じると、入れた内容は記録に残りません。閉じてよろしいですか。'
+// ぶつかった相手が取り消しだった・読み直せなかった時（偽って「読み直しました」と出さない＝2026-11-28 反証）
+const MSG_GONE = 'この記録は、他の端末で取り消されたか、今は読み直せませんでした。閉じて一覧を確かめてください。'
 
 function readOpen(): boolean {
   try {
@@ -222,11 +228,61 @@ export function DaycareHomeVisitSection({ today, residents, targets, staff, acto
       setMsg({ tone: 'warn', text: blockedReason })
       return
     }
-    setEditor({ rid, row: null, input: freshHomeVisitInput(today, actorId, rid !== null && visitsOf(rid).length > 0) })
+    const input = freshHomeVisitInput(today, actorId, rid !== null && visitsOf(rid).length > 0)
+    setEditor({ rid, row: null, input, orig: JSON.stringify(input) })
   }
   const openRow = (row: DaycareHomeVisit, note?: string) => {
     setMsg(null)
-    setEditor({ rid: row.resident_id, row, input: homeVisitInputOf(row), note })
+    const input = homeVisitInputOf(row)
+    setEditor({ rid: row.resident_id, row, input, note, orig: JSON.stringify(input) })
+  }
+  /** この端末で書いた自由記述（知らせの中に残して、打ち直さずに写せるようにする。端末には保存しない） */
+  const typedNote = (input: HomeVisitInput): string => {
+    const typed = [
+      input.life_status.trim() !== '' ? `生活の状況「${input.life_status.trim()}」` : '',
+      input.explanation.trim() !== '' ? `説明の内容「${input.explanation.trim()}」` : '',
+    ]
+      .filter((x) => x !== '')
+      .join('・')
+    return typed === '' ? '' : `この端末で書いた内容（保存されていません）: ${typed}`
+  }
+  // kept＝この端末で書いた文を知らせの中にだけ残している（写すか閉じるまで書きかけとして数える）
+  const isDirty = (e: Editor | null) => e !== null && (e.kept === true || (e.orig !== undefined && JSON.stringify(e.input) !== e.orig))
+  const dirtyRef = useRef(false)
+  dirtyRef.current = isDirty(editor)
+  // 小窓に書きかけがある間は、画面を離れる前の確かめに数える（2026-11-28 点検）
+  useEffect(() => registerUnsaved(() => dirtyRef.current), [])
+  // 確かめに切り替えた時は〔戻って書く〕へ、戻った時は〔閉じる〕へフォーカスを移す（窓の外へ Tab で出ない＝2026-11-28 反証）
+  const backRef = useRef<HTMLButtonElement>(null)
+  const closeRef = useRef<HTMLButtonElement>(null)
+  const asking = editor?.askClose === true
+  const editorOpen = editor !== null
+  const askedOnce = useRef(false)
+  useEffect(() => {
+    if (!editorOpen) {
+      askedOnce.current = false
+      return
+    }
+    if (asking) {
+      askedOnce.current = true
+      backRef.current?.focus()
+    } else if (askedOnce.current) closeRef.current?.focus()
+  }, [asking, editorOpen])
+  /** 開き直して、この端末で書いた文を知らせに残した時は、書きかけとして数える */
+  const openRowKept = (row: DaycareHomeVisit, note: string, kept: boolean) => {
+    openRow(row, note)
+    if (kept) setEditor((cur) => (cur === null ? cur : { ...cur, kept: true }))
+  }
+  /** 小窓を閉じる。保存の途中は閉じない（失敗の知らせを出せなくなる）。書きかけがある時は確かめる（2026-11-28 点検） */
+  const tryClose = () => {
+    if (busy) return
+    // 確かめを出している間は、覆いの2度押し・Esc で閉じない（閉じるのは〔保存せずに閉じる〕だけ＝2026-11-28 反証）
+    if (editor !== null && editor.askClose === true) return
+    if (editor !== null && isDirty(editor)) {
+      setEditor({ ...editor, askClose: true })
+      return
+    }
+    setEditor(null)
   }
   // 直前の値から足す（続けて押した時に、前の変更を古い値で上書きしない＝3a の E3 で見つけた形）
   const setInput = (patch: Partial<HomeVisitInput>) => setEditor((cur) => (cur === null ? cur : { ...cur, input: { ...cur.input, ...patch } }))
@@ -234,7 +290,17 @@ export function DaycareHomeVisitSection({ today, residents, targets, staff, acto
     setEditor((cur) =>
       cur === null || cur.row !== null
         ? cur
-        : { ...cur, rid, input: { ...cur.input, purpose: rid !== null && visitsOf(rid).length > 0 ? 'periodic' : 'initial' } },
+        : (() => {
+            // 人を選んだ時に自動で変える目的は、開いた時の値にも同じく当てる（選んだだけで書きかけにしない＝2026-11-28 反証）
+            const purpose: HomeVisitInput['purpose'] = rid !== null && visitsOf(rid).length > 0 ? 'periodic' : 'initial'
+            let orig = cur.orig
+            try {
+              if (orig !== undefined) orig = JSON.stringify({ ...(JSON.parse(orig) as HomeVisitInput), purpose })
+            } catch {
+              // 読めない時は今のまま（確かめが1回多く出る側）
+            }
+            return { ...cur, rid, orig, input: { ...cur.input, purpose } }
+          })(),
     )
 
   const save = async () => {
@@ -267,14 +333,8 @@ export function DaycareHomeVisitSection({ today, residents, targets, staff, acto
           setMsg(queuedMsg())
         } else if (r.kind === 'taken') {
           // 先の記録を開く。この端末で書いた文は、知らせの中に残す（打ち直さずに写せるように＝反証 軽3。端末には保存しない）
-          const typed = [
-            ed.input.life_status.trim() !== '' ? `生活の状況「${ed.input.life_status.trim()}」` : '',
-            ed.input.explanation.trim() !== '' ? `説明の内容「${ed.input.explanation.trim()}」` : '',
-          ]
-            .filter((x) => x !== '')
-            .join('・')
-          const keep = typed === '' ? '' : `この端末で書いた内容（保存されていません）: ${typed}`
-          if (r.row !== null) openRow(r.row, keep === '' ? MSG_TAKEN : `${MSG_TAKEN} ${keep}`)
+          const keep = typedNote(ed.input)
+          if (r.row !== null) openRowKept(r.row, keep === '' ? MSG_TAKEN : `${MSG_TAKEN} ${keep}`, keep !== '')
           else setEditor({ ...ed, note: keep === '' ? MSG_TAKEN_UNREAD : `${MSG_TAKEN_UNREAD} ${keep}` })
         } else {
           setEditor(null)
@@ -282,9 +342,24 @@ export function DaycareHomeVisitSection({ today, residents, targets, staff, acto
         }
       } else {
         const r = await updateHomeVisit(ed.row, homeVisitPayload(ed.input), { editedBy: actorId })
+        if (r === 'conflict') {
+          // 小窓は閉じない。最新の記録を開き直し、この端末で書いた文は知らせの中に残す
+          // （閉じてから知らせていたため、書き直した文が消えていた＝2026-11-28 点検）。
+          // 最新の行に今の入力を重ねて送り直すと、他の端末の直しを黙って戻すので、入力は最新の値で開き直す
+          const keep = typedNote(ed.input)
+          const note = keep === '' ? MSG_CONFLICT : `${MSG_CONFLICT} ${keep}`
+          let latest: DaycareHomeVisit | null = null
+          try {
+            latest = (await fetchHomeVisits(ed.row.resident_id)).find((v) => v.id === ed.row?.id) ?? null
+          } catch {
+            latest = null
+          }
+          if (latest !== null) openRowKept(latest, note, keep !== '')
+          else setEditor((cur) => (cur === null ? cur : { ...cur, note: keep === '' ? MSG_GONE : `${MSG_GONE} ${keep}`, gone: true, kept: keep !== '' ? true : cur.kept }))
+          return
+        }
         setEditor(null)
         if (r === 'queued') setMsg(queuedMsg())
-        else if (r === 'conflict') setMsg({ tone: 'warn', text: MSG_CONFLICT })
         else setMsg({ tone: 'info', text: `${nameOf(rid)}さんの居宅訪問（${md(ed.row.visited_on)}）を直しました。` })
       }
     } catch (e) {
@@ -461,8 +536,23 @@ export function DaycareHomeVisitSection({ today, residents, targets, staff, acto
       {pending.length > 0 ? msgBox(stopped ? { tone: 'warn', text: MSG_STOPPED } : { tone: 'info', text: `送信待ちの居宅訪問の記録が ${pending.length}件あります（電波が戻ると自動で送信します）。` }) : null}
       {msg !== null ? msgBox(msg) : null}
 
-      <ModalShell open={ed !== null} label={ed?.row === null ? '居宅訪問を記録する' : '居宅訪問の記録'} onClose={() => setEditor(null)}>
-        {ed !== null ? (
+      <ModalShell open={ed !== null} label={ed?.row === null ? '居宅訪問を記録する' : '居宅訪問の記録'} onClose={tryClose}>
+        {ed !== null && ed.askClose === true ? (
+          <>
+            <div className="space-y-2 p-4">
+              <h2 className="text-lg font-bold text-ink">{MSG_DISCARD_TITLE}</h2>
+              <p className="text-base text-ink">{MSG_DISCARD_BODY}</p>
+            </div>
+            <div className="flex flex-wrap justify-end gap-gap border-t border-border p-4">
+              <button type="button" ref={backRef} onClick={() => setEditor((cur) => (cur === null ? cur : { ...cur, askClose: undefined }))} className={btn}>
+                戻って書く
+              </button>
+              <button type="button" onClick={() => setEditor(null)} className={btn}>
+                保存せずに閉じる
+              </button>
+            </div>
+          </>
+        ) : ed !== null ? (
           <>
             <div className="min-h-0 flex-1 space-y-3 overflow-y-auto p-4">
               <h2 className="text-lg font-bold text-ink">{ed.rid === null ? '居宅訪問を記録する' : `${nameOf(ed.rid)}さんの居宅訪問`}</h2>
@@ -646,10 +736,10 @@ export function DaycareHomeVisitSection({ today, residents, targets, staff, acto
                 <span />
               )}
               <div className="flex gap-gap">
-                <button type="button" onClick={() => setEditor(null)} className={btn}>
+                <button type="button" ref={closeRef} disabled={busy} onClick={tryClose} className={btn}>
                   閉じる
                 </button>
-                <button type="button" disabled={!writable || busy} onClick={() => void save()} className={primaryBtn}>
+                <button type="button" disabled={!writable || busy || ed.gone === true} onClick={() => void save()} className={primaryBtn}>
                   {ed.row === null ? '記録する' : '直す'}
                 </button>
               </div>

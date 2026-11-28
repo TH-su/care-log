@@ -60,6 +60,14 @@ describe('取込の道具を最新にする', () => {
     const g = fake({ deps: 'package.json\n', npmFail: true })
     assert.equal(go(g).action, 'broken')
   })
+  it('npm ci には、データベースの接続の文字列・GAS の合言葉などの秘密を渡さない（2026-11-28 点検）', () => {
+    let seen = null
+    const f = fake({ deps: 'package-lock.json\n' })
+    const run = (cmd, args, cwd, env) => { if (cmd === 'npm') seen = env; return f.run(cmd, args, cwd) }
+    const env = { PATH: '/bin', HOME: '/h', LANG: 'ja_JP.UTF-8', SUPABASE_DB_URL: 'postgres://x', CARELOG_GAS_TOKEN: 't', CARELOG_GAS_URL: 'u', CARELOG_TENANT: '1' }
+    assert.equal(selfUpdate({ execute: true, env, run, dir: '/repo', log: () => {} }).action, 'updated')
+    assert.deepEqual(seen, { PATH: '/bin', HOME: '/h', LANG: 'ja_JP.UTF-8' })
+  })
   it('ネットにつながらない・早送りできない時は failed（今の版のまま取り込む）', () => {
     assert.equal(go(fake({ fetchFail: true })).action, 'failed')
     assert.equal(go(fake({ mergeFail: true })).action, 'failed')

@@ -96,6 +96,7 @@ import { addDays, fmtDayLabel, todayIso } from '../lib/format'
 import type { DaycareAttendance, DaycareDay, DaycarePlanRow, DaycarePlanSource, Resident, Staff } from '../lib/types'
 import { useTableFit } from '../lib/useTableFit'
 import { DaycareNav } from './DaycarePage'
+import { registerUnsaved } from '../lib/leaveGuard'
 
 const ERR_LOAD = 'デイの記録を読み込めませんでした。通信状態を確認して、再試行してください。'
 const MSG_NO_RECORDER = '記録者が選ばれていません。上の「記録者」で選んでから入れてください。'
@@ -138,7 +139,12 @@ interface TrainingData {
 type Gate = { value: boolean; observed: boolean; forbidden?: true; outdated?: true }
 type Msg = { tone: 'info' | 'warn' | 'danger'; text: string }
 /** 小窓（新しい記録は row=null・その方・その日を押した時に固定する） */
-type Editor = { rid: number; day: string; row: DaycareTrainingSession | null; input: TrainingInput; note?: string; showErr?: true }
+// orig＝開いた時の入力（書きかけかどうかの基準）。askClose＝閉じてよいかを小窓の中で確かめている時（2026-11-28 点検）
+type Editor = { rid: number; day: string; row: DaycareTrainingSession | null; input: TrainingInput; note?: string; showErr?: true; orig?: string; askClose?: true; kept?: true; gone?: true }
+const MSG_DISCARD_TITLE = '保存していない入力があります'
+const MSG_DISCARD_BODY = 'このまま閉じると、入れた内容は記録に残りません。閉じてよろしいですか。'
+// ぶつかった相手が取り消しだった・読み直せなかった時（偽って「読み直しました」と出さない＝2026-11-28 反証）
+const MSG_GONE = 'この記録は、他の端末で取り消されたか、今は読み直せませんでした。閉じて一覧を確かめてください。'
 
 export interface DaycareTrainingPageProps {
   staff?: Staff[] | null
@@ -476,12 +482,64 @@ export function DaycareTrainingPage({ staff = undefined, actorId = null }: Dayca
     const now = nowMinutes()
     openNewWith(rid, day, freshInput(rid, day, result, now), flooredAt(rid, day, result, now))
   }
-  const openRow = (row: DaycareTrainingSession, note?: string) => setEditor({ rid: row.resident_id, day: row.day, row, input: inputOf(row), note })
+  const openRow = (row: DaycareTrainingSession, note?: string) => {
+    const input = inputOf(row)
+    setEditor({ rid: row.resident_id, day: row.day, row, input, note, orig: JSON.stringify(input) })
+  }
+  /** この端末で書いた文（知らせの中に残して、打ち直さずに写せるようにする。端末には保存しない） */
+  const typedNote = (input: TrainingInput): string => {
+    const typed = [
+      input.program.trim() !== '' ? `内容「${input.program.trim()}」` : '',
+      input.note.trim() !== '' ? `備考「${input.note.trim()}」` : '',
+      input.cancel_note.trim() !== '' ? `中止の理由「${input.cancel_note.trim()}」` : '',
+    ]
+      .filter((x) => x !== '')
+      .join('・')
+    return typed === '' ? '' : `この端末で書いた内容（保存されていません）: ${typed}`
+  }
+  // kept＝この端末で書いた文を知らせの中にだけ残している（写すか閉じるまで書きかけとして数える）
+  const isDirty = (e: Editor | null) => e !== null && (e.kept === true || (e.orig !== undefined && JSON.stringify(e.input) !== e.orig))
+  const dirtyRef = useRef(false)
+  dirtyRef.current = isDirty(editor)
+  // 小窓に書きかけがある間は、画面を離れる前の確かめに数える（2026-11-28 点検）
+  useEffect(() => registerUnsaved(() => dirtyRef.current), [])
+  // 確かめに切り替えた時は〔戻って書く〕へ、戻った時は〔閉じる〕へフォーカスを移す（窓の外へ Tab で出ない＝2026-11-28 反証）
+  const backRef = useRef<HTMLButtonElement>(null)
+  const closeRef = useRef<HTMLButtonElement>(null)
+  const asking = editor?.askClose === true
+  const editorOpen = editor !== null
+  const askedOnce = useRef(false)
+  useEffect(() => {
+    if (!editorOpen) {
+      askedOnce.current = false
+      return
+    }
+    if (asking) {
+      askedOnce.current = true
+      backRef.current?.focus()
+    } else if (askedOnce.current) closeRef.current?.focus()
+  }, [asking, editorOpen])
+  /** 開き直して、この端末で書いた文を知らせに残した時は、書きかけとして数える */
+  const openRowKept = (row: DaycareTrainingSession, note: string, kept: boolean) => {
+    openRow(row, note)
+    if (kept) setEditor((cur) => (cur === null ? cur : { ...cur, kept: true }))
+  }
+  /** 小窓を閉じる。保存の途中は閉じない（失敗の知らせを出せなくなる）。書きかけがある時は確かめる（2026-11-28 点検） */
+  const tryClose = () => {
+    if (busy) return
+    // 確かめを出している間は、覆いの2度押し・Esc で閉じない（閉じるのは〔保存せずに閉じる〕だけ＝2026-11-28 反証）
+    if (editor !== null && editor.askClose === true) return
+    if (editor !== null && isDirty(editor)) {
+      setEditor({ ...editor, askClose: true })
+      return
+    }
+    setEditor(null)
+  }
   /** 開始時刻の既定を来所の時刻へ寄せたか（今日の・中止でない記録だけ・freshInput と同じ押した時刻で見る） */
   const flooredAt = (rid: number, d: string, result: TrainingResult, now: number) =>
     d === todayIso() && result !== 'cancelled' && startFloored(now, TRAINING_DEFAULT_MIN, arrivedFor(rid, d))
   const openNewWith = (rid: number, d: string, input: TrainingInput, floored = false) =>
-    setEditor({ rid, day: d, row: null, input, note: d < todayIso() ? MSG_PAST_START : floored ? MSG_START_FLOORED : undefined })
+    setEditor({ rid, day: d, row: null, input, orig: JSON.stringify(input), note: d < todayIso() ? MSG_PAST_START : floored ? MSG_START_FLOORED : undefined })
 
   /** 〔完了〕1タップ。前回の内容と配置の指導員がそろっている時だけ小窓を出さずに保存する */
   const quickDone = async (rid: number) => {
@@ -571,9 +629,24 @@ export function DaycareTrainingPage({ staff = undefined, actorId = null }: Dayca
     setBusy(true)
     try {
       const r = await updateTrainingSession(ed.row, trainingPayload(ed.input), { editedBy: actorId })
+      if (r === 'conflict') {
+        // 小窓は閉じない。最新の記録を開き直し、この端末で書いた文は知らせの中に残す
+        // （閉じてから知らせていたため、書き直した文が消えていた＝2026-11-28 点検）。
+        // 最新の行に今の入力を重ねて送り直すと、他の端末の直しを黙って戻すので、入力は最新の値で開き直す
+        const keep = typedNote(ed.input)
+        const note = keep === '' ? MSG_CONFLICT : `${MSG_CONFLICT} ${keep}`
+        let latest: DaycareTrainingSession | null = null
+        try {
+          latest = (await fetchTrainingSessions(ed.day)).find((x) => x.id === ed.row?.id) ?? null
+        } catch {
+          latest = null
+        }
+        if (latest !== null) openRowKept(latest, note, keep !== '')
+        else setEditor((cur) => (cur === null ? cur : { ...cur, note: keep === '' ? MSG_GONE : `${MSG_GONE} ${keep}`, gone: true, kept: keep !== '' ? true : cur.kept }))
+        return
+      }
       setEditor(null)
       if (r === 'queued') setRowMsg({ rid: ed.rid, day: ed.day, msg: queuedMsg() })
-      else if (r === 'conflict') setRowMsg({ rid: ed.rid, day: ed.day, msg: { tone: 'warn', text: MSG_CONFLICT } })
       else setRowMsg({ rid: ed.rid, day: ed.day, msg: { tone: 'info', text: '直しました。' } })
     } catch (e) {
       const text = errText(e, ed.day)
@@ -1169,8 +1242,23 @@ export function DaycareTrainingPage({ staff = undefined, actorId = null }: Dayca
         scope={week}
       />
 
-      <ModalShell open={ed !== null} label={ed?.row === null ? '機能訓練を記録する' : '機能訓練の記録'} onClose={() => setEditor(null)}>
-        {ed !== null ? (
+      <ModalShell open={ed !== null} label={ed?.row === null ? '機能訓練を記録する' : '機能訓練の記録'} onClose={tryClose}>
+        {ed !== null && ed.askClose === true ? (
+          <>
+            <div className="space-y-2 p-4">
+              <h2 className="text-lg font-bold text-ink">{MSG_DISCARD_TITLE}</h2>
+              <p className="text-base text-ink">{MSG_DISCARD_BODY}</p>
+            </div>
+            <div className="flex flex-wrap justify-end gap-gap border-t border-border p-4">
+              <button type="button" ref={backRef} onClick={() => setEditor((cur) => (cur === null ? cur : { ...cur, askClose: undefined }))} className={btn}>
+                戻って書く
+              </button>
+              <button type="button" onClick={() => setEditor(null)} className={btn}>
+                保存せずに閉じる
+              </button>
+            </div>
+          </>
+        ) : ed !== null ? (
           <>
           <div className="min-h-0 flex-1 space-y-3 overflow-y-auto p-4">
             <h2 className="text-lg font-bold text-ink">
@@ -1345,10 +1433,10 @@ export function DaycareTrainingPage({ staff = undefined, actorId = null }: Dayca
                 <span />
               )}
               <div className="flex gap-gap">
-                <button type="button" onClick={() => setEditor(null)} className={btn}>
+                <button type="button" ref={closeRef} disabled={busy} onClick={tryClose} className={btn}>
                   閉じる
                 </button>
-                <button type="button" disabled={!canWrite || busy} onClick={() => void saveEditor()} className={primaryBtn}>
+                <button type="button" disabled={!canWrite || busy || ed.gone === true} onClick={() => void saveEditor()} className={primaryBtn}>
                   {ed.row === null ? '記録する' : '直す'}
                 </button>
               </div>

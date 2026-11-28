@@ -18,8 +18,18 @@ import path from 'node:path'
 
 export const REPO_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
 
-function realRun(cmd, args, cwd) {
-  return execFileSync(cmd, args, { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], timeout: 180000 })
+function realRun(cmd, args, cwd, env) {
+  return execFileSync(cmd, args, { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], timeout: 180000, ...(env ? { env } : {}) })
+}
+
+// npm ci に渡してよい環境変数（部品の入れ直しに要る物だけ）。データベースの接続の文字列・GAS の合言葉など、
+// 取込の道具が持つ秘密は渡さない（部品の入れる時に動くスクリプトから読めないようにする＝2026-11-28 点検）
+const NPM_ENV_KEEP = /^(PATH|HOME|USER|LOGNAME|SHELL|TMPDIR|TEMP|TMP|LANG|LC_[A-Z_]+|TERM|NODE_EXTRA_CA_CERTS|SSL_CERT_FILE|SSL_CERT_DIR|HTTPS?_PROXY|https?_proxy|NO_PROXY|no_proxy|npm_config_[a-z_]+|NPM_CONFIG_[A-Z_]+)$/
+/** 秘密を抜いた環境変数（試験からも呼ぶ） */
+export function npmEnv(env = process.env) {
+  const out = {}
+  for (const [k, v] of Object.entries(env)) if (NPM_ENV_KEEP.test(k) && typeof v === 'string') out[k] = v
+  return out
 }
 
 /**
@@ -52,7 +62,7 @@ export function selfUpdate({ execute, env = process.env, run = realRun, dir = RE
   let deps = ''
   try { deps = git('diff', '--name-only', before, after, '--', 'package.json', 'package-lock.json') } catch (_e) { deps = 'unknown' }
   if (deps !== '') {
-    try { run('npm', ['ci', '--no-audit', '--no-fund'], dir) } catch (_e) {
+    try { run('npm', ['ci', '--no-audit', '--no-fund'], dir, npmEnv(env)) } catch (_e) {
       log(`取込の道具: 新しい版（${after.slice(0, 7)}）の部品を入れられませんでした。取り込まずに止めます`)
       return { action: 'broken', before, after, reason: 'npm' }
     }
