@@ -83,6 +83,10 @@ export function cspPlugin(supabaseUrl: string | undefined): Plugin {
     name: 'cl-csp-meta',
     apply: 'build',
     transformIndexHtml(html) {
+      // URL が渡されているのに通信先へ載せられない形（http・ポート付き等）なら、公開してから通信が全部止まるより先にビルドで止める
+      if ((supabaseUrl ?? '').trim() && supabaseOrigins(supabaseUrl).length === 0) {
+        throw new Error('VITE_SUPABASE_URL が https のホストだけの形でないため、CSP の通信先に載せられません（https://<ref>.supabase.co の形にしてください）')
+      }
       const meta = `<meta http-equiv="Content-Security-Policy" content="${cspContent(supabaseUrl)}" />`
       const marker = /<meta charset="UTF-8"\s*\/?>/i
       if (!marker.test(html)) throw new Error('index.html に charset の meta が見つからないため CSP を入れられません')

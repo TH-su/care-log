@@ -710,6 +710,11 @@ describe('CSP の meta（公開物だけに入れる）', { skip }, () => {
     const at = out.indexOf('http-equiv="Content-Security-Policy"')
     assert.ok(at > out.indexOf('charset') && at < out.indexOf('<script'))
     assert.throws(() => p.transformIndexHtml('<head></head>'))
+    // URL が渡されているのに載せられない形なら、ビルドで止める（公開後に通信が全部止まるのを防ぐ）
+    const okHtml = '<meta charset="UTF-8" />'
+    assert.throws(() => VC.cspPlugin('http://insecure.example').transformIndexHtml(okHtml))
+    assert.throws(() => VC.cspPlugin(`https://${HOST}:8443`).transformIndexHtml(okHtml))
+    assert.doesNotThrow(() => VC.cspPlugin(undefined).transformIndexHtml(okHtml))
     // 設定に配線してある（Supabase の URL はビルドの環境から取る）
     assert.match(read('vite.config.ts'), /cspPlugin\(loadEnv\(mode, '\.', 'VITE_'\)\.VITE_SUPABASE_URL\)/)
   })
