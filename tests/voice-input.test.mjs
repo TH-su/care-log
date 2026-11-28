@@ -80,6 +80,58 @@ if (VT === null) {
     })
   })
 
+  describe('checkVoiceTerms（設定画面で読めない行と理由を出す）', () => {
+    const { checkVoiceTerms } = VT
+    it('読めない行に行の番号と理由を付け、読める行だけを表にする', () => {
+      const r = checkVoiceTerms('体変換=体位変換\n\n等号なし\n=右だけ\n左だけ=\n同じ=同じ\nあ=い=う')
+      assert.deepEqual(r.terms, [{ from: '体変換', to: '体位変換' }])
+      assert.deepEqual(r.problems.map((p) => p.line), [3, 4, 5, 6, 7])
+      assert.match(r.problems[0].reason, /「=」がありません/)
+    })
+    it('全角の「＝」でも読む', () => {
+      assert.deepEqual(checkVoiceTerms('えすぴーおー＝SpO2').terms, [{ from: 'えすぴーおー', to: 'SpO2' }])
+    })
+    it('同じ語は後の行を使い、前の行に理由を付ける', () => {
+      const r = checkVoiceTerms('x=1\nx=2')
+      assert.deepEqual(r.terms, [{ from: 'x', to: '2' }])
+      assert.deepEqual(r.problems, [{ line: 1, reason: '同じ語が 2 行目にもあります（後の行を使います）' }])
+    })
+    it('空の表は問題なし', () => {
+      assert.deepEqual(checkVoiceTerms(''), { terms: [], problems: [] })
+    })
+  })
+
+  describe('設定画面の言い換え表（VoiceTermsEditor）の守り', () => {
+    it('現場のログインでは直せない・読めない行があれば保存できない・離れる前に確かめる', async () => {
+      const { readFile } = await import('node:fs/promises')
+      const src = await readFile(new URL('../src/components/VoiceTermsEditor.tsx', import.meta.url), 'utf8')
+      assert.match(src, /const canEdit = canEditTargets\(role\)/)
+      assert.match(src, /readOnly=\{!canEdit\}/)
+      assert.match(src, /\{canEdit && \(/)
+      assert.match(src, /disabled=\{busy \|\| !dirty \|\| checked\.problems\.length > 0 \|\| tooLong\}/)
+      assert.match(src, /registerUnsaved\(\(\) => dirtyRef\.current\)/)
+      const set = await readFile(new URL('../src/pages/SettingsPage.tsx', import.meta.url), 'utf8')
+      assert.match(set, /<VoiceTermsEditor \/>/)
+    })
+    it('保存は読んだ時の更新時刻と同じ時だけ書く（ほかの端末の保存を上書きしない）', async () => {
+      const { readFile } = await import('node:fs/promises')
+      const db = await readFile(new URL('../src/lib/db.ts', import.meta.url), 'utf8')
+      const body = db.slice(db.indexOf('export async function saveVoiceTerms'), db.indexOf('const VOICE_TERMS_CONFLICT'))
+      // app_settings へは直接書かない（F40）。voice_terms だけを書く関数を呼ぶ
+      assert.match(body, /sb\.rpc\('voice_terms_save', \{ p_value: value, p_prev: prevUpdatedAt \}\)/)
+      assert.doesNotMatch(body, /from\('app_settings'\)/)
+      assert.match(body, /if \(r === null \|\| r\.result !== 'ok'\) throw new DbError\('server', VOICE_TERMS_CONFLICT\)/)
+      const mig = await readFile(new URL('../supabase/migrations/0068_voice_terms_save.sql', import.meta.url), 'utf8')
+      assert.match(mig, /if not coalesce\(private\.office_writable\(\), false\) then/)
+      assert.match(mig, /and s\.key = 'voice_terms'\s+and s\.updated_at = p_prev/)
+      assert.match(mig, /where s\.tenant_id = v_tenant/)
+      assert.match(mig, /revoke all on function public\.voice_terms_save\(text, timestamptz\) from public, anon;/)
+      assert.doesNotMatch(mig, /grant (insert|update)[^;]*app_settings/)
+      const back = await readFile(new URL('../supabase/rollback/0068_back.sql', import.meta.url), 'utf8')
+      assert.match(back, /drop function if exists public\.voice_terms_save\(text, timestamptz\);/)
+    })
+  })
+
   describe('insertDictation（カーソルの位置へ入れる）', () => {
     it('カーソルの位置へ入れ、カーソルを後ろへ', () => {
       assert.deepEqual(insertDictation('前後', 1, 1, '中'), { body: '前中後', caret: 2 })

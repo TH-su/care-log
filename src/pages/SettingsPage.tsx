@@ -61,6 +61,7 @@ import {
 import { UnsentNotes } from '../components/UnsentNotes'
 import { MasterSyncStatus } from '../components/MasterSync'
 import { StaffHireDates } from '../components/StaffHireDates'
+import { VoiceTermsEditor } from '../components/VoiceTermsEditor'
 import {
   Chip,
   ConfirmDialog,
@@ -1418,6 +1419,9 @@ export function SettingsPage() {
       {/* ③ 要確認（needs_review） */}
       {/* 職員の入職日（並び順）。結び付かなかった職員の入職日を事務・管理者が手で決める（2026-10-19） */}
       <StaffHireDates />
+
+      {/* 音声入力の言い換え表（2026-11-28）。事務・管理者が直し、全端末の音声入力に効く */}
+      <VoiceTermsEditor />
 
       <SectionCard title="要確認の利用者">
         <p className="text-base text-ink2">
