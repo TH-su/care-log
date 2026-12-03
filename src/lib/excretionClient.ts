@@ -422,7 +422,9 @@ export function excretionMatchMessage(m: Extract<ExcretionMatch, { ok: false }>)
 // ══════════════════════════════════════════════════════════════
 // 「排便なし◯日」の判定（排便記録アプリからの写し）
 // 写し元: /Users/Takeshi/Claude/Repos/haiben-record/haiben-record.html
-//   コミット ce3653404aac62e658be7b57404a4a9f7d52fea9（2026-10-16 23:59 時点の HEAD。4066ba6 から判定の範囲は同じで行だけ7行ずれた）
+//   コミット 8d695a4ad81d3006e3aacbf07db85f5f0fa6e503（2026-12-03 に写し元へそろえた。範囲は 5694〜5775 行・下の行番号は ce36534 の時のもの）
+//   ★ce36534 から写し元に足されたのは「過去の記録を受け取っている途中の端末」（hbHistPartial_）だけで効く守り（fmtEl の「受け取り中」と lastR の
+//     hbStoolAnchored_）で、その関数が無い所では今までと同じ答えになる。care-log は記録を DB から全部読むので、この写しの判定は変えない
 //   ・elH            4436〜4450 行（記録の tsUTC を優先・無ければ datetime を端末の時刻として読む）
 //   ・_freezeIfHosp  4451〜4468 行（入院中は入院日時で時間を止める）
 //   ・resCfg         4472〜4474 行（入居者ごとの cfg → 全体の cfg）
