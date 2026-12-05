@@ -35,6 +35,9 @@ for (let i = 2; i < process.argv.length; i++) {
 }
 const LAT = Number(args.lat || 300);
 const HOLD = Math.max(0, Number(args.hold) || 0);
+/* --rows <JSON ファイル> … { "表の名前": [架空の行, …] } を渡すと、その表を読んだ時だけ0件の代わりにその行を返す
+   （空の結果を控えない種類が、本番のように中身がある時に2回目を読まないかを確かめる時に使う。行は架空の値だけにする） */
+const ROWS = args.rows ? JSON.parse(fs.readFileSync(String(args.rows), 'utf8')) : {};
 const PAGES = String(args.pages || '/,/sheet/vitals,/sheet/meals,/timeline,/record,/record/daycare,/karte,/glance,/alerts,/more').split(',').map((s) => s.trim()).filter(Boolean);
 
 function loadPlaywright() {
@@ -116,6 +119,8 @@ async function measure(route) {
     if (u.pathname.startsWith('/rest/v1/')) {
       const accept = q.headers()['accept'] || '';
       const single = accept.includes('vnd.pgrst.object');
+      const rows = ROWS[u.pathname.slice(9)];
+      if (!single && Array.isArray(rows) && rows.length) return r.fulfill({ status: 200, headers: { ...h, 'content-range': '0-' + (rows.length - 1) + '/' + rows.length }, body: JSON.stringify(rows) });
       return r.fulfill({ status: single ? 406 : 200, headers: { ...h, 'content-range': '*/0' }, body: single ? JSON.stringify({ code: 'PGRST116', message: 'no rows' }) : '[]' });
     }
     return r.fulfill({ status: 200, headers: h, body: '{}' });
@@ -139,7 +144,7 @@ async function measure(route) {
   for (const x of ws) { counts[same(x)] = (counts[same(x)] || 0) + 1; label[same(x)] = key(x); }
   const dups = Object.entries(counts).filter(([, n]) => n > 1).map(([k, n]) => label[k] + '×' + n);
   const writes = ws.filter((x) => !x.probe && (x.p.startsWith('/rest/v1/rpc/') ? WRITE_FN.test(x.p.slice(13)) : x.m !== 'GET' && x.m !== 'HEAD')).map(key);
-  const res = { route, n: ws.length, depth: ws.reduce((m, x) => Math.max(m, x.depth), 0), idle: ws.length ? Math.max(...ws.map((x) => x.end || 0)) : 0, dups, writes, blocked, errors, seq: ws.map((x) => x.depth + ':' + key(x) + '@' + x.start) };
+  const res = { route, n: ws.length, depth: ws.reduce((m, x) => Math.max(m, x.depth), 0), idle: ws.length ? Math.max(...ws.map((x) => x.end || 0)) : 0, dups, writes, blocked, errors, seq: ws.map((x) => x.depth + ':' + key(x) + decodeURIComponent(x.qs) + '@' + x.start) };
   await ctx.close();
   return res;
 }
