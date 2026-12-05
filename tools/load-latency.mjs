@@ -1,7 +1,8 @@
 /*
  * 画面を開く速さを、偽の共通 DB で測る道具（2026-12-05）。本番へは1本も出さない。
  *
- *   node tools/load-latency.mjs [--pages /,/sheet/vitals] [--lat 300] [--gap 400] [--residents 16] [--daycare 8] [--role field|office|admin] [--json 保存先]
+ *   node tools/load-latency.mjs [--pages /,/sheet/vitals] [--lat 300] [--gap 400] [--hold 30000] [--residents 16] [--daycare 8] [--role field|office|admin] [--rows 架空の行.json] [--json 保存先]
+ *   --hold は少なくともその長さ待つ（裏の先読みの後まで数える時）。--rows は表ごとに架空の行を渡して、下の既定の架空の行より先に使う
  *
  * 何をするか:
  *   1. 接続先を架空の名前（https://fakemeasureonly.supabase.co）に向けて vite build する（出力は OS の一時置き場）
@@ -44,6 +45,9 @@ const GAP = Number(args.gap || 400);
 const NRES = Math.max(1, Math.min(60, Number(args.residents || 16)));
 const NDAY = Math.max(0, Math.min(NRES, Number(args.daycare ?? 8)));
 const ROLE = ['admin', 'office', 'field'].includes(String(args.role)) ? String(args.role) : 'field';
+const HOLD = Math.max(0, Number(args.hold) || 0);
+/* --rows <JSON ファイル> … { "表の名前": [架空の行, …] } を渡すと、その表を読んだ時だけ既定の答えの代わりにその行を返す（行は架空の値だけにする） */
+const ROWS = args.rows ? JSON.parse(fs.readFileSync(String(args.rows), 'utf8')) : {};
 const PAGES = String(args.pages || '/,/timeline,/sheet/vitals,/sheet/meals,/record,/record/daycare,/record/daycare/vitals-meals,/record/daycare/contact,/karte,/glance,/alerts,/more').split(',').map((s) => s.trim()).filter(Boolean);
 
 function loadPlaywright() {
@@ -219,6 +223,8 @@ async function measure(route) {
     if (u.pathname.startsWith('/rest/v1/')) {
       const accept = q.headers()['accept'] || '';
       const single = accept.includes('vnd.pgrst.object');
+      const given = ROWS[u.pathname.slice(9)];
+      if (!single && Array.isArray(given) && given.length) return r.fulfill({ status: 200, headers: { ...h, 'content-range': '0-' + (given.length - 1) + '/' + given.length }, body: JSON.stringify(given) });
       const rows = q.method() === 'GET' ? rosterRows(u.pathname.slice(9), u) : null;
       if (rows) {
         if (single) return rows.length ? r.fulfill({ status: 200, headers: h, body: JSON.stringify(rows[0]) }) : r.fulfill({ status: 406, headers: h, body: JSON.stringify({ code: 'PGRST116', message: 'no rows' }) });
@@ -250,12 +256,13 @@ async function measure(route) {
   const page = await ctx.newPage();
   page.on('pageerror', (e) => errors.push(String(e && e.message || e).slice(0, 120)));
   await page.goto(SITE + '/#' + route, { waitUntil: 'load' });
-  /* 止まるまで待つ: 偽物の要求が 1.5 秒出なくなるまで（最長 15 秒） */
-  const until = Date.now() + 15000;
+  /* 止まるまで待つ: 偽物の要求が 1.5 秒出なくなるまで（最長 15 秒）。--hold <ms> を付けると、少なくともその長さは待つ（裏の先読みまで数える時） */
+  const until = Date.now() + Math.max(15000, HOLD + 5000);
+  const holdEnd = Date.now() + HOLD;
   while (Date.now() < until) {
     await page.waitForTimeout(250);
     const now = Date.now() - t0;
-    if (inflight === 0 && now - Math.max(lastDone, reqs.length ? reqs[reqs.length - 1].start : 0) > 1500) break;
+    if (Date.now() >= holdEnd && inflight === 0 && now - Math.max(lastDone, reqs.length ? reqs[reqs.length - 1].start : 0) > 1500) break;
   }
   const ws = reqs.filter((x) => x.m !== 'OPTIONS');
   const key = (x) => x.m + ' ' + x.p;
