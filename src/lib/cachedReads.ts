@@ -232,6 +232,9 @@ export const peekMedSlots = (rs: readonly Resident[] | undefined) =>
 export const fetchMedSlots = (rs?: Resident[]) =>
   dataCache.fetch(cacheKeys.medSlots(rs), () => db.fetchMedSlots(rs), { meta: { tables: ['med_slots'] } })
 export const peekMedFirstDay = (): string | null | undefined => dataCache.peek(cacheKeys.medFirstDay)
+/** 見守りボードの全員分（db.fetchGlanceBoardRange と同じ）。与薬の1日分は控えを通して読み、裏の先読みが今日の分を読み直さない */
+export const fetchGlanceBoardRange = (fromIso: string, toIso: string) => db.fetchGlanceBoardRange(fromIso, toIso, fetchMedDay)
+
 export const fetchMedFirstDay = () =>
   dataCache.fetch(cacheKeys.medFirstDay, db.fetchMedFirstDay, { meta: { tables: ['med_admin'] } })
 

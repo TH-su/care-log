@@ -726,12 +726,17 @@ describe('★先読み 配線（静的）', () => {
       ['src/pages/DaycarePage.tsx', ['fetchAllResidents', 'fetchResidentsFromAll', 'fetchResidentTargets', 'fetchBathDay']],
       ['src/pages/DaycareVitalsMealsPage.tsx', ['fetchAllResidents', 'fetchResidentTargets']],
       ['src/pages/DaycareContactPage.tsx', ['fetchAllResidents', 'fetchResidentTargets', 'fetchBathDay']],
+      // 見守りボード: 全員分の記録も控えを通す方を使う（与薬の1日分を控えに残し、裏の先読みが今日の与薬を読み直さない・2026-12-05 実測）
+      ['src/pages/GlanceBoardPage.tsx', ['fetchGlanceBoardRange', 'fetchResidents', 'fetchMedSlots', 'fetchMedFirstDay', 'fetchResidentTargets']],
     ]
     for (const [file, names] of cases) {
       const src = read(file)
       fromCached(src, names)
       notFromDb(src, names.filter((n) => n.startsWith('fetch')))
     }
+    // 見守りボードの全員分は、与薬の1日分を控えを通した fetchMedDay で読む
+    assert.match(code('src/lib/cachedReads.ts'), /db\.fetchGlanceBoardRange\(fromIso, toIso, fetchMedDay\)/)
+    assert.match(code('src/lib/db.ts'), /medDays\.map\(\(d\) => readMedDay\(d\)\)/)
     const tl = read('src/hooks/useTimeline.ts')
     assert.match(tl, /import \{ fetchTimelineChunk, peekTimelineChunk \} from '\.\.\/lib\/cachedReads'/)
     assert.match(code('src/hooks/useTimeline.ts'), /const cached = peekTimelineChunk\(from, to, staffId\)/)
