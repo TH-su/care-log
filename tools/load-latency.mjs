@@ -1,7 +1,7 @@
 /*
  * 画面を開く速さを、偽の共通 DB で測る道具（2026-12-05）。本番へは1本も出さない。
  *
- *   node tools/load-latency.mjs [--pages /,/sheet/vitals] [--lat 300] [--gap 400] [--residents 16] [--role field|office|admin] [--json 保存先]
+ *   node tools/load-latency.mjs [--pages /,/sheet/vitals] [--lat 300] [--gap 400] [--residents 16] [--daycare 8] [--role field|office|admin] [--json 保存先]
  *
  * 何をするか:
  *   1. 接続先を架空の名前（https://fakemeasureonly.supabase.co）に向けて vite build する（出力は OS の一時置き場）
@@ -42,6 +42,7 @@ for (let i = 2; i < process.argv.length; i++) {
 const LAT = Number(args.lat || 300);
 const GAP = Number(args.gap || 400);
 const NRES = Math.max(1, Math.min(60, Number(args.residents || 16)));
+const NDAY = Math.max(0, Math.min(NRES, Number(args.daycare ?? 8)));
 const ROLE = ['admin', 'office', 'field'].includes(String(args.role)) ? String(args.role) : 'field';
 const PAGES = String(args.pages || '/,/timeline,/sheet/vitals,/sheet/meals,/record,/record/daycare,/record/daycare/vitals-meals,/record/daycare/contact,/karte,/glance,/alerts,/more').split(',').map((s) => s.trim()).filter(Boolean);
 
@@ -135,7 +136,13 @@ const SETTINGS = {
   office_name_daycare: '架空デイ',
   manager_staff_id: '1',
   voice_input_enabled: 'false',
+  /* 入力解禁の旗（db.ts の getKindInputGate が input_enabled_<種類> を読む）。無いと「許可リストの外か」を確かめに行く */
   input_enabled_daycare: 'true',
+  input_enabled_bath: 'true',
+  input_enabled_med: 'true',
+  input_enabled_incident: 'true',
+  input_enabled_daycare_activity: 'true',
+  input_enabled_daycare_training: 'true',
 };
 function settingRows(u) {
   const cols = selectCols(u.searchParams.get('select')) || [{ name: 'key' }, { name: 'value' }];
@@ -202,6 +209,9 @@ async function measure(route) {
         timeline_chunk: {},
         carelog_haiben_read: { mode: 'live', ok: true, residents: [], records: [] },
         carelog_weight_read: { ok: true, residents: [], records: [] },
+        /* その日のデイの予定（週間計画の写し）: 架空の利用者の前から --daycare 名（既定 8）。0行だと「予定を確かめられません」の画面になる */
+        daycare_plan: Array.from({ length: NDAY }, (_, i) => ({ sched_id: `S${i + 1}`, event_id: `E${i + 1}`, resident_id: i + 1, match: 'mid', dup: false, external: false, hospitalized: false,
+          start_time: '09:30', end_time: '16:00', bathing: i % 2 === 0, bath_resident_id: i + 1, plan_rev: 1, updated_at: TODAY + 'T00:00:00+09:00' })),
       };
       if (fn in EMPTY_RPC) return r.fulfill({ status: 200, headers: h, body: JSON.stringify(EMPTY_RPC[fn]) });
       return r.fulfill({ status: 200, headers: h, body: 'null' });
