@@ -47,14 +47,12 @@ import {
   OUTDATED_REASON,
   clearDaycareVitalUnmeasured,
   discardPendingRow,
-  fetchAllResidents,
   fetchDaycareAttendance,
   fetchDaycareDay,
   fetchDaycarePlan,
   fetchDaycareVitalUnmeasured,
   fetchDaycareVitals,
   fetchRecentVitals,
-  fetchResidentTargets,
   getKindInputGate,
   isQueuePersisted,
   isSelfWrite,
@@ -68,6 +66,7 @@ import {
   subscribeChanges,
   subscribeDaycareChanges,
 } from '../lib/db'
+import { fetchAllResidents, fetchResidentTargets } from '../lib/cachedReads'
 import type { CellConflict, CellEditInput, VitalCellField, VitalTarget } from '../lib/db'
 import { RecorderBar } from '../components/RecorderBar'
 import { DaycareBlankTag, DaycareRowBlankMark, DaycareUnfilledCount } from '../components/DaycareUnfilledCount'

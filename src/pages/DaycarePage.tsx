@@ -33,7 +33,6 @@ import {
   OUTDATED_REASON,
   cachedMyRole,
   fetchDaycareActivities,
-  fetchBathDay,
   fetchDaycareAttendance,
   fetchDaycareDay,
   fetchDaycareDayNotes,
@@ -42,7 +41,6 @@ import {
   fetchDaycareVitalUnmeasured,
   fetchDaycareVitalsLive,
   fetchMyRole,
-  fetchResidentTargets,
   fetchTrainingSessions,
   getAppSetting,
   getKindInputGate,
@@ -63,7 +61,7 @@ import {
 } from '../lib/db'
 import type { DaycareMealRow, MyRole, VitalTarget } from '../lib/db'
 // 名簿は読み込みの控えを通し、在籍者は全員の名簿から切り出す（同じ取得に相乗り＝residents 表を1回だけ読む・2026-10-29）
-import { fetchAllResidents, fetchResidentsFromAll } from '../lib/cachedReads'
+import { fetchAllResidents, fetchBathDay, fetchResidentsFromAll, fetchResidentTargets } from '../lib/cachedReads'
 import { personPath } from '../lib/daycarePerson'
 import { contactPath } from '../lib/daycareContact'
 import { daycareMonthPath, initialDayFromUrl } from '../lib/daycareMonth'
