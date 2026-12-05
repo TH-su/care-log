@@ -13,9 +13,9 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
-import { fetchGlanceBoardRange, fetchUsualTempDetails, getKindInputGate, loadVitalThresholds } from '../lib/db'
+import { fetchUsualTempDetails, getKindInputGate, loadVitalThresholds } from '../lib/db'
 import type { GlanceBoardRange } from '../lib/db'
-import { fetchMedFirstDay, fetchMedSlots, fetchResidents, fetchResidentTargets } from '../lib/cachedReads'
+import { fetchGlanceBoardRange, fetchMedFirstDay, fetchMedSlots, fetchResidents, fetchResidentTargets } from '../lib/cachedReads'
 import { useVitalLimits } from '../hooks/useVitalLimits'
 import { VitalLimitsFailedNote } from '../components/VitalLimitsFailedNote'
 import { buildMedDayRows, medMissingAllowed } from '../lib/med'

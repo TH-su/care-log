@@ -12526,9 +12526,15 @@ function uniqueById<T extends { id: number }>(rows: T[]): T[] {
  * 見守りボード用に全員分を日付 [fromIso, toIso] で読む。バイタル・食事・水分・外出外泊・申し送り（継続中を含む）は
  * fetchTimelineChunk を GLANCE_SPAN_DAYS 日ずつに区切って並列に読み、結合する。与薬は to までの直近7日を fetchMedDay で、
  * 事故・ヒヤリハットは to までの直近14日を fetchIncidents で読む（どちらも表が無い DB では null）。
- * 1人ずつの往復はしない。病歴・内服薬（res_glance_get）は読まない。読めない時は投げる
+ * 1人ずつの往復はしない。病歴・内服薬（res_glance_get）は読まない。読めない時は投げる。
+ * readMedDay は1日分の与薬を読む関数（省略時はこのファイルの fetchMedDay）。画面は読み込みの控えを通す方（cachedReads）を渡し、
+ * 開いて少し後の裏の先読みが今日の与薬を読み直さないようにする（2026-12-05）
  */
-export async function fetchGlanceBoardRange(fromIso: string, toIso: string): Promise<GlanceBoardRange> {
+export async function fetchGlanceBoardRange(
+  fromIso: string,
+  toIso: string,
+  readMedDay: (dayIso: string) => Promise<MedAdmin[]> = fetchMedDay,
+): Promise<GlanceBoardRange> {
   assertDay(fromIso)
   assertDay(toIso)
   if (fromIso > toIso) throw new DbError('server', INCIDENT_MSG.badRange)
@@ -12548,7 +12554,7 @@ export async function fetchGlanceBoardRange(fromIso: string, toIso: string): Pro
   }
   const [chunkLists, medLists, incidents] = await Promise.all([
     Promise.all(spans.map(([a, b]) => fetchGlanceSpan(a, b))),
-    tableOrNull(() => Promise.all(medDays.map((d) => fetchMedDay(d))), MED_MSG.missing),
+    tableOrNull(() => Promise.all(medDays.map((d) => readMedDay(d))), MED_MSG.missing),
     tableOrNull(
       () => fetchIncidents({ fromIso: addDaysIso(toIso, -(GLANCE_INCIDENT_DAYS - 1)), toIso }),
       INCIDENT_MSG.missing,
