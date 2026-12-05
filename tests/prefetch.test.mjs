@@ -722,6 +722,10 @@ describe('★先読み 配線（静的）', () => {
       ['src/pages/BathRecordPage.tsx', ['fetchBathDay', 'fetchBathPlan', 'fetchAllResidents', 'peekBathDay']],
       ['src/pages/DailySheetPage.tsx', ['fetchDailyReports', 'peekDailyReport', 'markDailyStale']],
       ['src/pages/TimelinePage.tsx', ['fetchResidentsFromAll', 'fetchAllResidents', 'fetchAllStaff']],
+      // デイの3画面: 名簿・個別の目標・入浴も控えを通す（直接読むと、約2秒後の裏の先読みが同じ物をもう一度読む・2026-12-05 tools/load-latency.mjs で実測）
+      ['src/pages/DaycarePage.tsx', ['fetchAllResidents', 'fetchResidentsFromAll', 'fetchResidentTargets', 'fetchBathDay']],
+      ['src/pages/DaycareVitalsMealsPage.tsx', ['fetchAllResidents', 'fetchResidentTargets']],
+      ['src/pages/DaycareContactPage.tsx', ['fetchAllResidents', 'fetchResidentTargets', 'fetchBathDay']],
     ]
     for (const [file, names] of cases) {
       const src = read(file)
@@ -758,7 +762,7 @@ describe('★先読み 配線（静的）', () => {
     fromCached(daily, ['fetchResidentTargets', 'fetchResidentsFromAll', 'fetchAllResidents'])
     notFromDb(daily, ['fetchResidentTargets', 'fetchResidents'])
     const day = read('src/pages/DaycarePage.tsx')
-    assert.match(day, /import \{ fetchAllResidents, fetchResidentsFromAll \} from '\.\.\/lib\/cachedReads'/)
+    fromCached(day, ['fetchAllResidents', 'fetchResidentsFromAll'])
     notFromDb(day, ['fetchAllResidents', 'fetchResidents'])
     assert.match(code('src/pages/DaycarePage.tsx'), /Promise\.all\(\[fetchAllResidents\(\), fetchResidentsFromAll\(\), /)
     assert.match(code('src/hooks/useVitalLimits.ts'), /const r = recentResidentVitalLimits\(\) \?\? \(await fetchResidentVitalLimits\(\)\)/)

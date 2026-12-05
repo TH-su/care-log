@@ -39,7 +39,6 @@ import {
   OUTDATED_REASON,
   cachedMyRole,
   contactSectionsReady,
-  fetchBathDay,
   fetchDaycareActivities,
   fetchDaycareAttendance,
   fetchDaycareContactNotes,
@@ -52,7 +51,6 @@ import {
   fetchDaycareVitalsLive,
   fetchMyRole,
   fetchVoiceInputSettings,
-  fetchResidentTargets,
   fetchTrainingSessions,
   getAppSetting,
   getKindInputGate,
@@ -69,7 +67,7 @@ import {
   subscribeMyRole,
 } from '../lib/db'
 import type { DaycareMealRow, DaycarePrevContacts, MyRole } from '../lib/db'
-import { fetchAllResidents } from '../lib/cachedReads'
+import { fetchAllResidents, fetchBathDay, fetchResidentTargets } from '../lib/cachedReads'
 import { loadDaycareDayParts } from '../lib/daycareDayLoad'
 import type { DaycareDayReaders } from '../lib/daycareDayLoad'
 import { buildDaycareBoard, canEditPastDaycareTimes } from '../lib/daycare'
