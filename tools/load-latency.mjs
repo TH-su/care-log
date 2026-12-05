@@ -1,7 +1,8 @@
 /*
  * 画面を開く速さを、偽の共通 DB で測る道具（2026-12-05）。本番へは1本も出さない。
  *
- *   node tools/load-latency.mjs [--pages /,/sheet/vitals] [--lat 300] [--json 保存先]
+ *   node tools/load-latency.mjs [--pages /,/sheet/vitals] [--lat 300] [--hold 30000] [--json 保存先]
+ *   --hold は裏の先読みまで数える時に使う。偽物の表は0件なので、空の結果を控えない種類（storeEmpty の無いもの）は先読みでもう一度読まれ、重複に見える（本番で行がある時は起きない）
  *
  * 何をするか:
  *   1. 接続先を架空の名前（https://fakemeasureonly.supabase.co）に向けて vite build する（出力は OS の一時置き場）
@@ -33,6 +34,7 @@ for (let i = 2; i < process.argv.length; i++) {
   args[k] = v;
 }
 const LAT = Number(args.lat || 300);
+const HOLD = Math.max(0, Number(args.hold) || 0);
 const PAGES = String(args.pages || '/,/sheet/vitals,/sheet/meals,/timeline,/record,/record/daycare,/karte,/glance,/alerts,/more').split(',').map((s) => s.trim()).filter(Boolean);
 
 function loadPlaywright() {
@@ -121,12 +123,13 @@ async function measure(route) {
   const page = await ctx.newPage();
   page.on('pageerror', (e) => errors.push(String(e && e.message || e).slice(0, 120)));
   await page.goto(SITE + '/#' + route, { waitUntil: 'load' });
-  /* 止まるまで待つ: 偽物の要求が 1.5 秒出なくなるまで（最長 15 秒） */
-  const until = Date.now() + 15000;
+  /* 止まるまで待つ: 偽物の要求が 1.5 秒出なくなるまで（最長 15 秒）。--hold <ms> を付けると、少なくともその長さは待つ（裏の先読みまで数える時） */
+  const until = Date.now() + Math.max(15000, HOLD + 5000);
+  const holdEnd = Date.now() + HOLD;
   while (Date.now() < until) {
     await page.waitForTimeout(250);
     const now = Date.now() - t0;
-    if (inflight === 0 && now - Math.max(lastDone, reqs.length ? reqs[reqs.length - 1].start : 0) > 1500) break;
+    if (Date.now() >= holdEnd && inflight === 0 && now - Math.max(lastDone, reqs.length ? reqs[reqs.length - 1].start : 0) > 1500) break;
   }
   const ws = reqs.filter((x) => x.m !== 'OPTIONS');
   const key = (x) => x.m + ' ' + x.p;
