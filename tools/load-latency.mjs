@@ -1,8 +1,11 @@
 /*
  * 画面を開く速さを、偽の共通 DB で測る道具（2026-12-05）。本番へは1本も出さない。
  *
- *   node tools/load-latency.mjs [--pages /,/sheet/vitals] [--lat 300] [--gap 400] [--hold 30000] [--residents 16] [--daycare 8] [--role field|office|admin] [--rows 架空の行.json] [--json 保存先]
+ *   node tools/load-latency.mjs [--pages /,/sheet/vitals] [--lat 300] [--gap 400] [--hold 30000] [--residents 16] [--daycare 8] [--role field|office|admin] [--rows 架空の行.json] [--shift 4] [--twice] [--json 保存先]
  *   --hold は少なくともその長さ待つ（裏の先読みの後まで数える時）。--rows は表ごとに架空の行を渡して、下の既定の架空の行より先に使う
+ *   --shift N は勤務表の読み口（carelog_shift_duty）に、架空の職員1〜N が今日「早」（開始の時刻なし＝0:00 とみなす）の勤務表を答えさせる
+ *   （既定 0＝今までどおり null）。出勤者の表（attendance）は偽物が書いた行を覚えて、読む時に返す（同じ実行の中だけ・メモリだけ）
+ *   --twice は画面ごとに2回開く（2回目は1回目に書いた行が残った偽物で開く＝同じ日に開き直した時に書き込みが出ないかを見る）
  *
  * 何をするか:
  *   1. 接続先を架空の名前（https://fakemeasureonly.supabase.co）に向けて vite build する（出力は OS の一時置き場）
@@ -47,6 +50,8 @@ const NDAY = Math.max(0, Math.min(NRES, Number(args.daycare ?? 8)));
 const ROLE = ['admin', 'office', 'field'].includes(String(args.role)) ? String(args.role) : 'field';
 const HOLD = Math.max(0, Number(args.hold) || 0);
 /* --rows <JSON ファイル> … { "表の名前": [架空の行, …] } を渡すと、その表を読んだ時だけ既定の答えの代わりにその行を返す（行は架空の値だけにする） */
+const NSHIFT = Math.max(0, Math.min(8, Number(args.shift) || 0));
+const TWICE = args.twice === true;
 const ROWS = args.rows ? JSON.parse(fs.readFileSync(String(args.rows), 'utf8')) : {};
 const PAGES = String(args.pages || '/,/timeline,/sheet/vitals,/sheet/meals,/record,/record/daycare,/record/daycare/vitals-meals,/record/daycare/contact,/karte,/glance,/alerts,/more').split(',').map((s) => s.trim()).filter(Boolean);
 
@@ -175,6 +180,8 @@ function rosterRows(table, u) {
   return rows;
 }
 
+/** 偽物の出勤者の表（同じ実行の中だけ・--twice の2回目は1回目に書いた行が残る） */
+const ATTEND = [];
 const WRITE_FN = /(put|save|set|upsert|insert|update|delete|submit|apply|import|mark|lock|seen|note|beat|touch)/i;
 
 async function measure(route) {
@@ -217,12 +224,39 @@ async function measure(route) {
         daycare_plan: Array.from({ length: NDAY }, (_, i) => ({ sched_id: `S${i + 1}`, event_id: `E${i + 1}`, resident_id: i + 1, match: 'mid', dup: false, external: false, hospitalized: false,
           start_time: '09:30', end_time: '16:00', bathing: i % 2 === 0, bath_resident_id: i + 1, plan_rev: 1, updated_at: TODAY + 'T00:00:00+09:00' })),
       };
+      /* 勤務表（--shift N）: 架空の職員1〜N が今日「早」。氏名は職員の名簿（架空 職員N）と同じ＝日報の出勤者の自動入力の対象になる */
+      if (fn === 'carelog_shift_duty' && NSHIFT > 0) {
+        const d = String(Number(TODAY.slice(8, 10)));
+        const staff = Array.from({ length: NSHIFT }, (_, i) => ({ id: 'S' + (i + 1), name: `架空 職員${i + 1}`, mainDivision: '施設' }));
+        const plan = { cells: Object.fromEntries(staff.map((x) => [x.id, { [d]: '早' }])) };
+        const months = Object.fromEntries((Array.isArray(b.p_months) ? b.p_months : []).map((ym) => [ym, ym === TODAY.slice(0, 7) ? { plan, actual: null } : { plan: { cells: {} }, actual: null }]));
+        return r.fulfill({ status: 200, headers: h, body: JSON.stringify({ mode: 'live', staff, symbols: [], months }) });
+      }
       if (fn in EMPTY_RPC) return r.fulfill({ status: 200, headers: h, body: JSON.stringify(EMPTY_RPC[fn]) });
       return r.fulfill({ status: 200, headers: h, body: 'null' });
     }
     if (u.pathname.startsWith('/rest/v1/')) {
       const accept = q.headers()['accept'] || '';
       const single = accept.includes('vnd.pgrst.object');
+      /* 出勤者の表: 書いた行を覚え、読む時は day=eq・sort=gte の条件だけを当てて返す */
+      if (u.pathname === '/rest/v1/attendance') {
+        if (q.method() === 'POST') {
+          let list = []; try { list = JSON.parse(q.postData() || '[]'); } catch (e) { list = []; }
+          const added = [];
+          for (const row of Array.isArray(list) ? list : [list]) {
+            if (ATTEND.some((a) => a.day === row.day && a.staff_id === row.staff_id)) continue; // ignoreDuplicates と同じ
+            const nr = { id: ATTEND.length + 1, ...row, created_at: TODAY + 'T00:00:00+09:00', updated_at: TODAY + 'T00:00:00+09:00' };
+            ATTEND.push(nr); added.push(nr);
+          }
+          return r.fulfill({ status: 201, headers: h, body: JSON.stringify(added) });
+        }
+        if (q.method() === 'GET') {
+          const dq = u.searchParams.get('day'); const sq = u.searchParams.get('sort');
+          const rows = ATTEND.filter((a) => (!dq || !dq.startsWith('eq.') || a.day === dq.slice(3)) && (!sq || !sq.startsWith('gte.') || a.sort >= Number(sq.slice(4))));
+          if (single) return rows.length ? r.fulfill({ status: 200, headers: h, body: JSON.stringify(rows[0]) }) : r.fulfill({ status: 406, headers: h, body: JSON.stringify({ code: 'PGRST116', message: 'no rows' }) });
+          return r.fulfill({ status: 200, headers: { ...h, 'content-range': rows.length ? `0-${rows.length - 1}/${rows.length}` : '*/0' }, body: JSON.stringify(rows) });
+        }
+      }
       const given = ROWS[u.pathname.slice(9)];
       if (!single && Array.isArray(given) && given.length) return r.fulfill({ status: 200, headers: { ...h, 'content-range': '0-' + (given.length - 1) + '/' + given.length }, body: JSON.stringify(given) });
       const rows = q.method() === 'GET' ? rosterRows(u.pathname.slice(9), u) : null;
@@ -288,8 +322,9 @@ async function measure(route) {
 }
 
 const out = [];
-for (const r of PAGES) {
+for (const r of PAGES.flatMap((x) => (TWICE ? [x, x] : [x]))) {
   const m = await measure(r);
+  if (TWICE && out.some((o) => o.route === r)) m.route = r + '（2回目）';
   out.push(m);
   console.log([m.route.padEnd(30), '最初 ' + String(m.firstN).padStart(3) + '本・段' + m.firstDepth + '・' + String(m.firstIdle).padStart(5) + 'ms',
     m.firstDups.length ? '(最初の重複 ' + m.firstDups.join(' ') + ')' : '',
