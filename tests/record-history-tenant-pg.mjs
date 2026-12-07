@@ -98,8 +98,6 @@ for (const c of CASES) {
   }
 }
 await client.end()
-if (failed) {
-  console.error(`${failed} 件が契約と違います`)
-  process.exit(1)
-}
-console.log(`変更の記録のトリガ（0069）: ${CASES.length} 件すべて契約どおり`)
+if (failed) console.error(`${failed} 件が契約と違います`)
+else console.log(`変更の記録のトリガ（0069）: ${CASES.length} 件すべて契約どおり`)
+process.exit(failed === 0 ? 0 : 1)
