@@ -2,7 +2,7 @@
 -- 控え: care-backend の「毎晩のバックアップ」の 2026-12-07 3:00（日本時間）の回（Mac に30日・GitHub に10日残る。
 --   それより後の回には消した行が入っていない）。戻す時は、その回の db.dump を復号してから下の手順で流す。
 --
--- 手順（Mac のターミナルで・接続先は毎晩の控えと同じ管理用の接続）:
+-- 手順（Mac のターミナルで・接続先は本番の管理者（postgres）の接続。毎晩の控えの読むだけの役 backup_reader では表を作れず手順2で止まる）:
 --   1. 控えから record_history の中身だけを、別の名前の表へ入れる
 --        pg_restore --data-only --table=record_history --file=rh.sql db.dump
 --        rh.sql の「COPY public.record_history」を「COPY private.rh_0070_restore」に置き換える
