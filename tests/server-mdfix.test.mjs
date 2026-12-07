@@ -197,7 +197,14 @@ describe('★F39 record_history_capture の search_path に pg_temp を末尾で
     if (Number(defs[defs.length - 1].slice(0, 4)) >= 52) {
       assert.ok(lastBody.includes(TENANT_COL) && lastBody.includes(TENANT_VAL), '0052 以降なのに施設の印の列が無い')
     }
-    assert.equal(lastBody.replace(TENANT_COL, ' )').replace(TENANT_VAL, ' )'), body(mig('0010')), '本文が 0010 と違う（取込の判定が変わる）')
+    // 0069（2026-12-07 代表者「推奨どおり」）は、空だった施設の印を入れただけの更新を記録しない判定を1つ足した。
+    // 試験を直す理由: 仕様の変更（記録しない場面を1つ足した）。その判定の塊だけを外して、残りが 0010 と同じことは今までどおり確かめる
+    const SKIP_0069 =
+      " -- 空だった施設の印を入れただけの更新（施設の印の一括の入れ込み）も記録しない（0069） if (o ->> 'tenant_id') is null and (o - 'rev' - 'updated_at' - 'edited_by' - 'tenant_id') = (n - 'rev' - 'updated_at' - 'edited_by' - 'tenant_id') then return null; end if;"
+    if (Number(defs[defs.length - 1].slice(0, 4)) >= 69) {
+      assert.ok(lastBody.includes(SKIP_0069), '0069 以降なのに施設の印だけの更新を外す判定が無い')
+    }
+    assert.equal(lastBody.replace(SKIP_0069, '').replace(TENANT_COL, ' )').replace(TENANT_VAL, ' )'), body(mig('0010')), '本文が 0010 と違う（取込の判定が変わる）')
   })
 })
 
