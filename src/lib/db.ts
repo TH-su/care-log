@@ -115,6 +115,7 @@ import type { DaycareStaffing, DaycareTrainingSession, StaffingRole, trainingPay
 import { projectShiftMonth, projectShiftStaff, projectShiftSymbols } from './shiftDuty'
 import type { ShiftSource } from './shiftDuty'
 import { normalizeReporterName } from './reporterName'
+import { normalizeColorHex } from './noteColor'
 import { EXPLAINED_TOS, HOME_VISIT_PURPOSES, HOME_VISIT_TEXT_MAX } from './daycareHomeVisit'
 import type { DaycareHomeVisit, ExplainedTo, HomeVisitPurpose, homeVisitPayload } from './daycareHomeVisit'
 // デイの連絡帳（段階4・2026-11-09 計画C・0061）
@@ -235,7 +236,7 @@ const FLUID_COLS = 'id,resident_id,taken_on,taken_at,amount_ml,kind,recorded_by,
 // 「未入力」のままだと、2台目の終了が何度送っても競合のまま終わらなかったため
 // categories（分類・0032）は 2026-10-15 に足した。**0032 を当ててからこの版を公開する**（当てる前は列が無く読めない）
 const NOTE_COLS =
-  'id,note_on,shift,facility,category,resident_id,role_tags,categories,importance,body,occurred_at,ongoing,ended_at,ended_by,reporter_id,reporter_name,color,after16,rev,created_at'
+  'id,note_on,shift,facility,category,resident_id,role_tags,categories,importance,body,occurred_at,ongoing,ended_at,ended_by,reporter_id,reporter_name,color,color_hex,decision,decision_keep,after16,rev,created_at'
 const OUTING_COLS = 'id,resident_id,kind,start_on,start_at,end_on,end_at,companion,note,recorded_by,rev'
 const ATTENDANCE_COLS = 'day,staff_id,role,sort'
 const IMPORT_DAY_COLS = 'source,day,imported_at,src_rows,inserted,updated,skipped,native_skip,unmatched'
@@ -942,6 +943,10 @@ function normalizeNote(row: unknown): Note | null {
   if (Object.prototype.hasOwnProperty.call(r, 'categories')) {
     note.categories = normalizeCategories(Array.isArray(r.categories) ? r.categories.filter(isNoteCategory) : []) ?? []
   }
+  // 自由に選んだ色・指示・決定事項の印と保護（0071）。列を返さない経路では付けない＝分からない
+  if ('color_hex' in r) note.color_hex = normalizeColorHex(r.color_hex)
+  if ('decision' in r) note.decision = r.decision === true
+  if ('decision_keep' in r) note.decision_keep = r.decision_keep === true
   return note
 }
 
@@ -1412,6 +1417,9 @@ export type NoteEditField =
   | 'reporter_name'
   | 'role_tags'
   | 'categories'
+  | 'color_hex'
+  | 'decision'
+  | 'decision_keep'
   | 'shift'
   | 'ongoing'
   | 'ended_at'
@@ -1428,6 +1436,9 @@ const NOTE_CELL_FIELDS: readonly string[] = [
   'reporter_name',
   'role_tags',
   'categories',
+  'color_hex',
+  'decision',
+  'decision_keep',
   'shift',
   'ongoing',
   'ended_at',
@@ -1851,10 +1862,15 @@ function cellValueOf(field: string, v: unknown): CellValue | undefined {
       return oneOf(v, IMPORTANCES) ?? undefined
     case 'color':
       return oneOf(v, NOTE_COLORS) ?? undefined
+    // 自由に選んだ色（0071）: #rrggbb の小文字だけ（読めない値は送らない）
+    case 'color_hex':
+      return v === null ? null : (normalizeColorHex(v) ?? undefined)
     case 'shift':
       return oneOf(v, SHIFTS) ?? undefined
     case 'after16':
     case 'ongoing':
+    case 'decision':
+    case 'decision_keep':
       return typeof v === 'boolean' ? v : undefined
     case 'occurred_at': {
       if (typeof v !== 'string') return undefined
@@ -2079,6 +2095,9 @@ const NOTE_SEEN_FIELD_LIST = [
   'reporter_name',
   'role_tags',
   'categories',
+  'color_hex',
+  'decision',
+  'decision_keep',
   'shift',
   'ongoing',
   'ended_at',
@@ -12415,6 +12434,32 @@ export async function fetchStaleOngoingNotes(before: string): Promise<Note[]> {
     .limit(STALE_ONGOING_ROWS)) as Res<unknown>
   if (res.error !== null) throw readError(res)
   return list(res.data, normalizeNote, STALE_ONGOING_ROWS)
+}
+
+// ── 「指示・決定事項」の窓（0071・2026-12-08 本人指示） ────────────────────────────────
+
+/** 窓に出す上限（直近1週間＋保護した行。部分索引 notes_decision_idx の範囲で読む＝全件は読まない） */
+export const DECISION_ROWS = 300
+
+/**
+ * 「指示・決定事項」の印の付いた申し送り（取り消していない行）のうち、記録日が since 以降のものと、保護した行を
+ * 新しい順（記録日の降順・同じ日は書いた順の降順）で読む。読むだけ（端末に保存しない）。
+ */
+export async function fetchDecisionNotes(since: string): Promise<Note[]> {
+  assertDay(since)
+  const sb = await getClient()
+  const res = (await sb
+    .from('notes')
+    .select(NOTE_COLS)
+    .eq('decision', true)
+    .is('deleted_at', null)
+    .or(`note_on.gte.${since},decision_keep.is.true`)
+    .order('note_on', { ascending: false })
+    .order('created_at', { ascending: false })
+    .order('id', { ascending: false })
+    .limit(DECISION_ROWS)) as Res<unknown>
+  if (res.error !== null) throw readError(res)
+  return list(res.data, normalizeNote, DECISION_ROWS)
 }
 
 // ── ひと目ボード・見守りボードの読み込み（読むだけ。書かない・端末に保存しない） ────────────

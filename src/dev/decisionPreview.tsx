@@ -1,0 +1,114 @@
+// 「指示・決定事項」の窓・縦長のボタン・分類の窓の印・自由な色の見本（decision-preview.html から開く。npx vite で開いて見るだけ・公開物に入らない）。
+// ・架空データだけ（利用者は「架空利用者」、職員は「架空職員」）。保存は見本のメモリだけ（DB に送らない）
+// ・今日は端末の今日。?mode=dark で暗い配色・?open=1 で窓を開いた状態から
+// ・db.ts の関数は呼ばない（DecisionDialog に架空の load・save を渡す）
+
+import { StrictMode, useState } from 'react'
+import { createRoot } from 'react-dom/client'
+import '../styles/tokens.css'
+import '../index.css'
+import '../styles/sheet.css'
+import { DecisionDialog, DecisionRailButton, DecisionToggle } from '../components/DecisionBoard'
+import { ColorPicker } from '../components/sheet'
+import { COLOR_HEX_CLASS, colorHexStyle } from '../lib/noteColor'
+import { addDays, todayIso } from '../lib/format'
+import type { Note, NoteColor } from '../lib/types'
+
+const params = new URLSearchParams(location.search)
+if (params.get('mode') === 'dark') document.documentElement.dataset.mode = 'dark'
+
+const T = todayIso()
+const base = (id: number, ago: number, body: string, extra: Partial<Note> = {}): Note => ({
+  id,
+  note_on: addDays(T, -ago),
+  shift: 'day',
+  facility: null,
+  category: null,
+  resident_id: id % 3 === 0 ? null : id,
+  role_tags: [],
+  importance: 'normal',
+  body,
+  occurred_at: null,
+  ongoing: false,
+  ended_at: null,
+  reporter_id: (id % 4) + 1,
+  color: null,
+  after16: false,
+  decision: true,
+  decision_keep: false,
+  rev: 1,
+  ...extra,
+})
+let store: Note[] = [
+  base(1, 0, '架空の指示: 夕食後の服薬は看護師が確認してから配る（今週いっぱい）'),
+  base(2, 0, '架空の決定: 入浴の順番を変更。午前は2階から', { shift: 'night' }),
+  base(3, 2, '架空の連絡: 全体へ。消耗品の発注は金曜日にまとめる'),
+  base(4, 5, '架空の指示: 水分は1日1200mlを目安に記録する（主治医の指示・架空）', { after16: true }),
+  base(5, 12, '架空の決定: 面会は予約制のまま続ける（保護した分）', { decision_keep: true }),
+  base(6, 20, '印の無い行（窓には出ない）', { decision: false }),
+]
+
+function App() {
+  const [open, setOpen] = useState(params.get('open') === '1')
+  const [mark, setMark] = useState(false)
+  const [color, setColor] = useState<NoteColor | null>(null)
+  const [hex, setHex] = useState<string | null>('#c6ebba')
+  const rowStyle = colorHexStyle(hex)
+  return (
+    <main className="min-h-screen bg-bg p-4 text-ink">
+      <h1 className="mb-2 text-lg font-bold">指示・決定事項と自由な色の見本（架空データ）</h1>
+      <div className="dsheet-stack space-y-1">
+        <p data-presence-empty="" className="truncate text-sm" />
+        <div className="dsheet-frame-wrap">
+          <DecisionRailButton onOpen={() => setOpen(true)} />
+          <div className="dsheet-frame flex-1 rounded border border-border-strong bg-surface p-3" style={{ minHeight: 420 }}>
+            <p className="mb-2 text-base">（ここに日報の表が入る。左の黄色いボタンは表をスクロールしても同じ位置に残る）</p>
+            <div className={`flex items-center gap-gap border border-border p-1 ${COLOR_HEX_CLASS}`} style={rowStyle ?? undefined}>
+              <span className="flex-1 text-base text-ink">架空利用者01　架空の申し送り本文（自由な色の行）</span>
+              <span className="text-sm text-ink2">架空職員</span>
+              <ColorPicker
+                value={color}
+                hex={hex}
+                onPickHex={(h) => {
+                  setHex(h)
+                  setColor(null)
+                }}
+                onChange={(c) => {
+                  setColor(c)
+                  setHex(null)
+                }}
+                ariaLabel="この行の色"
+              />
+            </div>
+            <div className={`dsheet-night-body mt-2 border border-border p-1 ${COLOR_HEX_CLASS}`} style={colorHexStyle('#123456') ?? undefined}>
+              夜勤の赤字の本文（濃い自由な色の地）
+            </div>
+            <div className="mt-4">
+              <DecisionToggle value={mark} disabled={false} onChange={setMark} />
+            </div>
+          </div>
+        </div>
+      </div>
+      <DecisionDialog
+        open={open}
+        onClose={() => setOpen(false)}
+        targetLabel={(id) => (id === null ? 'スタッフへ（全体）' : `架空利用者${String(id).padStart(2, '0')}`)}
+        reporterText={(n) => `架空職員${String(n.reporter_id ?? 0).padStart(2, '0')}`}
+        onPickDay={() => undefined}
+        load={async () => store}
+        save={async (target, edits) => {
+          const id = (target as { id: number }).id
+          const v = (edits as Record<string, { value: unknown }>).decision_keep?.value === true
+          store = store.map((n) => (n.id === id ? { ...n, decision_keep: v } : n))
+          return { status: 'applied', row: store.find((n) => n.id === id) ?? null, applied: ['decision_keep'], settled: [], conflicts: [] }
+        }}
+      />
+    </main>
+  )
+}
+
+createRoot(document.getElementById('root')!).render(
+  <StrictMode>
+    <App />
+  </StrictMode>,
+)

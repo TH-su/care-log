@@ -19,6 +19,7 @@
 //
 // 規律: トークン由来クラスのみ・色だけで意味を伝えない・実名や記録本文をコードに書かない・console 出力なし
 
+import { colorHexLabel } from '../lib/noteColor'
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
 import {
@@ -809,6 +810,10 @@ const NOTE_FIELD_NAME: Record<string, string> = {
   role_tags: '職種タグ',
   // 申し送りの分類（体調・食事など・0032・2026-10-15）
   categories: '分類',
+  // 0071（2026-12-08）
+  color_hex: '自由な色',
+  decision: '指示・決定事項の印',
+  decision_keep: '指示・決定事項の保護',
   shift: '勤務帯',
   ongoing: '継続',
   ended_at: '継続の終了',
@@ -871,7 +876,11 @@ function noteValueText(
       return SHIFT_LABEL[v as Shift] ?? String(v)
     case 'after16':
     case 'ongoing':
+    case 'decision':
+    case 'decision_keep':
       return v === true ? 'はい' : 'いいえ'
+    case 'color_hex':
+      return colorHexLabel(String(v))
     case 'role_tags':
     case 'categories':
       return Array.isArray(v) && v.length > 0 ? v.join('・') : 'なし'

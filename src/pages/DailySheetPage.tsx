@@ -226,6 +226,8 @@ import { groupNotesByResident, noteGroupLines, noteSectionOf } from '../lib/note
 import type { NoteGroupRow, NoteSection } from '../lib/noteGroup'
 import { matchSearch, noteSearchText, parseSearchQuery } from '../lib/noteSearch'
 import { normalizeCategories, scheduleColorPatch } from '../lib/noteCategory'
+import { COLOR_HEX_CLASS, colorHexStyle } from '../lib/noteColor'
+import { DecisionDialog, DecisionRailButton, DecisionToggle } from '../components/DecisionBoard'
 import { reporterPrimary } from '../lib/reporterPick'
 // 発熱者・他症状者のバイタル欄の印（A1 平熱との差・A9 SpO2 の個別の下限）。平熱と目標は画面を開いた時に1回読んで控える
 // （個別の目標は読み込みの控えを通す＝先読みがもう一度読まない・2026-10-29）
@@ -809,6 +811,9 @@ type NotePatch = Partial<
     | 'role_tags'
     | 'shift'
     | 'categories'
+    | 'color_hex'
+    | 'decision'
+    | 'decision_keep'
   >
 >
 
@@ -2640,6 +2645,8 @@ export function DailySheetPage({
   )
   const nameStaff = useMemo(() => mergeById(allStaff, staff), [allStaff, staff])
   const nameResidents = useMemo(() => mergeById(allResidents, residents), [allResidents, residents])
+  /** 〔指示・決定事項〕の窓（0071・2026-12-08 本人指示） */
+  const [decisionOpen, setDecisionOpen] = useState(false)
 
   // ── 日ごとの取得（キャッシュ＋同時実行の上限）──────────────
   const cacheRef = useRef(new Map<string, DailyReport>())
@@ -3734,6 +3741,10 @@ export function DailySheetPage({
             位置を計算し直す処理が要らない（iPhone で縦のスクロールが重かった原因）。印刷では高さの上限だけを外し、
             従来どおり全部の行を紙へ流す（横の扱いは従来の枠のまま＝紙の見た目・改ページを変えない） */}
         {/* dsheet-legible: 日報の画面だけ文字 16px・行 26px と列幅を差し替える（2026-10-31 本人裁定・sheet.css。印刷は従来のまま） */}
+        {/* 枠の左に〔指示・決定事項〕の縦長のボタン（0071・2026-12-08 本人指示）。枠は中だけがスクロールするので、
+            枠の外に置いたボタンはスクロールしても同じ位置に残る。画面だけ（紙は今までどおり枠だけ） */}
+        <div className="dsheet-frame-wrap">
+        <DecisionRailButton onOpen={() => setDecisionOpen(true)} />
         <SheetFrame className="dsheet-frame dsheet-legible sheet-frame-fit print:!max-h-none">
           {/* 器の幅は「画面幅」か「固定列の合計（SHEET_MIN_W・画面では SHEET_VIEW_MIN_W＝2026-10-31）」の広い方で決める。
               w-max（＝width: max-content）にすると器の幅が中身の最大コンテンツ幅になり、
@@ -3799,7 +3810,16 @@ export function DailySheetPage({
             ))}
           </div>
         </SheetFrame>
+        </div>
       </div>
+
+      <DecisionDialog
+        open={decisionOpen}
+        onClose={() => setDecisionOpen(false)}
+        targetLabel={(id) => (id === null ? 'スタッフへ（全体）' : noteTargetName(nameResidents.find((r) => r.id === id), id))}
+        reporterText={(n) => reporterLabel(n, (id) => nameStaff.find((x) => x.id === id)?.name ?? `職員ID ${id}`)}
+        onPickDay={goDay}
+      />
 
       <ConfirmDialog
         open={confirm !== null}
@@ -4815,7 +4835,9 @@ function DaySheet({
       const rawNote = notesRef.current.find((n) => n.id === note.id) ?? note
       // 時間によるロック（2026-10-15 仕様 §2）: ロック中の欄の行は直さない（画面は読み取り専用にしてあるが、編集の途中で
       // 時刻を越えた時の確定・打ちかけがここへ来る）。打った本文は捨てずに行の一言に残す（写して書き直せる）
-      if (isLockedNow(rawNote.shift, rawNote.after16)) {
+      // 指示・決定事項の印と保護だけの更新はロックの後も送る（サーバーの notes_lock_guard も止めない・0071）
+      const decisionOnly = Object.keys(patch).every((k) => k === 'decision' || k === 'decision_keep')
+      if (!decisionOnly && isLockedNow(rawNote.shift, rawNote.after16)) {
         const typed = typeof patch.body === 'string' && patch.body.trim() !== '' ? `（入力した内容：${patch.body.trim()}）` : ''
         setRowStatus(key, { tone: 'danger', text: `▲ ${NOTE_LOCKED_MESSAGE}${typed}` })
         return
@@ -7091,6 +7113,8 @@ interface SheetCtx {
   staffById: Map<number, Staff>
   /** 入力封鎖中・観測できていない間は true（セルを読み取り専用にする） */
   disabled: boolean
+  /** ロックだけで読み取り専用にしている（0071）。指示・決定事項の印はロックの後も付け外しできる（サーバーも印だけの更新は止めない） */
+  lockOnly?: boolean
   status: Record<string, RowStatus>
   setStatus: (key: string, s: RowStatus | null) => void
   openResident: (t: PickTarget) => void
@@ -8947,7 +8971,7 @@ function NoteBlock({
   const shown = matched === null ? null : countMatched(rows, matched)
   const locked = lock.locked && !lock.unlocked
   // ロック中は保存済みの行を読み取り専用にする（封鎖中と同じ扱い。✕・色・対象・記入者・本文も変えられない）
-  const savedCtx: SheetCtx = locked && !ctx.disabled ? { ...ctx, disabled: true } : ctx
+  const savedCtx: SheetCtx = locked && !ctx.disabled ? { ...ctx, disabled: true, lockOnly: true } : ctx
   // 検索で絞り込んでいる間も空の書きかけ行は出さない（結果の間に空行を挟まない）。〔＋行〕も出さない（足した空行が見えないため）
   const searching = matched !== null
   const shownDrafts = visibleNoteDrafts(drafts, locked || searching)
@@ -9137,9 +9161,14 @@ function NoteRow({
   const lines = group ? noteGroupLines(group, nameOf) : []
 
   const setColor = (n: Note | null, c: NoteColor | null) => {
-    if (n) void onUpdateNote(n, { color: c })
+    // 5色・色なしを選んだ時は、自由に選んだ色を外して一緒に送る（0071）
+    // 自由な色は空でもいつも一緒に送る＝他の端末が自由な色を付けていたら、2つを組で競合にする（サーバーの色の組・0071）
+    if (n) void onUpdateNote(n, { color: c, color_hex: null })
     else if (draft) onPatchDraft(draft.key, { color: c })
   }
+  /** 自由な色を選んだ（0071）。5色の名前は空にして送る＝旧版の端末では色なしに見える（旧版は自由な色を知らない） */
+  const setHex = (n: Note, hex: string) => void onUpdateNote(n, { color: null, color_hex: hex })
+  const rowHexStyle = !multi && first ? colorHexStyle(first.color_hex) : null
   /** 対象を選ぶ行き先。まとめた行は、まとめた記録の全部の対象を選び直す（行＝その方の記録のため） */
   const pickTarget = () =>
     ctx.openResident({ for: 'noteTarget', key: multi ? `gids:${notes.map((n) => n.id).join(',')}` : rowKey })
@@ -9152,7 +9181,9 @@ function NoteRow({
     // 色の無い行だけ1行おきの縞を敷く＝意味のある色が縞に負けない（指示16）。
     // まとめた行は記録ごとの色をその本文の地に敷く（行全体には敷かない＝他の記録まで同じ色に見せない）
     <div
-      className={`${color && !multi ? NOTE_COLOR_CLASS[color] : alt ? 'sheet-alt' : ''}${hidden ? ' dsheet-search-hide' : ''}`}
+      // 自由に選んだ色（0071）がある行は、その色を地に敷き、行の中の文字の色を地に合わせる（colorHexStyle）
+      className={`${rowHexStyle !== null ? COLOR_HEX_CLASS : color && !multi ? NOTE_COLOR_CLASS[color] : alt ? 'sheet-alt' : ''}${hidden ? ' dsheet-search-hide' : ''}`}
+      style={rowHexStyle ?? undefined}
       // くらべて選んだ後のフォーカスの戻り先（〔くらべて選ぶ〕は解決すると消えるため）。まとめた行は本文ごとに付ける
       id={first && !multi ? `cl-note-row-${ctx.day}-${first.id}` : undefined}
       tabIndex={first && !multi ? -1 : undefined}
@@ -9215,8 +9246,9 @@ function NoteRow({
                   id={`cl-note-row-${ctx.day}-${n.id}`}
                   tabIndex={-1}
                   className={`flex ${perLineReporter ? 'items-stretch' : 'items-start'}${i > 0 ? ' border-t border-border' : ''}${
-                    n.color ? ` ${NOTE_COLOR_CLASS[n.color]}` : ''
+                    colorHexStyle(n.color_hex) !== null ? ` ${COLOR_HEX_CLASS}` : n.color ? ` ${NOTE_COLOR_CLASS[n.color]}` : ''
                   }${dim ? ' dsheet-search-dim' : ''}`}
+                  style={colorHexStyle(n.color_hex) ?? undefined}
                 >
                   <div className={`flex min-w-0 flex-1 items-start${perLineReporter ? ' border-r border-border' : ''}`}>
                   <div className="min-w-0 flex-1">
@@ -9283,6 +9315,8 @@ function NoteRow({
                       <Cell width="var(--w-reporter)" className="flex items-center">
                         <ColorPicker
                           value={n.color}
+                          hex={n.color_hex}
+                          onPickHex={(h) => setHex(n, h)}
                           onChange={(c) => setColor(n, c)}
                           ariaLabel={`${i + 1}件目の色`}
                           disabled={disabled}
@@ -9335,13 +9369,23 @@ function NoteRow({
               <ColorPicker
                 key={n.id}
                 value={n.color}
+                hex={n.color_hex}
+                onPickHex={(h) => setHex(n, h)}
                 onChange={(c) => setColor(n, c)}
                 ariaLabel={`${i + 1}件目の色`}
                 disabled={disabled}
               />
             ))
           ) : (
-            <ColorPicker value={color} onChange={(c) => setColor(first, c)} ariaLabel="この行の色" disabled={disabled} />
+            <ColorPicker
+              value={color}
+              hex={first?.color_hex ?? null}
+              // 自由な色は保存した行だけ（書きかけの行は保存の時に5色だけを送る）
+              onPickHex={first ? (h) => setHex(first, h) : undefined}
+              onChange={(c) => setColor(first, c)}
+              ariaLabel="この行の色"
+              disabled={disabled}
+            />
           )}
         </Cell>
         )}
@@ -9502,7 +9546,21 @@ function NoteCategoryModal({
                     label={head}
                     scheduleDisabled={!ctx.canSchedule}
                     // 「予定」を付けた・外した時は行の色も一緒に送る（ピンク・2026-10-20）
-                    onChange={(next) => void onUpdateNote(n, { categories: next, ...scheduleColorPatch(n.categories, next, n.color) })}
+                    onChange={(next) => {
+                      const cp = scheduleColorPatch(n.categories, next, n.color)
+                      // 「予定」を付けてピンクにする時は、自由に選んだ色も外す（ピンクが見えるように・0071）
+                      const hp = cp.color === 'pink' && n.color_hex ? { color_hex: null } : {}
+                      void onUpdateNote(n, { categories: next, ...cp, ...hp })
+                    }}
+                  />
+                  {/* 「指示・決定事項」の印（0071・2026-12-08 本人指示）。付けた行が見出しの左の〔指示・決定事項〕の窓に出る */}
+                  <DecisionToggle
+                    value={n.decision === true}
+                    // ロックだけが理由の時は押せる（印と保護だけの更新はロックで止めない・0071）
+                    disabled={disabled && ctx.lockOnly !== true}
+                    label={head}
+                    // 印を外す時は保護も外す（後で付け直した時に、黙って期限なしの保護に戻らないように）
+                    onChange={(v) => void onUpdateNote(n, v ? { decision: true } : { decision: false, ...(n.decision_keep ? { decision_keep: false } : {}) })}
                   />
                   {/* 重要度（見出しは上に置く＝狭い画面・文字200%でもボタンが窓の幅に収まる） */}
                   <div className="space-y-1">
@@ -9558,7 +9616,7 @@ function NoteCategoryModal({
             />
             <p className="text-sm text-ink2">
               <span aria-hidden="true">ⓘ </span>
-              この行はまだ保存されていません。分類は保存の時に一緒に送ります。重要度・変更の記録は保存後に使えます。
+              この行はまだ保存されていません。分類は保存の時に一緒に送ります。重要度・指示・決定事項の印・変更の記録は保存後に使えます。
             </p>
           </div>
         ) : null}

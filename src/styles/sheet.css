@@ -1415,6 +1415,11 @@ main:has(.dsheet-frame) {
     flex-shrink: 0;
     white-space: nowrap;
   }
+  /* 日報の表題行の上下の余白を 8px → 4px（2026-12-08 本人指示「日付欄も上下に少し詰める」。ボタンの 44px は割らない） */
+  header:has(#cl-daily-header-slot) .cl-daily-header-row {
+    padding-top: var(--sp-1);
+    padding-bottom: var(--sp-1);
+  }
 }
 
 /* 日報の表題行を iPhone（640px 未満）で薄くし、上に固定しない（2026-11-20 本人指示「上部帯は上下幅を縮めて良い・帯の文字は小さくなって良い」）。
@@ -1941,5 +1946,117 @@ main:has(.dsheet-frame) {
     color: var(--c-danger);
     font-weight: var(--fw-bold);
     box-shadow: inset 0 0 0 2px var(--c-danger);
+  }
+}
+
+
+/* ── 申送の上の余白を詰める・〔指示・決定事項〕（2026-12-08 本人指示・0071。画面だけ・紙は変えない） ──
+   1. 表題行（日付の操作がある帯）の上下の余白を 8px → 4px（ボタンの 44px は割らない・640px 以上の塊の中）。639px 以下は上の指定（2026-11-20）のまま
+   2. main の上の余白を 8px → 4px
+   3. 他の端末の入力中の一言の行（PresenceSummary）は、日報では空の時に場所を取らない（出た時だけ1行を取る＝その間は表が1行ぶん下がる）
+   4. 日報の枠の左に縦長の〔指示・決定事項〕のボタン（黄色・黒枠・太字）。枠は中だけがスクロールするので、ボタンは同じ位置に残る */
+.dsheet-frame-wrap > .dsheet-decision-rail {
+  display: none;
+}
+@media screen {
+  main:has(.dsheet-frame) {
+    padding-top: var(--sp-1);
+  }
+  .dsheet-stack > p[data-presence-empty] {
+    display: none;
+  }
+  .dsheet-stack > p[data-presence-empty] + .dsheet-frame-wrap {
+    margin-top: 0 !important;
+  }
+  .dsheet-frame-wrap {
+    display: flex;
+    align-items: flex-start;
+    gap: var(--sp-1);
+  }
+  .dsheet-frame-wrap > .dsheet-frame {
+    flex: 1 1 auto;
+    min-width: 0;
+  }
+  .dsheet-frame-wrap > .dsheet-decision-rail {
+    display: flex;
+    flex: 0 0 auto;
+    align-items: center;
+    justify-content: center;
+    width: var(--tap-min);
+    min-height: 13em;
+    padding: var(--sp-2) 0;
+    border: 3px solid var(--dsheet-c-decision-line);
+    border-radius: 6px;
+    background: var(--dsheet-c-decision-bg);
+    color: var(--dsheet-c-decision-ink);
+    font-size: var(--fs-base);
+    font-weight: var(--fw-bold);
+    line-height: 1.1;
+    letter-spacing: 0.08em;
+    writing-mode: vertical-rl;
+    text-orientation: upright;
+    cursor: pointer;
+  }
+  .dsheet-frame-wrap > .dsheet-decision-rail:focus-visible {
+    outline: 3px solid var(--c-primary);
+    outline-offset: 2px;
+  }
+}
+/* 黄色・黒枠の色（tokens.css に無い色なので日報の専用の変数に置く。暗い表示でも黄色の地に黒い字のまま＝目印の色を変えない。
+   地と字の差 14:1 以上） */
+:root {
+  --dsheet-c-decision-bg: #ffd84d;
+  --dsheet-c-decision-ink: #111111;
+  --dsheet-c-decision-line: #111111;
+}
+.dsheet-decision-toggle,
+.dsheet-decision-keep {
+  border: 2px solid var(--c-ink);
+  background: var(--c-surface);
+  color: var(--c-ink);
+}
+.dsheet-decision-toggle.is-on,
+.dsheet-decision-keep.is-on {
+  border-color: var(--dsheet-c-decision-line);
+  background: var(--dsheet-c-decision-bg);
+  color: var(--dsheet-c-decision-ink);
+}
+.dsheet-decision-head {
+  background: var(--dsheet-c-decision-bg);
+  color: var(--dsheet-c-decision-ink);
+}
+.dsheet-decision-head button {
+  /* 黄色い帯の中のボタンは、暗い表示でも黄色の地に黒い字・黒い枠（帯の外の地の色を持ち込まない） */
+  border-color: var(--dsheet-c-decision-line);
+  background: transparent;
+  color: var(--dsheet-c-decision-ink);
+}
+
+/* 自由に選んだ行の色（0071・2026-12-08 本人指示）。地の色と字の色は行の style の変数（noteColor.ts の colorHexStyle）で受け、
+   画面だけで当てる（紙は地を刷らないので、字の色も今までどおりの濃い字のまま） */
+@media screen {
+  .dsheet-hex-row {
+    background-color: var(--dsheet-hex-bg);
+    --c-ink: var(--dsheet-hex-ink);
+    --c-ink2: var(--dsheet-hex-ink2);
+    --c-ink3: var(--dsheet-hex-ink3);
+    --c-danger: var(--dsheet-hex-danger);
+    --c-link: var(--dsheet-hex-link);
+  }
+  /* 行の中に描く窓（色の窓・分類の窓）は、行の色に合わせた字の色を受け継がず、画面の元の字の色に戻す
+     （窓の地は画面の地のまま＝行の字の色だと暗い表示で地と同じ色になって読めない） */
+  body {
+    --dsheet-base-ink: var(--c-ink);
+    --dsheet-base-ink2: var(--c-ink2);
+    --dsheet-base-ink3: var(--c-ink3);
+    --dsheet-base-danger: var(--c-danger);
+    --dsheet-base-link: var(--c-link);
+  }
+  .dsheet-hex-row :is(.cl-color-pop, .cl-modal-root) {
+    --c-ink: var(--dsheet-base-ink);
+    --c-ink2: var(--dsheet-base-ink2);
+    --c-ink3: var(--dsheet-base-ink3);
+    --c-danger: var(--dsheet-base-danger);
+    --c-link: var(--dsheet-base-link);
   }
 }

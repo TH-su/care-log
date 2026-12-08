@@ -132,6 +132,10 @@ const TABLE_LABEL: Record<string, Record<string, string>> = {
     reporter_id: '記入者',
     reporter_name: '記入者（一覧に無い名前）',
     color: '行の色',
+    // 0071（2026-12-08）
+    color_hex: '行の色（自由な色）',
+    decision: '指示・決定事項の印',
+    decision_keep: '指示・決定事項の保護',
     after16: '16時以降',
   },
   outings: {
