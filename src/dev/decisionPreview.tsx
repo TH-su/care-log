@@ -10,7 +10,7 @@ import '../index.css'
 import '../styles/sheet.css'
 import { DecisionDialog, DecisionRailButton, DecisionToggle } from '../components/DecisionBoard'
 import { ColorPicker, SheetCell } from '../components/sheet'
-import { AFTER16_ROW_HEX, COLOR_HEX_CLASS, colorHexStyle } from '../lib/noteColor'
+import { COLOR_HEX_CLASS, colorHexStyle } from '../lib/noteColor'
 import { addDays, todayIso } from '../lib/format'
 import type { Note, NoteColor } from '../lib/types'
 
@@ -90,10 +90,11 @@ function App() {
           </div>
         </div>
       </div>
-      {/* 16時以降の欄の水色と、Enter だけで改行するセル（架空の文） */}
+      {/* 16時以降の欄の水色の帯と、Enter だけで改行するセル（架空の文） */}
       <section aria-label="16時以降の欄の見本" className="mt-4 border border-border-strong">
+        <div className="dsheet-note-title dsheet-title-note dsheet-title-late flex items-center gap-1 px-1 font-bold">日勤申し送り（16時以降）</div>
         {[0, 1].map((i) => (
-          <div key={i} className={`${COLOR_HEX_CLASS}${i ? ' sheet-alt' : ''}`} style={colorHexStyle(AFTER16_ROW_HEX) ?? undefined}>
+          <div key={i} className={i ? 'sheet-alt' : ''}>
             <SheetCell
               value={i ? '架空の申し送り（2行目の見本）' : late}
               onCommit={(v) => setLate(v)}

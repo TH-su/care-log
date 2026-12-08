@@ -1103,6 +1103,14 @@
   background: var(--dsheet-c-note-bg);
   color: var(--dsheet-c-note-ink);
 }
+/* 日勤申し送り（16時以降）の帯は画面だけ鮮やかな水色（#5796f2・添付の色から取った値・2026-12-08 本人指示）。
+   暗い表示でも同じ地と濃い字（5.9:1）。記載の行は日勤の欄と同じ縞のまま。紙はピンクのまま */
+@media screen {
+  .dsheet-title-late {
+    background: #5796f2;
+    color: #14191f;
+  }
+}
 .dsheet-title-care {
   background: var(--dsheet-c-care-bg);
   color: var(--dsheet-c-care-ink);

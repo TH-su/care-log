@@ -226,7 +226,7 @@ import { groupNotesByResident, noteGroupLines, noteSectionOf } from '../lib/note
 import type { NoteGroupRow, NoteSection } from '../lib/noteGroup'
 import { matchSearch, noteSearchText, parseSearchQuery } from '../lib/noteSearch'
 import { normalizeCategories, scheduleColorPatch } from '../lib/noteCategory'
-import { AFTER16_ROW_HEX, COLOR_HEX_CLASS, colorHexStyle } from '../lib/noteColor'
+import { COLOR_HEX_CLASS, colorHexStyle } from '../lib/noteColor'
 import { noteRowHex } from '../lib/decision'
 import { DecisionDialog, DecisionRailButton, DecisionToggle } from '../components/DecisionBoard'
 import { reporterPrimary } from '../lib/reporterPick'
@@ -2195,10 +2195,12 @@ function SideFoldSummary({
  * 色の意味は必ず文字（日勤申し送り／デイサービス／夜勤申し送り）が持ち、
  * 色は「実物と同じ場所を探せる」ための補助に留める（色だけで意味を伝えない）。
  */
-type NoteTone = 'note' | 'care' | 'night'
+type NoteTone = 'note' | 'late' | 'care' | 'night'
 
 const NOTE_TONE_CLASS: Record<NoteTone, string> = {
   note: 'dsheet-title-note',
+  // 日勤申し送り（16時以降）の帯は、画面だけ鮮やかな水色（2026-12-08 本人指示・sheet.css の .dsheet-title-late）。紙はピンクのまま
+  late: 'dsheet-title-note dsheet-title-late',
   care: 'dsheet-title-care',
   night: 'dsheet-title-night',
 }
@@ -6907,8 +6909,7 @@ function DaySheet({
               ctx={ctx}
               className="dsheet-late-block"
               title="日勤申し送り（16時以降）"
-              tone="note"
-              baseHex={AFTER16_ROW_HEX}
+              tone="late"
               rows={lateNotes}
               lock={lockViews[1]}
               onToggleUnlock={unlockFor(1)}
@@ -8932,8 +8933,6 @@ interface NoteBlockProps {
   onToggleUnlock?: () => void
   /** 検索で合った記録の id（null＝絞り込んでいない・仕様 §1） */
   matched: ReadonlySet<number> | null
-  /** 色を選んでいない行に敷く地の色（16時以降の欄の水色・2026-12-08 本人指示）。省略＝今までどおり縞 */
-  baseHex?: string
 }
 
 /**
@@ -8966,7 +8965,6 @@ function NoteBlock({
   lock,
   onToggleUnlock,
   matched,
-  baseHex,
 }: NoteBlockProps) {
   const count = rows.length
   // 行の並びは読み込みの並び（時刻→id）のまま。保存した直後の行は末尾にある。同じ方の行があれば、日勤・16時以降・夜勤では
@@ -9034,7 +9032,6 @@ function NoteBlock({
             onResolve={onResolve}
             onHistory={onHistory}
             lock={lock}
-            baseHex={baseHex}
           />
         )
       })}
@@ -9066,7 +9063,6 @@ function NoteBlock({
           onHistory={onHistory}
           onTouch={onTouch}
           lock={lock}
-          baseHex={baseHex}
         />
       ))}
     </section>
@@ -9127,7 +9123,6 @@ function NoteRow({
   onHistory,
   onTouch,
   lock,
-  baseHex,
 }: NoteRowProps) {
   // 送信待ちの登録の行（ck あり）は直せる（変更は notes#ck:<ck> に積む）。それ以外の送信待ちの行は直せない
   const disabled = ctx.disabled || (draft?.locked === true && draft.ck === undefined)
@@ -9176,8 +9171,6 @@ function NoteRow({
   /** 自由な色を選んだ（0071）。5色の名前は空にして送る＝旧版の端末では色なしに見える（旧版は自由な色を知らない） */
   const setHex = (n: Note, hex: string) => void onUpdateNote(n, { color: null, color_hex: hex })
   const rowHexStyle = !multi && first ? colorHexStyle(noteRowHex(first)) : null
-  /** 色を選んでいない行に敷く欄の地の色（16時以降の水色）。まとめた行も行全体に敷き、記録ごとに選んだ色はその本文の地が勝つ */
-  const baseStyle = rowHexStyle === null && !(color && !multi) && baseHex !== undefined ? colorHexStyle(baseHex) : null
   /** 対象を選ぶ行き先。まとめた行は、まとめた記録の全部の対象を選び直す（行＝その方の記録のため） */
   const pickTarget = () =>
     ctx.openResident({ for: 'noteTarget', key: multi ? `gids:${notes.map((n) => n.id).join(',')}` : rowKey })
@@ -9191,9 +9184,8 @@ function NoteRow({
     // まとめた行は記録ごとの色をその本文の地に敷く（行全体には敷かない＝他の記録まで同じ色に見せない）
     <div
       // 自由に選んだ色（0071）がある行は、その色を地に敷き、行の中の文字の色を地に合わせる（colorHexStyle）
-      // 欄の地の色（baseStyle）は画面だけ＝紙では今までどおりの縞（sheet-alt）を残す
-      className={`${rowHexStyle !== null ? COLOR_HEX_CLASS : color && !multi ? NOTE_COLOR_CLASS[color] : baseStyle !== null ? `${COLOR_HEX_CLASS}${alt ? ' sheet-alt' : ''}` : alt ? 'sheet-alt' : ''}${hidden ? ' dsheet-search-hide' : ''}`}
-      style={rowHexStyle ?? baseStyle ?? undefined}
+      className={`${rowHexStyle !== null ? COLOR_HEX_CLASS : color && !multi ? NOTE_COLOR_CLASS[color] : alt ? 'sheet-alt' : ''}${hidden ? ' dsheet-search-hide' : ''}`}
+      style={rowHexStyle ?? undefined}
       // くらべて選んだ後のフォーカスの戻り先（〔くらべて選ぶ〕は解決すると消えるため）。まとめた行は本文ごとに付ける
       id={first && !multi ? `cl-note-row-${ctx.day}-${first.id}` : undefined}
       tabIndex={first && !multi ? -1 : undefined}
