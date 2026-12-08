@@ -2083,3 +2083,11 @@ main:has(.dsheet-frame) {
     margin-left: calc(4px - var(--sp-4, 1rem));
   }
 }
+
+/* 指示・決定事項の〔リンク〕で着いた記事の行を、少しの間だけ太い枠で囲む（画面だけ・2026-12-08 本人指示） */
+@media screen {
+  .dsheet-jump-hit {
+    outline: 3px solid var(--c-ink);
+    outline-offset: -3px;
+  }
+}

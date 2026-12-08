@@ -81,6 +81,8 @@ export interface DecisionDialogProps {
   targetLabel: (residentId: number | null) => string
   /** 日付を押した時にその日の日報へ移る */
   onPickDay: (day: string) => void
+  /** 〔リンク〕を押した時にその記事の行へ移る（2026-12-08 本人指示）。省略＝〔リンク〕を出さない */
+  onJumpNote?: (note: Note) => void
   /** 読み取り・保存（既定は db.ts。開発用の見本だけが架空の関数を渡す） */
   load?: typeof fetchDecisionNotes
   save?: typeof saveNoteEdits
@@ -91,6 +93,7 @@ export function DecisionDialog({
   onClose,
   targetLabel,
   onPickDay,
+  onJumpNote,
   load: loadRows = fetchDecisionNotes,
   save = saveNoteEdits,
 }: DecisionDialogProps) {
@@ -240,6 +243,20 @@ export function DecisionDialog({
                           <span className="shrink-0 text-sm text-ink2">
                             {keep ? '保護中（期限なし）' : `${fmtDayLabel(decisionUntil(n.note_on))}まで表示`}
                           </span>
+                          {onJumpNote ? (
+                            // 〔リンク〕: 窓を閉じて、日報のその記事の行へ移る（〔保護〕の左・2026-12-08 本人指示）
+                            <button
+                              type="button"
+                              aria-label={`${fmtDayLabel(n.note_on)}・${targetLabel(n.resident_id)}の記事へ移る`}
+                              onClick={() => {
+                                onClose()
+                                onJumpNote(n)
+                              }}
+                              className="h-7 min-h-0 shrink-0 rounded-md border-2 border-ink bg-surface px-2 text-sm font-bold leading-none text-ink"
+                            >
+                              リンク
+                            </button>
+                          ) : null}
                           <button
                             type="button"
                             aria-pressed={keep}

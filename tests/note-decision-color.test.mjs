@@ -141,7 +141,7 @@ describe('指示・決定事項の見た目（2026-12-08 本人指示の2回目�
     assert.doesNotMatch(src, /SHIFT_LABEL/)
     assert.doesNotMatch(src, /16時以降/)
     assert.doesNotMatch(src, /reporterText|記入 \{/)
-    assert.match(src, /<div className="flex items-center gap-gap">\s*<p className="min-w-0 flex-1 break-words text-lg font-bold text-ink">\{targetLabel\(n\.resident_id\)\}<\/p>\s*<span className="shrink-0 text-sm text-ink2">[\s\S]*?まで表示[\s\S]*?<\/span>\s*<button[\s\S]*?dsheet-decision-keep[\s\S]*?<\/button>\s*<\/div>\s*<p className="whitespace-pre-wrap break-words text-base text-ink">\{n\.body\}<\/p>/)
+    assert.match(src, /<div className="flex items-center gap-gap">\s*<p className="min-w-0 flex-1 break-words text-lg font-bold text-ink">\{targetLabel\(n\.resident_id\)\}<\/p>\s*<span className="shrink-0 text-sm text-ink2">[\s\S]*?まで表示[\s\S]*?<\/span>\s*\{onJumpNote \? \([\s\S]*?\) : null\}\s*<button[\s\S]*?dsheet-decision-keep[\s\S]*?<\/button>\s*<\/div>\s*<p className="whitespace-pre-wrap break-words text-base text-ink">\{n\.body\}<\/p>/)
   })
   it('縦のボタンを左へ寄せる（左の余白 4px・画面だけ）', () => {
     assert.match(read('src/styles/sheet.css'), /@media screen \{\s*\.dsheet-stack > \.dsheet-frame-wrap \{\s*margin-left: calc\(4px - var\(--sp-4, 1rem\)\);/)
@@ -181,5 +181,21 @@ describe('色を敷いた行の字の色（2026-12-08 反証レビューの4件�
     assert.match(css, /\.dsheet-hex-row :is\(\.cl-color-pop, \.cl-modal-root, \.bg-surface, \.dsheet-own-color\) \{[^}]*--c-ink: var\(--dsheet-base-ink\);[^}]*--c-ok: var\(--dsheet-base-ok\);[^}]*--c-warn: var\(--dsheet-base-warn\);/)
     assert.match(css, /\.dsheet-hex-row \{[^}]*--c-ok: var\(--dsheet-hex-ok\);[^}]*--c-warn: var\(--dsheet-hex-warn\);/)
     assert.match(read('src/pages/DailySheetPage.tsx'), /n\.color \? ` \$\{NOTE_COLOR_CLASS\[n\.color\]\} dsheet-own-color`/)
+  })
+})
+
+describe('指示・決定事項の〔リンク〕（2026-12-08 本人指示・6回目）', () => {
+  it('〔保護〕の左に〔リンク〕を置き、押すと窓を閉じてその記事へ移る', () => {
+    const src = read('src/components/DecisionBoard.tsx')
+    assert.match(src, /まで表示`\}\s*<\/span>\s*\{onJumpNote \? \([\s\S]*?onClose\(\)\s*onJumpNote\(n\)[\s\S]*?リンク\s*<\/button>\s*\) : null\}\s*<button\s*type="button"\s*aria-pressed=\{keep\}/)
+  })
+  it('日報は記事の行（cl-note-row-日-番号）を待って中ほどへ送る・ほかの日なら先にその日へ移る', () => {
+    const src = read('src/pages/DailySheetPage.tsx')
+    assert.match(src, /onJumpNote=\{\(n\) => goDecisionNote\(n\.note_on, n\.id\)\}/)
+    assert.match(src, /const here = visibleDays\.includes\(noteDay\)/)
+    assert.match(src, /if \(!here\) goDay\(noteDay\)/)
+    assert.match(src, /document\.getElementById\(`cl-note-row-\$\{j\.noteDay\}-\$\{j\.noteId\}`\)/)
+    assert.match(src, /el\.scrollIntoView\(\{ block: 'center', inline: 'nearest' \}\)/)
+    assert.match(read('src/styles/sheet.css'), /\.dsheet-jump-hit \{\s*outline: 3px solid var\(--c-ink\);/)
   })
 })
