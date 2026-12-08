@@ -727,9 +727,11 @@ export function BathRecordPage({ staff: staffProp, actorId }: BathRecordPageProp
                 setDayMsg(null)
                 setDay(todayIso())
               }}
-              className="min-h-tap rounded border border-border-strong bg-surface px-3 text-base text-ink"
+              aria-label="今日の入浴の記録を見る"
+              // 申送の〔今日〕と同じ見た目（青い太枠・青い字・sheet.css の .dsheet-today-btn・2026-12-08 本人指示）
+              className="dsheet-today-btn min-h-tap rounded-md bg-surface px-3 text-base font-bold"
             >
-              今日へ
+              今日
             </button>
           ) : null}
           <div className="min-w-0">

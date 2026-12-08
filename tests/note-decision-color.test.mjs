@@ -220,3 +220,13 @@ describe('日付バーの〔今日〕（2026-12-08 本人指示・7回目）', (
     assert.ok(contrastRatio('#8ab4ff', '#1a2127') >= 4.5)
   })
 })
+
+describe('与薬・入浴の〔今日〕も申送と同じ見た目（2026-12-08 本人指示・8回目）', () => {
+  for (const [p, what] of [['src/pages/MedRecordPage.tsx', '与薬'], ['src/pages/BathRecordPage.tsx', '入浴']]) {
+    it(`${what}: 名前は「今日」・青い太枠・青い字`, () => {
+      const src = read(p)
+      assert.doesNotMatch(src, />\s*今日へ\s*</)
+      assert.match(src, new RegExp(`aria-label="今日の${what}の記録を見る"[\\s\\S]*?className="dsheet-today-btn min-h-tap rounded-md bg-surface px-3 text-base font-bold"\\s*>\\s*今日\\s*</button>`))
+    })
+  }
+})
