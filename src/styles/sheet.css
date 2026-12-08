@@ -2041,5 +2041,22 @@ main:has(.dsheet-frame) {
     --c-ink2: var(--dsheet-hex-ink2);
     --c-ink3: var(--dsheet-hex-ink3);
     --c-danger: var(--dsheet-hex-danger);
+    --c-link: var(--dsheet-hex-link);
+  }
+  /* 行の中に描く窓（色の窓・分類の窓）は、行の色に合わせた字の色を受け継がず、画面の元の字の色に戻す
+     （窓の地は画面の地のまま＝行の字の色だと暗い表示で地と同じ色になって読めない） */
+  body {
+    --dsheet-base-ink: var(--c-ink);
+    --dsheet-base-ink2: var(--c-ink2);
+    --dsheet-base-ink3: var(--c-ink3);
+    --dsheet-base-danger: var(--c-danger);
+    --dsheet-base-link: var(--c-link);
+  }
+  .dsheet-hex-row :is(.cl-color-pop, .cl-modal-root) {
+    --c-ink: var(--dsheet-base-ink);
+    --c-ink2: var(--dsheet-base-ink2);
+    --c-ink3: var(--dsheet-base-ink3);
+    --c-danger: var(--dsheet-base-danger);
+    --c-link: var(--dsheet-base-link);
   }
 }

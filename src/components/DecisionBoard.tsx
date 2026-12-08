@@ -9,7 +9,7 @@
 // 個人情報: 画面に出すのは日報と同じ（対象の表示名・本文・記入者）。console に出さない。
 
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { fetchDecisionNotes, saveNoteEdits } from '../lib/db'
+import { DECISION_ROWS, fetchDecisionNotes, saveNoteEdits } from '../lib/db'
 import { decisionSince, decisionUntil, pickDecisionRows } from '../lib/decision'
 import { fmtDayLabel, todayIso } from '../lib/format'
 import { SHIFT_LABEL } from '../lib/types'
@@ -99,6 +99,8 @@ export function DecisionDialog({
 }: DecisionDialogProps) {
   const [phase, setPhase] = useState<Phase>('loading')
   const [rows, setRows] = useState<Note[]>([])
+  /** 読んだ数が上限に届いた（古い分が出ていないかもしれない） */
+  const [full, setFull] = useState(false)
   const [today, setToday] = useState(todayIso)
   /** 行ごとの一言（保護の送信の結果） */
   const [msg, setMsg] = useState<Record<number, { tone: 'ok' | 'warn' | 'danger'; text: string }>>({})
@@ -115,6 +117,7 @@ export function DecisionDialog({
       const got = await loadRows(decisionSince(t))
       if (gen !== genRef.current) return
       setRows(pickDecisionRows(got, decisionSince(t)))
+      setFull(got.length >= DECISION_ROWS)
       setMsg({})
       setPhase('ready')
     } catch {
@@ -203,6 +206,12 @@ export function DecisionDialog({
             直近1週間の指示・決定事項はありません。日報の申し送りの〔分類〕の窓で〔指示・決定事項〕を押すと、ここに出ます。
           </p>
         ) : (
+          <>
+          {full ? (
+            <p className="mb-2 text-base text-ink2" role="status">
+              <span aria-hidden="true">▲ </span>多いため新しい{DECISION_ROWS}件だけを出しています。要らなくなった保護は外してください。
+            </p>
+          ) : null}
           <ol className="space-y-3">
             {groups.map((g) => (
               <li key={g.day}>
@@ -242,6 +251,7 @@ export function DecisionDialog({
                           <button
                             type="button"
                             aria-pressed={keep}
+                            aria-label={`${fmtDayLabel(n.note_on)}・${targetLabel(n.resident_id)}の指示・決定事項を${keep ? '保護中（押すと外す）' : '保護する'}`}
                             disabled={busy[n.id] === true}
                             onClick={() => void toggleKeep(n)}
                             className={`dsheet-decision-keep min-h-tap min-w-tap shrink-0 rounded-md px-3 text-base font-bold disabled:opacity-50${
@@ -267,6 +277,7 @@ export function DecisionDialog({
               </li>
             ))}
           </ol>
+          </>
         )}
       </div>
     </ModalShell>

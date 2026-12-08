@@ -307,6 +307,22 @@ begin
     end if;
   end if;
 
+  -- ---------- 行の色の組（0071）: 5色と自由な色が両方送られ、片方が競合なら相方も書かずに競合へ ----------
+  -- （他の端末が選んだ色と、この端末が選んだ色が両方残り、相手の色を選び直しても見た目が変わらない行を作らない）
+  if v_edits ? 'color' and v_edits ? 'color_hex' then
+    if 'color' = any (v_conf) and not ('color_hex' = any (v_conf)) then
+      v_write := array_remove(v_write, 'color_hex');
+      v_settled := array_remove(v_settled, 'color_hex');
+      v_conf := v_conf || 'color_hex'::text;
+      v_reason := v_reason || jsonb_build_object('color_hex', v_reason ->> 'color');
+    elsif 'color_hex' = any (v_conf) and not ('color' = any (v_conf)) then
+      v_write := array_remove(v_write, 'color');
+      v_settled := array_remove(v_settled, 'color');
+      v_conf := v_conf || 'color'::text;
+      v_reason := v_reason || jsonb_build_object('color', v_reason ->> 'color_hex');
+    end if;
+  end if;
+
   -- ---------- 書く（1欄でも書く時だけ） ----------
   if v_live and cardinality(v_write) > 0 then
     update notes set
@@ -648,7 +664,7 @@ end;
 $fn$;
 
 comment on function public.notes_lock_guard() is
-  '申し送りの時間によるロック（現場のログインだけ。日勤・デイ 17:00／16時以降 24:00／夜勤 翌8:00＋猶予30分・日本時間。継続の終了だけの更新と、指示・決定事項の印・保護だけの更新は止めない）。止めた時は P0001・note_locked: …。0033・0071。';
+  '申し送りの時間によるロック（現場のログインだけ。日勤 17:00／デイ 19:00（0063）／16時以降 24:00／夜勤 翌8:00＋猶予30分・日本時間。継続の終了だけの更新と、指示・決定事項の印・保護だけの更新は止めない）。止めた時は P0001・note_locked: …。0033・0063・0071。';
 
 -- 計算だけの関数は API から呼ばせない（トリガは所有者の権限で呼ぶ）
 revoke all on function public.notes_lock_guard() from public, anon, authenticated;

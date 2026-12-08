@@ -1005,6 +1005,10 @@ export function ColorPicker({ value, onChange, ariaLabel, disabled = false, hex 
   const hexNow = normalizeColorHex(hex)
   /** 「その他の色」で選びかけの色（〔この色にする〕を押すまで送らない） */
   const [custom, setCustom] = useState<string>(hexNow ?? '#ffe066')
+  // 行の色が他の端末・別の選び方で変わったら、選びかけの色も今の色にそろえる（窓を閉じている間だけ）
+  useEffect(() => {
+    if (!open && hexNow !== null) setCustom(hexNow)
+  }, [hexNow, open])
   const pw = free ? PICKER_W_FREE : PICKER_W
   const ph = free ? PICKER_H_FREE : PICKER_H
   const [pos, setPos] = useState<PickerPos | null>(null)
@@ -1135,7 +1139,7 @@ export function ColorPicker({ value, onChange, ariaLabel, disabled = false, hex 
           role="group"
           aria-label={ariaLabel}
           style={listStyle}
-          className="z-30 w-max rounded-md border border-border-strong bg-surface p-2"
+          className="cl-color-pop z-30 w-max rounded-md border border-border-strong bg-surface p-2"
         >
           {COLOR_ORDER.map((c) => {
             const selected = c === value && hexNow === null

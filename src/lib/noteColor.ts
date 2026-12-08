@@ -80,6 +80,9 @@ export function colorHexStyle(hex: string | null | undefined): Record<string, st
     '--dsheet-hex-ink': ink,
     '--dsheet-hex-ink2': k.ink2,
     '--dsheet-hex-ink3': k.ink3,
-    '--dsheet-hex-danger': k.danger,
+    // 注意の赤が淡い灰・紫の地で 4.5:1 に届かない時は主の字にする（読めることを先にする）
+    '--dsheet-hex-danger': contrastRatio(h, k.danger) >= 4.5 ? k.danger : ink,
+    // リンク色の字（分類・記入者のボタン）は地に合わせられないので主の字にそろえる（下線などの形はそのまま）
+    '--dsheet-hex-link': ink,
   }
 }

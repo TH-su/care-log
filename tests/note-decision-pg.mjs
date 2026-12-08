@@ -108,6 +108,24 @@ const CASES = [
     },
   },
   {
+    name: '5色と自由な色を両方送り、5色だけが競合したら自由な色も書かない（色の組）',
+    async run() {
+      await client.query(`update notes set color = 'green' where id = 901`)
+      const r = await as('office', (q) => edit(q, { color: { value: null, base: 'blue' }, color_hex: { value: '#123456', base: null } }))
+      const w = await row()
+      return r.status === 'conflict' && w.color === 'green' && w.color_hex === null
+    },
+  },
+  {
+    name: '5色と自由な色を両方送り、自由な色だけが競合したら5色も書かない（色の組）',
+    async run() {
+      await client.query(`update notes set color_hex = '#abcdef' where id = 901`)
+      const r = await as('office', (q) => edit(q, { color: { value: 'yellow', base: null }, color_hex: { value: null, base: null } }))
+      const w = await row()
+      return r.status === 'conflict' && w.color === null && w.color_hex === '#abcdef'
+    },
+  },
+  {
     name: '現場・ロック後: 印と保護だけの変更は止めない',
     async run() {
       await setNow('2026-11-05T10:00:00+09:00')

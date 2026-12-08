@@ -4835,7 +4835,9 @@ function DaySheet({
       const rawNote = notesRef.current.find((n) => n.id === note.id) ?? note
       // 時間によるロック（2026-10-15 仕様 §2）: ロック中の欄の行は直さない（画面は読み取り専用にしてあるが、編集の途中で
       // 時刻を越えた時の確定・打ちかけがここへ来る）。打った本文は捨てずに行の一言に残す（写して書き直せる）
-      if (isLockedNow(rawNote.shift, rawNote.after16)) {
+      // 指示・決定事項の印と保護だけの更新はロックの後も送る（サーバーの notes_lock_guard も止めない・0071）
+      const decisionOnly = Object.keys(patch).every((k) => k === 'decision' || k === 'decision_keep')
+      if (!decisionOnly && isLockedNow(rawNote.shift, rawNote.after16)) {
         const typed = typeof patch.body === 'string' && patch.body.trim() !== '' ? `（入力した内容：${patch.body.trim()}）` : ''
         setRowStatus(key, { tone: 'danger', text: `▲ ${NOTE_LOCKED_MESSAGE}${typed}` })
         return
@@ -7111,6 +7113,8 @@ interface SheetCtx {
   staffById: Map<number, Staff>
   /** 入力封鎖中・観測できていない間は true（セルを読み取り専用にする） */
   disabled: boolean
+  /** ロックだけで読み取り専用にしている（0071）。指示・決定事項の印はロックの後も付け外しできる（サーバーも印だけの更新は止めない） */
+  lockOnly?: boolean
   status: Record<string, RowStatus>
   setStatus: (key: string, s: RowStatus | null) => void
   openResident: (t: PickTarget) => void
@@ -8967,7 +8971,7 @@ function NoteBlock({
   const shown = matched === null ? null : countMatched(rows, matched)
   const locked = lock.locked && !lock.unlocked
   // ロック中は保存済みの行を読み取り専用にする（封鎖中と同じ扱い。✕・色・対象・記入者・本文も変えられない）
-  const savedCtx: SheetCtx = locked && !ctx.disabled ? { ...ctx, disabled: true } : ctx
+  const savedCtx: SheetCtx = locked && !ctx.disabled ? { ...ctx, disabled: true, lockOnly: true } : ctx
   // 検索で絞り込んでいる間も空の書きかけ行は出さない（結果の間に空行を挟まない）。〔＋行〕も出さない（足した空行が見えないため）
   const searching = matched !== null
   const shownDrafts = visibleNoteDrafts(drafts, locked || searching)
@@ -9158,7 +9162,8 @@ function NoteRow({
 
   const setColor = (n: Note | null, c: NoteColor | null) => {
     // 5色・色なしを選んだ時は、自由に選んだ色を外して一緒に送る（0071）
-    if (n) void onUpdateNote(n, { color: c, ...(n.color_hex ? { color_hex: null } : {}) })
+    // 自由な色は空でもいつも一緒に送る＝他の端末が自由な色を付けていたら、2つを組で競合にする（サーバーの色の組・0071）
+    if (n) void onUpdateNote(n, { color: c, color_hex: null })
     else if (draft) onPatchDraft(draft.key, { color: c })
   }
   /** 自由な色を選んだ（0071）。5色の名前は空にして送る＝旧版の端末では色なしに見える（旧版は自由な色を知らない） */
@@ -9551,9 +9556,11 @@ function NoteCategoryModal({
                   {/* 「指示・決定事項」の印（0071・2026-12-08 本人指示）。付けた行が見出しの左の〔指示・決定事項〕の窓に出る */}
                   <DecisionToggle
                     value={n.decision === true}
-                    disabled={disabled}
+                    // ロックだけが理由の時は押せる（印と保護だけの更新はロックで止めない・0071）
+                    disabled={disabled && ctx.lockOnly !== true}
                     label={head}
-                    onChange={(v) => void onUpdateNote(n, { decision: v })}
+                    // 印を外す時は保護も外す（後で付け直した時に、黙って期限なしの保護に戻らないように）
+                    onChange={(v) => void onUpdateNote(n, v ? { decision: true } : { decision: false, ...(n.decision_keep ? { decision_keep: false } : {}) })}
                   />
                   {/* 重要度（見出しは上に置く＝狭い画面・文字200%でもボタンが窓の幅に収まる） */}
                   <div className="space-y-1">

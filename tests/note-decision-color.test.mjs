@@ -94,7 +94,7 @@ describe('画面の結線', () => {
     assert.match(css, /\.dsheet-frame-wrap > \.dsheet-decision-rail \{\s*display: none;\s*\}/)
   })
   it('分類の窓に印のボタン・色の窓に自由な色をつなぐ', () => {
-    assert.match(page, /<DecisionToggle[\s\S]*?onChange=\{\(v\) => void onUpdateNote\(n, \{ decision: v \}\)\}/)
+    assert.match(page, /<DecisionToggle[\s\S]*?disabled=\{disabled && ctx\.lockOnly !== true\}[\s\S]*?onChange=\{\(v\) => void onUpdateNote\(n, v \? \{ decision: true \} : \{ decision: false, \.\.\.\(n\.decision_keep \? \{ decision_keep: false \} : \{\}\) \}\)\}/)
     assert.equal((page.match(/onPickHex=\{/g) ?? []).length, 3)
   })
   it('確認欄に「夜勤」の字を出さない', () => {

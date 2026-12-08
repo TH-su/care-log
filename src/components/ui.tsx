@@ -350,7 +350,7 @@ export function ModalShell({
   const box = useVisualViewportBox(open && fitVisualViewport)
   if (!open) return null
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4" style={box}>
+    <div className="cl-modal-root fixed inset-0 z-50 flex items-center justify-center p-4" style={box}>
       {/* 背景の覆い。トークン色に不透明度を掛けるため、独立要素に opacity を当てる。
           閉じられるダイアログでは覆い自体を native button にする（div+onClick を作らない）。
           tabIndex=-1 でタブ順には入れず、キーボードは Esc と各ボタンで閉じる。 */}

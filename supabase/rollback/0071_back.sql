@@ -599,7 +599,7 @@ end;
 $fn$;
 
 comment on function public.notes_lock_guard() is
-  '申し送りの時間によるロック（現場のログインだけ。日勤・デイ 17:00／16時以降 24:00／夜勤 翌8:00＋猶予30分・日本時間。継続の終了だけの更新は止めない）。止めた時は P0001・note_locked: …。0033。';
+  '申し送りの時間によるロック（現場のログインだけ。日勤 17:00／デイ 19:00（0063）／16時以降 24:00／夜勤 翌8:00＋猶予30分・日本時間。継続の終了だけの更新は止めない）。止めた時は P0001・note_locked: …。0033・0063。';
 
 -- 計算だけの関数は API から呼ばせない（トリガは所有者の権限で呼ぶ）
 revoke all on function public.notes_lock_guard() from public, anon, authenticated;
