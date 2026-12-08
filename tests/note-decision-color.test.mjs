@@ -37,7 +37,7 @@ describe('自由な色（noteColor）', () => {
   it('濃い地には明るい字、明るい地には濃い字（どちらも 4.5:1 以上）', () => {
     assert.equal(inkFor('#ffffff'), INK_ON_LIGHT)
     assert.equal(inkFor('#000080'), INK_ON_DARK)
-    // 「その他の色」で選べるどの色でも、行の主の字は地との差 4.5:1 以上（中間の明るさは黒か白に切り替える）
+    // 「その他の色」で選べるどの色でも、行の主の字は地との差 4.5:1 以上（真ん中あたりの明るさは黒か白に切り替える）
     for (const h of ['#000000', '#123456', '#ff0000', '#00ff00', '#0000ff', '#808080', '#ffff00', '#ffffff', '#7f7f7f', '#e05050']) {
       assert.ok(contrastRatio(h, colorHexStyle(h)['--dsheet-hex-ink']) >= 4.5, `${h}`)
     }

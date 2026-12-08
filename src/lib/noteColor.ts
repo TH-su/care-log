@@ -71,7 +71,7 @@ export function colorHexStyle(hex: string | null | undefined): Record<string, st
   const h = normalizeColorHex(hex)
   if (h === null) return null
   const k = inkFor(h)
-  // 中間の明るさの地（例 #ff0000）は濃い字・明るい字のどちらも 4.5:1 に届かないことがあるので、主の字だけ黒か白にする
+  // 真ん中あたりの明るさの地（例 #ff0000）は濃い字・明るい字のどちらも 4.5:1 に届かないことがあるので、主の字だけ黒か白にする
   // （黒・白の強い方は、どの地でも 4.5:1 以上になる）
   const ink =
     contrastRatio(h, k.ink) >= 4.5 ? k.ink : contrastRatio(h, '#000000') >= contrastRatio(h, '#ffffff') ? '#000000' : '#ffffff'
