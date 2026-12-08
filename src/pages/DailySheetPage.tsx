@@ -3818,7 +3818,6 @@ export function DailySheetPage({
         open={decisionOpen}
         onClose={() => setDecisionOpen(false)}
         targetLabel={(id) => (id === null ? 'スタッフへ（全体）' : noteTargetName(nameResidents.find((r) => r.id === id), id))}
-        reporterText={(n) => reporterLabel(n, (id) => nameStaff.find((x) => x.id === id)?.name ?? `職員ID ${id}`)}
         onPickDay={goDay}
       />
 
