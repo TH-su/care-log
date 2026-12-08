@@ -39,14 +39,17 @@ describe('自由な色（noteColor）', () => {
     assert.equal(inkFor('#000080'), INK_ON_DARK)
     // 「その他の色」で選べるどの色でも、行の主の字は地との差 4.5:1 以上（中間の明るさは黒か白に切り替える）
     for (const h of ['#000000', '#123456', '#ff0000', '#00ff00', '#0000ff', '#808080', '#ffff00', '#ffffff', '#7f7f7f', '#e05050']) {
-      assert.ok(contrastRatio(h, colorHexStyle(h)['--c-ink']) >= 4.5, `${h}`)
+      assert.ok(contrastRatio(h, colorHexStyle(h)['--dsheet-hex-ink']) >= 4.5, `${h}`)
     }
   })
   it('行の style は地の色と文字の変数を返す。形の違う色は null（塗らない）', () => {
     const st = colorHexStyle('#FFE066')
-    assert.equal(st.backgroundColor, '#ffe066')
-    assert.equal(st['--c-ink'], INK_ON_LIGHT.ink)
-    assert.equal(st['--c-danger'], INK_ON_LIGHT.danger)
+    assert.equal(st['--dsheet-hex-bg'], '#ffe066')
+    assert.equal(st['--dsheet-hex-ink'], INK_ON_LIGHT.ink)
+    assert.equal(st['--dsheet-hex-danger'], INK_ON_LIGHT.danger)
+    // 字の色の差し替えは画面だけ（紙は地を刷らないので、明るい字にすると白い紙に白い字になる）
+    const css = read('src/styles/sheet.css')
+    assert.match(css, /@media screen \{\s*\.dsheet-hex-row \{\s*background-color: var\(--dsheet-hex-bg\);\s*--c-ink: var\(--dsheet-hex-ink\);/)
     assert.equal(colorHexStyle('nope'), null)
     assert.equal(colorHexStyle(null), null)
   })

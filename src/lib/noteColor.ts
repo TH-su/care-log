@@ -59,9 +59,13 @@ export function inkFor(hex: string): typeof INK_ON_LIGHT | typeof INK_ON_DARK {
   return contrastRatio(hex, INK_ON_LIGHT.ink) >= contrastRatio(hex, INK_ON_DARK.ink) ? INK_ON_LIGHT : INK_ON_DARK
 }
 
+/** 自由な色を敷く行に付ける印（sheet.css が画面だけで地の色と字の色を当てる。紙は今までどおり地なし・濃い字） */
+export const COLOR_HEX_CLASS = 'dsheet-hex-row'
+
 /**
- * 行に敷く時の style（地の色と、行の中の文字の色の変数を上書きする）。形が違う色は null（塗らない）。
- * 文字の色は tokens の変数（--c-ink・--c-ink2・--c-ink3・--c-danger）を行の中だけで差し替える＝暗い表示でも読める
+ * 行に敷く時の style（地の色と、行の中の字の色を CSS の変数で渡す）。形が違う色は null（塗らない）。
+ * 実際に当てるのは sheet.css の .dsheet-hex-row（@media screen の中だけ）＝紙では字の色を変えない
+ * （紙は地を刷らないので、明るい字に変えると白い紙に白い字になる）
  */
 export function colorHexStyle(hex: string | null | undefined): Record<string, string> | null {
   const h = normalizeColorHex(hex)
@@ -72,10 +76,10 @@ export function colorHexStyle(hex: string | null | undefined): Record<string, st
   const ink =
     contrastRatio(h, k.ink) >= 4.5 ? k.ink : contrastRatio(h, '#000000') >= contrastRatio(h, '#ffffff') ? '#000000' : '#ffffff'
   return {
-    backgroundColor: h,
-    '--c-ink': ink,
-    '--c-ink2': k.ink2,
-    '--c-ink3': k.ink3,
-    '--c-danger': k.danger,
+    '--dsheet-hex-bg': h,
+    '--dsheet-hex-ink': ink,
+    '--dsheet-hex-ink2': k.ink2,
+    '--dsheet-hex-ink3': k.ink3,
+    '--dsheet-hex-danger': k.danger,
   }
 }

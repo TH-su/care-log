@@ -2031,3 +2031,15 @@ main:has(.dsheet-frame) {
   background: transparent;
   color: var(--dsheet-c-decision-ink);
 }
+
+/* 自由に選んだ行の色（0071・2026-12-08 本人指示）。地の色と字の色は行の style の変数（noteColor.ts の colorHexStyle）で受け、
+   画面だけで当てる（紙は地を刷らないので、字の色も今までどおりの濃い字のまま） */
+@media screen {
+  .dsheet-hex-row {
+    background-color: var(--dsheet-hex-bg);
+    --c-ink: var(--dsheet-hex-ink);
+    --c-ink2: var(--dsheet-hex-ink2);
+    --c-ink3: var(--dsheet-hex-ink3);
+    --c-danger: var(--dsheet-hex-danger);
+  }
+}

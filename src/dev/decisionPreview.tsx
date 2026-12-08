@@ -10,7 +10,7 @@ import '../index.css'
 import '../styles/sheet.css'
 import { DecisionDialog, DecisionRailButton, DecisionToggle } from '../components/DecisionBoard'
 import { ColorPicker } from '../components/sheet'
-import { colorHexStyle } from '../lib/noteColor'
+import { COLOR_HEX_CLASS, colorHexStyle } from '../lib/noteColor'
 import { addDays, todayIso } from '../lib/format'
 import type { Note, NoteColor } from '../lib/types'
 
@@ -63,7 +63,7 @@ function App() {
           <DecisionRailButton onOpen={() => setOpen(true)} />
           <div className="dsheet-frame flex-1 rounded border border-border-strong bg-surface p-3" style={{ minHeight: 420 }}>
             <p className="mb-2 text-base">（ここに日報の表が入る。左の黄色いボタンは表をスクロールしても同じ位置に残る）</p>
-            <div className="flex items-center gap-gap border border-border p-1" style={rowStyle ?? undefined}>
+            <div className={`flex items-center gap-gap border border-border p-1 ${COLOR_HEX_CLASS}`} style={rowStyle ?? undefined}>
               <span className="flex-1 text-base text-ink">架空利用者01　架空の申し送り本文（自由な色の行）</span>
               <span className="text-sm text-ink2">架空職員</span>
               <ColorPicker
@@ -80,7 +80,7 @@ function App() {
                 ariaLabel="この行の色"
               />
             </div>
-            <div className="dsheet-night-body mt-2 border border-border p-1" style={colorHexStyle('#123456') ?? undefined}>
+            <div className={`dsheet-night-body mt-2 border border-border p-1 ${COLOR_HEX_CLASS}`} style={colorHexStyle('#123456') ?? undefined}>
               夜勤の赤字の本文（濃い自由な色の地）
             </div>
             <div className="mt-4">

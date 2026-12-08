@@ -226,7 +226,7 @@ import { groupNotesByResident, noteGroupLines, noteSectionOf } from '../lib/note
 import type { NoteGroupRow, NoteSection } from '../lib/noteGroup'
 import { matchSearch, noteSearchText, parseSearchQuery } from '../lib/noteSearch'
 import { normalizeCategories, scheduleColorPatch } from '../lib/noteCategory'
-import { colorHexStyle } from '../lib/noteColor'
+import { COLOR_HEX_CLASS, colorHexStyle } from '../lib/noteColor'
 import { DecisionDialog, DecisionRailButton, DecisionToggle } from '../components/DecisionBoard'
 import { reporterPrimary } from '../lib/reporterPick'
 // 発熱者・他症状者のバイタル欄の印（A1 平熱との差・A9 SpO2 の個別の下限）。平熱と目標は画面を開いた時に1回読んで控える
@@ -9177,7 +9177,7 @@ function NoteRow({
     // まとめた行は記録ごとの色をその本文の地に敷く（行全体には敷かない＝他の記録まで同じ色に見せない）
     <div
       // 自由に選んだ色（0071）がある行は、その色を地に敷き、行の中の文字の色を地に合わせる（colorHexStyle）
-      className={`${rowHexStyle !== null ? '' : color && !multi ? NOTE_COLOR_CLASS[color] : alt ? 'sheet-alt' : ''}${hidden ? ' dsheet-search-hide' : ''}`}
+      className={`${rowHexStyle !== null ? COLOR_HEX_CLASS : color && !multi ? NOTE_COLOR_CLASS[color] : alt ? 'sheet-alt' : ''}${hidden ? ' dsheet-search-hide' : ''}`}
       style={rowHexStyle ?? undefined}
       // くらべて選んだ後のフォーカスの戻り先（〔くらべて選ぶ〕は解決すると消えるため）。まとめた行は本文ごとに付ける
       id={first && !multi ? `cl-note-row-${ctx.day}-${first.id}` : undefined}
@@ -9241,7 +9241,7 @@ function NoteRow({
                   id={`cl-note-row-${ctx.day}-${n.id}`}
                   tabIndex={-1}
                   className={`flex ${perLineReporter ? 'items-stretch' : 'items-start'}${i > 0 ? ' border-t border-border' : ''}${
-                    n.color && colorHexStyle(n.color_hex) === null ? ` ${NOTE_COLOR_CLASS[n.color]}` : ''
+                    colorHexStyle(n.color_hex) !== null ? ` ${COLOR_HEX_CLASS}` : n.color ? ` ${NOTE_COLOR_CLASS[n.color]}` : ''
                   }${dim ? ' dsheet-search-dim' : ''}`}
                   style={colorHexStyle(n.color_hex) ?? undefined}
                 >
