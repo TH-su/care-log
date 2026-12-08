@@ -15,8 +15,13 @@ export type RichKind = 'b' | 'i'
 
 export const RICH_MARK: Record<RichKind, string> = { b: '**', i: '__' }
 
-/** 組になった印を探す（印・中身1文字以上・同じ印で閉じる）。中身は最短 */
-const PAIR_RE = /(\*\*|__)([\s\S]+?)\1/
+/**
+ * 組になった印を探す（印・中身1文字以上・同じ印で閉じる）。中身は最短。
+ * ・「*」「_」が3つ以上続く所（記入欄の線「______」・区切りの「*****」）は印にしない（文字を消さない）
+ * ・英数字に挟まれた「__」（a__b__c のような書き方）は斜体にしない
+ * ・閉じた印のすぐ後ろに次の組の印が続く形（**甲****乙**＝ボタンで続けて太字にした時）は2つの組
+ */
+const PAIR_RE = /(?<!\*)\*\*(?!\*)([\s\S]+?)(?<!\*)\*\*|(?<![_A-Za-z0-9])__(?!_)([\s\S]+?)(?<!_)__(?![A-Za-z0-9])/
 
 /** 解析の深さの上限（組の中の組。極端に深い文でも止まる） */
 const MAX_DEPTH = 8
@@ -32,8 +37,8 @@ function parseAt(s: string, depth: number): RichNode[] {
       break
     }
     if (m.index > 0) out.push({ t: 'text', s: rest.slice(0, m.index) })
-    const kind: RichKind = m[1] === '**' ? 'b' : 'i'
-    out.push({ t: kind, c: parseAt(m[2], depth + 1) })
+    const kind: RichKind = m[1] !== undefined ? 'b' : 'i'
+    out.push({ t: kind, c: parseAt(m[1] ?? m[2] ?? '', depth + 1) })
     rest = rest.slice(m.index + m[0].length)
   }
   return out
@@ -72,8 +77,10 @@ export function plainText(s: unknown): string {
 
 /**
  * 入力欄の選んだ範囲を太字・斜体の印で囲む（もう囲まれていれば外す）。
- * 何も選んでいない時は、印の組を入れて間にカーソルを置く。選んだ範囲の前後の空白・改行は印の外に出す
- * （「** 文**」のような形にしない）。返すのは新しい本文と、選び直す範囲
+ * 何も選んでいない時は、印の組を入れて間にカーソルを置く（空の組の間でもう一度押すと組を外す）。
+ * 選んだ範囲の前後の空白・改行は印の外に出す（「** 文**」のような形にしない）。
+ * 太字の中の斜体（またはその逆）を選んで押した時は、外側の同じ印を外す。
+ * 印の片方だけを含む範囲（組をまたいだ選び方）は何もしない（本文を崩さない）。返すのは新しい本文と、選び直す範囲
  */
 export function toggleRich(
   value: string,
@@ -88,9 +95,28 @@ export function toggleRich(
   // 前後の空白・改行は印の外に出す
   while (a < b && /\s/.test(value[a])) a += 1
   while (b > a && /\s/.test(value[b - 1])) b -= 1
-  // 選んだ範囲のすぐ外側が同じ印なら外す
-  if (a >= len && value.slice(a - len, a) === mark && value.slice(b, b + len) === mark && b > a) {
-    return { value: value.slice(0, a - len) + value.slice(a, b) + value.slice(b + len), start: a - len, end: b - len }
+  if (a === b) {
+    // 空の組の間でもう一度押した: 組を外す
+    if (a >= len && value.slice(a - len, a) === mark && value.slice(a, a + len) === mark) {
+      return { value: value.slice(0, a - len) + value.slice(a + len), start: a - len, end: a - len }
+    }
+    // 何も選んでいない: 印の組を入れて、間にカーソル
+    return { value: value.slice(0, a) + mark + mark + value.slice(a), start: a + len, end: a + len }
+  }
+  // 選んだ範囲のすぐ外側が同じ印なら外す（間に別の印の組が挟まっていても、その外側を見る）
+  const other = mark === RICH_MARK.b ? RICH_MARK.i : RICH_MARK.b
+  let l = a
+  let r = b
+  for (let i = 0; i < MAX_DEPTH && l >= len; i += 1) {
+    if (value.slice(l - len, l) === mark && value.slice(r, r + len) === mark) {
+      return { value: value.slice(0, l - len) + value.slice(l, r) + value.slice(r + len), start: a - len, end: b - len }
+    }
+    if (value.slice(l - other.length, l) === other && value.slice(r, r + other.length) === other) {
+      l -= other.length
+      r += other.length
+      continue
+    }
+    break
   }
   // 選んだ範囲が印ごと囲まれていれば外す
   const sel = value.slice(a, b)
@@ -98,9 +124,7 @@ export function toggleRich(
     const inner = sel.slice(len, sel.length - len)
     return { value: value.slice(0, a) + inner + value.slice(b), start: a, end: a + inner.length }
   }
-  if (a === b) {
-    // 何も選んでいない: 印の組を入れて、間にカーソル
-    return { value: value.slice(0, a) + mark + mark + value.slice(a), start: a + len, end: a + len }
-  }
+  // 組をまたいだ選び方（印の片方だけを含む）: 何もしない
+  if (/\*\*|__/.test(plainText(sel))) return { value, start, end }
   return { value: value.slice(0, a) + mark + sel + mark + value.slice(b), start: a + len, end: b + len }
 }

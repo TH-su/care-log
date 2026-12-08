@@ -488,7 +488,7 @@ export function useDaycareNoteMarksDay({ day, actorId, canWrite, blockedReason, 
     if (rec !== null && live !== null) {
       // 付けた印（もう一度押すと〔外す〕の確認）。直す・外す操作が送信待ち・止まった時・付け外しできない時（19時のロック・記録者なし 等）は押せない
       const hold = changeHold(live)
-      const stale = known && markDiffers(rec.kind, live.note.body, text)
+      const stale = known && markDiffers(rec.kind, plainText(live.note.body), text)
       const reason = hold.reason ?? (isBusy ? '送信中です。' : precheck())
       const label = `${name}さんの${what}は申し送り済み${lives.length > 1 ? `（${lives.length}件）` : ''}（「${plainText(live.note.body)}」）。${stale ? `${text === null ? MSG_STALE_GONE : MSG_STALE}` : ''}${
         reason !== null ? `押せません。${reason}` : '押すと印を外します（確認があります）'
@@ -570,7 +570,7 @@ export function useDaycareNoteMarksDay({ day, actorId, canWrite, blockedReason, 
     }
     const stopped = pend !== null && pend.state !== 'pending' ? (pend.locked ? MSG_STOPPED_ADD_LOCKED : MSG_STOPPED_ADD) : pendDel !== null && pendDel.state !== 'pending' ? MSG_STOPPED_EDIT : null
     if (stopped !== null) items.push({ key: 'stop', tone: 'stop', text: stopped })
-    if (live !== null && rec !== null && known && markDiffers(rec.kind, live.note.body, text)) items.push({ key: 'stale', tone: 'stale', text: text === null ? MSG_STALE_GONE : MSG_STALE })
+    if (live !== null && rec !== null && known && markDiffers(rec.kind, plainText(live.note.body), text)) items.push({ key: 'stale', tone: 'stale', text: text === null ? MSG_STALE_GONE : MSG_STALE })
     return { items, live, mine, stillQueued, stopped }
   }
 
@@ -594,7 +594,7 @@ export function useDaycareNoteMarksDay({ day, actorId, canWrite, blockedReason, 
               {text !== null && live !== null && rec !== null ? (
                 <button
                   type="button"
-                  {...blockProps(fixWhy, k, undefined, () => setFixRow({ rid, d: day, rec, row: live, name, full: markFixProposal(rec.kind, live.note.body, text) }))}
+                  {...blockProps(fixWhy, k, undefined, () => setFixRow({ rid, d: day, rec, row: live, name, full: markFixProposal(rec.kind, plainText(live.note.body), text) }))}
                   title={fixWhy ?? undefined}
                   aria-label={fixWhy === null ? `${name}さんの申し送りを直す（いまの記録の文にします）` : `${name}さんの申し送りを直せません。${fixWhy}`}
                   className="min-h-tap rounded border border-border-strong bg-surface px-3 text-base text-ink aria-disabled:text-ink3"

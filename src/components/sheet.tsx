@@ -880,7 +880,7 @@ export function SheetCell({
         className={`block w-full resize-none overflow-hidden bg-surface px-1 text-ink ${ALIGN_CLASS[align]}`}
       />
       {/* 〔太字〕〔斜体〕（rich のセルだけ）。押しても入力欄から焦点を外さない＝セルは閉じない */}
-      {rich ? <RichTools areaRef={areaRef} onChange={setRichDraft} className="bg-surface px-1 py-1" /> : null}
+      {rich ? <RichTools areaRef={areaRef} onChange={setRichDraft} skipTab className="bg-surface px-1 py-1" /> : null}
       </>
     ) : (
       <input

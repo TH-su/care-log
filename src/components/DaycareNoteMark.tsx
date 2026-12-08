@@ -431,7 +431,7 @@ export function useDaycareNoteMarks({ residentId, day, actorId, canWrite, blocke
     const blocked = precheck()
     let body: ReactNode = null
     if (live !== null) {
-      const stale = known && isStale(live.note.body, text)
+      const stale = known && isStale(plainText(live.note.body), text)
       const removing = pendDel !== null && Object.prototype.hasOwnProperty.call(pendDel.values, 'deleted_at')
       body = (
         <div className="space-y-1">
@@ -463,7 +463,7 @@ export function useDaycareNoteMarks({ residentId, day, actorId, canWrite, blocke
                 <button
                   type="button"
                   disabled={blocked !== null || isBusy || removing}
-                  onClick={() => setDlg({ mode: 'fix', rid: residentId, d: day, rec, text, comment: fixProposal(live.note.body, text), row: live })}
+                  onClick={() => setDlg({ mode: 'fix', rid: residentId, d: day, rec, text, comment: fixProposal(plainText(live.note.body), text), row: live })}
                   className={smallCls}
                 >
                   申し送りを直す

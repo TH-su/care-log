@@ -1172,7 +1172,9 @@ export function NoteConflictResolver({
                   </p>
                 ) : null}
                 {mineBody !== null ? (
-                  <p className="mt-1 whitespace-pre-wrap break-words text-base text-ink">{mineBody}</p>
+                  <p className="mt-1 whitespace-pre-wrap break-words text-base text-ink">
+                    <RichText text={mineBody} />
+                  </p>
                 ) : null}
                 {fields
                   .filter((f) => f !== 'body')

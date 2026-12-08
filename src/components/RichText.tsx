@@ -28,9 +28,22 @@ export function RichText({ text }: { text: string | null | undefined }) {
   return <>{draw(parseRich(s), 'r')}</>
 }
 
-/** ⌘/Ctrl+B・⌘/Ctrl+I を太字・斜体の種類に読み替える（それ以外は null） */
-export function richKeyKind(e: { key: string; metaKey: boolean; ctrlKey: boolean; altKey: boolean; shiftKey: boolean }): RichKind | null {
-  if (!(e.metaKey || e.ctrlKey) || e.altKey || e.shiftKey) return null
+/** Mac・iPhone・iPad か（⌘ を使う端末。Ctrl+B は入力欄の「1文字戻る」なので奪わない） */
+function isApple(): boolean {
+  try {
+    return /Mac|iPhone|iPad|iPod/.test(navigator.platform || navigator.userAgent)
+  } catch {
+    return false
+  }
+}
+
+/** ⌘B・⌘I（Mac・iPad）／Ctrl+B・Ctrl+I（Windows など）を太字・斜体の種類に読み替える（それ以外は null） */
+export function richKeyKind(
+  e: { key: string; metaKey: boolean; ctrlKey: boolean; altKey: boolean; shiftKey: boolean },
+  apple: boolean = isApple(),
+): RichKind | null {
+  const mod = apple ? e.metaKey && !e.ctrlKey : e.ctrlKey && !e.metaKey
+  if (!mod || e.altKey || e.shiftKey) return null
   const k = e.key.toLowerCase()
   return k === 'b' ? 'b' : k === 'i' ? 'i' : null
 }
@@ -58,18 +71,21 @@ export function applyRich(el: HTMLTextAreaElement | null, kind: RichKind, onChan
 
 /**
  * 〔太字〕〔斜体〕のボタン。押しても入力欄から焦点を外さない（外れると改行のセルは確定して閉じるため・pointerdown を止める）。
- * キーボードで来た時（Tab でボタンへ移った時）も同じく働く
+ * skipTab（日報のセル）: Tab ではボタンへ移らない（入力欄の blur でセルが閉じ、ボタンごと消えて焦点を失うため。
+ * キーボードでは ⌘/Ctrl+B・I を使う）。登録の画面ではボタンにも Tab で届く
  */
 export function RichTools({
   areaRef,
   onChange,
   disabled = false,
   className = '',
+  skipTab = false,
 }: {
   areaRef: RefObject<HTMLTextAreaElement | null>
   onChange: (value: string) => void
   disabled?: boolean
   className?: string
+  skipTab?: boolean
 }) {
   const btn =
     'rt-tool min-h-tap min-w-tap rounded-md border border-border-strong bg-surface px-2 text-base leading-none text-ink disabled:opacity-50'
@@ -78,6 +94,7 @@ export function RichTools({
       <button
         type="button"
         disabled={disabled}
+        tabIndex={skipTab ? -1 : undefined}
         aria-label="選んだ文字を太字にする（もう一度押すと戻す）"
         onPointerDown={(e) => e.preventDefault()}
         onMouseDown={(e) => e.preventDefault()}
@@ -89,6 +106,7 @@ export function RichTools({
       <button
         type="button"
         disabled={disabled}
+        tabIndex={skipTab ? -1 : undefined}
         aria-label="選んだ文字を斜体にする（もう一度押すと戻す）"
         onPointerDown={(e) => e.preventDefault()}
         onMouseDown={(e) => e.preventDefault()}

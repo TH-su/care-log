@@ -99,8 +99,8 @@ describe('画面の結線', () => {
     const bad = []
     for (const p of files) {
       const s = readFileSync(p, 'utf8')
-      for (const m of s.matchAll(/(?<!=)\{[A-Za-z_.?]*\bbody\}/g)) {
-        if (/document\.body|ids\.body|\{body\}/.test(m[0])) continue
+      for (const m of s.matchAll(/(?<!=)\{[A-Za-z_.?]*(?:\bbody|Body)\}/g)) {
+        if (/document\.body|ids\.body|\{body\}|\{(?:initial|default)Body\}/.test(m[0])) continue
         bad.push(`${p.split('/src/')[1]}: ${m[0]}`)
       }
       // 切り詰め（slice）する前に印を外す
@@ -110,5 +110,48 @@ describe('画面の結線', () => {
   })
   it('検索は印を外して比べる', () => {
     assert.match(read('src/lib/noteSearch.ts'), /normalizeSearchText\(plainText\(p\)\)/)
+  })
+})
+
+describe('反証レビューの指摘（2026-12-08）', () => {
+  it('「*」「_」が3つ以上続く所・英数字に挟まれた「__」は文字のまま', () => {
+    for (const s of ['______', '*'.repeat(10), '*****', 'a__init__b', '記入欄＿＿＿', '***強調***']) {
+      assert.equal(plainText(s), s, s)
+    }
+  })
+  it('ボタンで続けて太字にした形（**甲****乙**）は2つの組', () => {
+    assert.equal(plainText('**大事な****申し送り**'), '大事な申し送り')
+    assert.equal(parseRich('**甲****乙**').length, 2)
+  })
+  it('何も選ばずに2回押すと組を外す', () => {
+    const once = toggleRich('あい', 1, 1, 'b')
+    assert.deepEqual(toggleRich(once.value, once.start, once.end, 'b'), { value: 'あい', start: 1, end: 1 })
+  })
+  it('太字の中の斜体を選んで太字を押すと、外側の太字だけを外す（斜体は残る）', () => {
+    let r = toggleRich('abc', 0, 3, 'b')
+    r = toggleRich(r.value, r.start, r.end, 'i')
+    assert.equal(r.value, '**__abc__**')
+    r = toggleRich(r.value, r.start, r.end, 'b')
+    assert.deepEqual(r, { value: '__abc__', start: 2, end: 5 })
+    assert.equal(plainText(r.value), 'abc')
+  })
+  it('組をまたいだ選び方は何もしない（本文を崩さない）', () => {
+    const v = '**abc** def'
+    assert.deepEqual(toggleRich(v, 4, 11, 'i'), { value: v, start: 4, end: 11 })
+  })
+  it('Mac・iPad は ⌘ だけ（Ctrl+B は1文字戻るのまま）・ほかは Ctrl だけ', async () => {
+    const src = read('src/components/RichText.tsx')
+    assert.match(src, /const mod = apple \? e\.metaKey && !e\.ctrlKey : e\.ctrlKey && !e\.metaKey/)
+    // 日報のセルは Tab でボタンへ移らない（セルが閉じて焦点を失わない）
+    assert.equal((src.match(/tabIndex=\{skipTab \? -1 : undefined\}/g) ?? []).length, 2)
+    assert.match(read('src/components/sheet.tsx'), /<RichTools areaRef=\{areaRef\} onChange=\{setRichDraft\} skipTab/)
+  })
+  it('デイの印の「直されました」・直す案は印を外した本文で比べる', () => {
+    const a = read('src/components/DaycareNoteMark.tsx')
+    assert.match(a, /isStale\(plainText\(live\.note\.body\), text\)/)
+    assert.match(a, /fixProposal\(plainText\(live\.note\.body\), text\)/)
+    const b = read('src/components/DaycareNoteMarkDay.tsx')
+    assert.equal((b.match(/markDiffers\(rec\.kind, plainText\(live\.note\.body\), text\)/g) ?? []).length, 2)
+    assert.match(b, /markFixProposal\(rec\.kind, plainText\(live\.note\.body\), text\)/)
   })
 })
