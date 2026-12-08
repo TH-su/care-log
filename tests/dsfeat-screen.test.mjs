@@ -80,7 +80,7 @@ describe('1. 検索（表題行の右端の検索欄・端末内の絞り込み�
     // 2026-10-31（日報の見やすさ・案C）: 置き場は 640px 以上で見出しの右に置き、日付バーも同じ行へ（幅は日付バーの1行ぶん＋余り）
     assert.match(app, /\{location\.pathname === '\/' && \(\s*<div id="cl-daily-header-slot" className="min-w-0 flex-1 basis-full sm:basis-auto print:hidden" \/>\s*\)\}/)
     assert.match(daily, /setHeaderSlot\(document\.getElementById\('cl-daily-header-slot'\)\)/)
-    assert.match(daily, /\{headerSlot !== null\s*\? createPortal\(<DailyHeaderBar day=\{day\} unit=\{unit\} onGo=\{goDay\} onUnit=\{goUnit\} search=\{searchBar\} \/>, headerSlot\)\s*: null\}/)
+    assert.match(daily, /\{headerSlot !== null\s*\? createPortal\(<DailyHeaderBar day=\{day\} unit=\{unit\} onGo=\{goBarDay\} onUnit=\{goUnit\} search=\{searchBar\} \/>, headerSlot\)\s*: null\}/)
     assert.match(fnSrc(daily, 'DailyHeaderBar'), /persistent=\{search\}/)
     assert.match(daily, /search=\{headerSlot === null \? searchBar : null\}/)
     assert.match(daily, /persistent=\{search \?\? undefined\}/)

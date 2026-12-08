@@ -3369,6 +3369,14 @@ export function DailySheetPage({
     },
     [askLeave, day, unit, visibleDays],
   )
+  /** 日付バーの操作。表示中の日を選んだ時（〔今日〕を今日に押した時など）は、その日の頭へ送る（2026-12-08 本人指示〔今日〕をいつも出す） */
+  const goBarDay = useCallback(
+    (next: string) => {
+      if (next === day) scrollToDay(next)
+      else goDay(next)
+    },
+    [day, goDay, scrollToDay],
+  )
 
   /**
    * 〔未読者〕の日付を押した: その日へ移り、その日の申送の頭を見せる（すぐ読めるように・2026-11-19 代表者の指示）。
@@ -3673,7 +3681,7 @@ export function DailySheetPage({
         <DailyTopBar
           day={day}
           unit={unit}
-          onGo={goDay}
+          onGo={goBarDay}
           onUnit={goUnit}
           // 表題行に置けない時だけ、日付バーの右端に置く（畳んでも隠さない＝狭い画面でも検索に辿り着ける）
           search={headerSlot === null ? searchBar : null}
@@ -3682,7 +3690,7 @@ export function DailySheetPage({
       {/* 表題行（App のヘッダ）に、日付バーと検索欄・〔分類で抽出〕を1段で置く（2026-10-31 本人裁定・案C。検索欄の場所は
           2026-10-15 仕様 §1 のとおり右端）。ヘッダは上に残るので、スクロールしても日を移せる・検索できる */}
       {headerSlot !== null
-        ? createPortal(<DailyHeaderBar day={day} unit={unit} onGo={goDay} onUnit={goUnit} search={searchBar} />, headerSlot)
+        ? createPortal(<DailyHeaderBar day={day} unit={unit} onGo={goBarDay} onUnit={goUnit} search={searchBar} />, headerSlot)
         : null}
 
       {limits.failed ? <VitalLimitsFailedNote className="" onRetry={retryLimits} /> : null}
@@ -7386,15 +7394,16 @@ function HeaderDateBar({
       <button type="button" onClick={() => onGo(addDays(day, 1))} aria-label="次の日を見る" className={arrow}>
         <span aria-hidden="true">›</span>
       </button>
-      {day !== today && (
-        <button
-          type="button"
-          onClick={() => onGo(today)}
-          className="min-h-tap shrink-0 rounded-md border border-primary px-3 text-base font-bold text-primary"
-        >
-          今日へ
-        </button>
-      )}
+      {/* 〔今日〕はいつも出す（今日を見ている時は今日の頭へ送る）。青い太枠・青い字（2026-12-08 本人指示・sheet.css の .dsheet-today-btn）。
+          紙には今までどおり今日以外を見ている時だけ出す */}
+      <button
+        type="button"
+        onClick={() => onGo(today)}
+        aria-label="今日の申送を見る"
+        className={`dsheet-today-btn min-h-tap shrink-0 rounded-md px-3 text-base font-bold${day === today ? ' print:hidden' : ''}`}
+      >
+        今日
+      </button>
 
       {/* 表示単位（既定は10日）。選択中は 枠色＋太字＋「✓」で示す（色だけに頼らない・日付バーと同じ） */}
       <div role="group" aria-label="表示単位" className="flex items-center gap-gap">
@@ -7515,15 +7524,16 @@ function DateBar({
       >
         <span aria-hidden="true">›</span>
       </button>
-      {day !== today && (
-        <button
-          type="button"
-          onClick={() => onGo(today)}
-          className="min-h-tap rounded-md border border-primary px-3 text-base font-bold text-primary"
-        >
-          今日へ
-        </button>
-      )}
+      {/* 〔今日〕はいつも出す（今日を見ている時は今日の頭へ送る）。青い太枠・青い字（2026-12-08 本人指示・sheet.css の .dsheet-today-btn）。
+          紙には今までどおり今日以外を見ている時だけ出す */}
+      <button
+        type="button"
+        onClick={() => onGo(today)}
+        aria-label="今日の申送を見る"
+        className={`dsheet-today-btn min-h-tap shrink-0 rounded-md px-3 text-base font-bold${day === today ? ' print:hidden' : ''}`}
+      >
+        今日
+      </button>
 
       {/* 表示単位（既定は10日）。選択中は 枠色＋太字＋「✓」で示す（色だけに頼らない） */}
       <div role="group" aria-label="表示単位" className="flex items-center gap-gap">
