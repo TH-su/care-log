@@ -2060,3 +2060,10 @@ main:has(.dsheet-frame) {
     --c-link: var(--dsheet-base-link);
   }
 }
+
+/* 縦の〔指示・決定事項〕のボタンを左へ寄せる（左の余白を、ボタンと日付の間と同じ 4px に）。その分、日報の枠が右へ広がる（2026-12-08 本人指示） */
+@media screen {
+  .dsheet-stack > .dsheet-frame-wrap {
+    margin-left: calc(4px - var(--sp-4, 1rem));
+  }
+}

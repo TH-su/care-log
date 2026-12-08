@@ -136,11 +136,14 @@ describe('指示・決定事項の見た目（2026-12-08 本人指示の2回目�
     assert.match(src, /document\.body,/)
     assert.match(read('src/components/ui.tsx'), /wide \? 'max-w-\[61\.5rem\]'/)
   })
-  it('窓の行は勤務の区分を出さず、入居者を大きく太字、右下に記入者とその下に期限', () => {
+  it('窓の行は勤務の区分・記入者を出さず、1行目に入居者（大きく太字）・右端に期限と〔保護〕、2行目に本文（3回目の指示）', () => {
     const src = read('src/components/DecisionBoard.tsx')
     assert.doesNotMatch(src, /SHIFT_LABEL/)
     assert.doesNotMatch(src, /16時以降/)
-    assert.match(src, /<p className="text-lg font-bold text-ink">\{targetLabel\(n\.resident_id\)\}<\/p>/)
-    assert.match(src, /<div className="mt-1 text-right text-sm text-ink2">\s*\{who !== '' \? <p>記入 \{who\}<\/p> : null\}\s*<p>\{keep \?/)
+    assert.doesNotMatch(src, /reporterText|記入 \{/)
+    assert.match(src, /<div className="flex items-center gap-gap">\s*<p className="min-w-0 flex-1 break-words text-lg font-bold text-ink">\{targetLabel\(n\.resident_id\)\}<\/p>\s*<span className="shrink-0 text-sm text-ink2">[\s\S]*?まで表示[\s\S]*?<\/span>\s*<button[\s\S]*?dsheet-decision-keep[\s\S]*?<\/button>\s*<\/div>\s*<p className="whitespace-pre-wrap break-words text-base text-ink">\{n\.body\}<\/p>/)
+  })
+  it('縦のボタンを左へ寄せる（左の余白 4px・画面だけ）', () => {
+    assert.match(read('src/styles/sheet.css'), /@media screen \{\s*\.dsheet-stack > \.dsheet-frame-wrap \{\s*margin-left: calc\(4px - var\(--sp-4, 1rem\)\);/)
   })
 })

@@ -79,8 +79,6 @@ export interface DecisionDialogProps {
   onClose: () => void
   /** 対象の表示名（null＝スタッフへ（全体）） */
   targetLabel: (residentId: number | null) => string
-  /** 記入者の表示（職員の名前 → 一覧に無い名前） */
-  reporterText: (n: Note) => string
   /** 日付を押した時にその日の日報へ移る */
   onPickDay: (day: string) => void
   /** 読み取り・保存（既定は db.ts。開発用の見本だけが架空の関数を渡す） */
@@ -92,7 +90,6 @@ export function DecisionDialog({
   open,
   onClose,
   targetLabel,
-  reporterText,
   onPickDay,
   load: loadRows = fetchDecisionNotes,
   save = saveNoteEdits,
@@ -224,7 +221,7 @@ export function DecisionDialog({
                       onPickDay(g.day)
                       onClose()
                     }}
-                    className="min-h-tap rounded border-2 border-ink bg-surface px-3 text-base font-bold text-ink"
+                    className="min-h-0 rounded border-2 border-ink bg-surface px-3 py-0.5 text-base font-bold text-ink"
                     aria-label={`${fmtDayLabel(g.day)}の日報を開く`}
                   >
                     {fmtDayLabel(g.day)}
@@ -235,22 +232,21 @@ export function DecisionDialog({
                   {g.notes.map((n) => {
                     const keep = n.decision_keep === true
                     const m = msg[n.id]
-                    const who = reporterText(n)
                     return (
                       <li key={n.id} className={`rounded-md border p-2${keep ? ' border-2 border-ink' : ' border-border-strong'}`}>
-                        <div className="flex flex-wrap items-start gap-gap">
-                          <div className="min-w-0 flex-1">
-                            {/* 対象（入居者）は少し大きく太字で目立たせる。勤務の区分（日勤・夜勤など）は出さない（2026-12-08 本人指示） */}
-                            <p className="text-lg font-bold text-ink">{targetLabel(n.resident_id)}</p>
-                            <p className="whitespace-pre-wrap break-words text-base text-ink">{n.body}</p>
-                          </div>
+                        {/* 1行目: 入居者（大きく太字）・右端に表示の期限と〔保護〕。本文は2行目に窓の右端まで（2026-12-08 本人指示・記入者は出さない） */}
+                        <div className="flex items-center gap-gap">
+                          <p className="min-w-0 flex-1 break-words text-lg font-bold text-ink">{targetLabel(n.resident_id)}</p>
+                          <span className="shrink-0 text-sm text-ink2">
+                            {keep ? '保護中（期限なし）' : `${fmtDayLabel(decisionUntil(n.note_on))}まで表示`}
+                          </span>
                           <button
                             type="button"
                             aria-pressed={keep}
                             aria-label={`${fmtDayLabel(n.note_on)}・${targetLabel(n.resident_id)}の指示・決定事項を${keep ? '保護中（押すと外す）' : '保護する'}`}
                             disabled={busy[n.id] === true}
                             onClick={() => void toggleKeep(n)}
-                            className={`dsheet-decision-keep min-h-tap min-w-tap shrink-0 rounded-md px-3 text-base font-bold disabled:opacity-50${
+                            className={`dsheet-decision-keep h-7 min-h-0 shrink-0 rounded-md px-2 text-sm font-bold leading-none disabled:opacity-50${
                               keep ? ' is-on' : ''
                             }`}
                           >
@@ -258,11 +254,7 @@ export function DecisionDialog({
                             {keep ? '保護中' : '保護'}
                           </button>
                         </div>
-                        {/* 右下に、記入者、その下に表示の期限（2026-12-08 本人指示） */}
-                        <div className="mt-1 text-right text-sm text-ink2">
-                          {who !== '' ? <p>記入 {who}</p> : null}
-                          <p>{keep ? '保護中（期限なし）' : `${fmtDayLabel(decisionUntil(n.note_on))}まで表示`}</p>
-                        </div>
+                        <p className="whitespace-pre-wrap break-words text-base text-ink">{n.body}</p>
                         {m ? (
                           <p
                             role="status"

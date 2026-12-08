@@ -93,7 +93,6 @@ function App() {
         open={open}
         onClose={() => setOpen(false)}
         targetLabel={(id) => (id === null ? 'スタッフへ（全体）' : `架空利用者${String(id).padStart(2, '0')}`)}
-        reporterText={(n) => `架空職員${String(n.reporter_id ?? 0).padStart(2, '0')}`}
         onPickDay={() => undefined}
         load={async () => store}
         save={async (target, edits) => {
