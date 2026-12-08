@@ -2091,3 +2091,20 @@ main:has(.dsheet-frame) {
     outline-offset: -3px;
   }
 }
+
+/* 日付バーの〔今日〕（2026-12-08 本人指示「青太枠の青文字」）。字と地の差 白地 6.2:1・暗い表示 7.8:1 */
+:root {
+  --dsheet-today-ink: #0057d9;
+}
+:root[data-mode='dark'] {
+  --dsheet-today-ink: #8ab4ff;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-mode='light']) {
+    --dsheet-today-ink: #8ab4ff;
+  }
+}
+.dsheet-today-btn {
+  border: 3px solid var(--dsheet-today-ink);
+  color: var(--dsheet-today-ink);
+}

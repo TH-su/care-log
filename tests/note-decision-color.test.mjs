@@ -199,3 +199,24 @@ describe('指示・決定事項の〔リンク〕（2026-12-08 本人指示・6�
     assert.match(read('src/styles/sheet.css'), /\.dsheet-jump-hit \{\s*outline: 3px solid var\(--c-ink\);/)
   })
 })
+
+describe('日付バーの〔今日〕（2026-12-08 本人指示・7回目）', () => {
+  it('「今日へ」を「今日」にし、今日を見ている時も出す（紙は今日以外の時だけ）', () => {
+    const src = read('src/pages/DailySheetPage.tsx')
+    assert.doesNotMatch(src, />\s*今日へ\s*</)
+    assert.doesNotMatch(src, /\{day !== today && \(\s*<button/)
+    const btns = src.match(/className=\{`dsheet-today-btn min-h-tap shrink-0 rounded-md px-3 text-base font-bold\$\{day === today \? ' print:hidden' : ''\}`\}\s*>\s*今日\s*<\/button>/g) ?? []
+    assert.equal(btns.length, 2)
+  })
+  it('今日を見ている時に押すと今日の頭へ送る（日付バーは goBarDay を通す）', () => {
+    const src = read('src/pages/DailySheetPage.tsx')
+    assert.match(src, /const goBarDay = useCallback\(\s*\(next: string\) => \{\s*if \(next === day\) scrollToDay\(next\)\s*else goDay\(next\)/)
+    assert.equal((src.match(/onGo=\{goBarDay\}/g) ?? []).length, 2)
+  })
+  it('青い太枠・青い字（明るい・暗い表示とも 4.5:1 以上）', () => {
+    const css = read('src/styles/sheet.css')
+    assert.match(css, /\.dsheet-today-btn \{\s*border: 3px solid var\(--dsheet-today-ink\);\s*color: var\(--dsheet-today-ink\);/)
+    assert.ok(contrastRatio('#0057d9', '#ffffff') >= 4.5)
+    assert.ok(contrastRatio('#8ab4ff', '#1a2127') >= 4.5)
+  })
+})
