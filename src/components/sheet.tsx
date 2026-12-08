@@ -26,6 +26,7 @@ import {
 import type { CSSProperties, KeyboardEvent as ReactKeyboardEvent, ReactNode, RefObject } from 'react'
 import { LEVEL_MARK, NOTE_COLOR_LABEL, ZOOM_STEPS } from '../lib/types'
 import type { Level, NoteColor } from '../lib/types'
+import { COLOR_SWATCHES, colorHexLabel, INK_ON_LIGHT, normalizeColorHex } from '../lib/noteColor'
 import { applyZoom, DEFAULT_ZOOM, getZoom, readZoom, setZoom, snapZoom, subscribeZoom, ZOOM_MAX, ZOOM_MIN } from '../lib/zoom'
 import type { BusyText } from '../lib/presence'
 import { BUSY_RING, BusyMark } from './presence'
@@ -958,6 +959,12 @@ function colorMark(c: NoteColor): string {
 export interface ColorPickerProps {
   value: NoteColor | null
   onChange: (value: NoteColor | null) => void
+  /**
+   * 自由に選んだ色（#rrggbb・0071・2026-12-08 本人指示）。ある時は value より優先して見本に出す。
+   * onPickHex を渡した時だけ「自由な色」の候補と「その他の色」を出す（保存前の行など、送れない所では渡さない）
+   */
+  hex?: string | null
+  onPickHex?: (hex: string) => void
   ariaLabel: string
   /**
    * 入力封鎖中（native_input_enabled=false）・送信待ちの行では true を渡す。
@@ -972,6 +979,9 @@ export interface ColorPickerProps {
  */
 const PICKER_W = 200
 const PICKER_H = 280
+/** 自由な色の候補を出す時の大きさ（6列×44px ＋ 余白・「その他の色」の行まで） */
+const PICKER_W_FREE = 296
+const PICKER_H_FREE = 640
 /** セルと一覧のすき間（4px グリッド） */
 const PICKER_GAP = 4
 
@@ -989,8 +999,14 @@ interface PickerPos {
  * 一覧は position: fixed で描く。SheetFrame（overflow: auto）の中に置かれるため、
  * absolute のままだと枠の外側にはみ出した分が切り取られて「押しても何も出ない」ように見える。
  */
-export function ColorPicker({ value, onChange, ariaLabel, disabled = false }: ColorPickerProps) {
+export function ColorPicker({ value, onChange, ariaLabel, disabled = false, hex = null, onPickHex }: ColorPickerProps) {
   const [open, setOpen] = useState(false)
+  const free = onPickHex !== undefined
+  const hexNow = normalizeColorHex(hex)
+  /** 「その他の色」で選びかけの色（〔この色にする〕を押すまで送らない） */
+  const [custom, setCustom] = useState<string>(hexNow ?? '#ffe066')
+  const pw = free ? PICKER_W_FREE : PICKER_W
+  const ph = free ? PICKER_H_FREE : PICKER_H
   const [pos, setPos] = useState<PickerPos | null>(null)
   const rootRef = useRef<HTMLDivElement>(null)
   const triggerRef = useRef<HTMLButtonElement>(null)
@@ -1011,15 +1027,16 @@ export function ColorPicker({ value, onChange, ariaLabel, disabled = false }: Co
     const el = triggerRef.current
     if (!el) return
     const r = el.getBoundingClientRect()
-    const maxLeft = Math.max(PICKER_GAP, window.innerWidth - PICKER_W - PICKER_GAP)
+    const maxLeft = Math.max(PICKER_GAP, window.innerWidth - pw - PICKER_GAP)
     const left = Math.min(Math.max(PICKER_GAP, r.left), maxLeft)
-    const openUp = r.bottom + PICKER_H > window.innerHeight && r.top > PICKER_H
+    // 下に入りきらない時は、上の方が広ければ上へ回す（窓の高さより大きい一覧は窓の中で縦にずらす＝下の maxHeight）
+    const openUp = r.bottom + ph > window.innerHeight && r.top > window.innerHeight - r.bottom
     setPos(
       openUp
         ? { left, bottom: window.innerHeight - r.top + PICKER_GAP }
         : { left, top: r.bottom + PICKER_GAP },
     )
-  }, [])
+  }, [pw, ph])
 
   useLayoutEffect(() => {
     if (!open) {
@@ -1064,9 +1081,17 @@ export function ColorPicker({ value, onChange, ariaLabel, disabled = false }: Co
     }
   }, [open, close, place])
 
-  const currentName = value ? NOTE_COLOR_LABEL[value] : '色なし'
+  const currentName = hexNow !== null ? colorHexLabel(hexNow) : value ? NOTE_COLOR_LABEL[value] : '色なし'
   const listStyle: CSSProperties = pos
-    ? { position: 'fixed', left: pos.left, top: pos.top, bottom: pos.bottom }
+    ? {
+        position: 'fixed',
+        left: pos.left,
+        top: pos.top,
+        bottom: pos.bottom,
+        // 画面に入りきらない時は一覧の中を縦にずらす（iPhone の横向きなど）
+        maxHeight: `calc(100vh - ${(pos.top ?? pos.bottom ?? 0) + PICKER_GAP * 2}px)`,
+        overflowY: 'auto',
+      }
     : // 位置が決まるまでは見せない（一瞬だけ左上に出るのを防ぐ）
       { position: 'fixed', left: 0, top: 0, visibility: 'hidden' }
 
@@ -1085,14 +1110,23 @@ export function ColorPicker({ value, onChange, ariaLabel, disabled = false }: Co
         style={{ minHeight: 'var(--sheet-row-h)' }}
         className={`${CELL_HIT} flex w-tap items-center justify-center disabled:opacity-60`}
       >
-        <span
-          aria-hidden="true"
-          className={`inline-flex items-center justify-center rounded-sm border px-1 ${
-            value ? SWATCH_CLASS[value] : 'border-border-strong bg-surface text-ink3'
-          }`}
-        >
-          {value ? colorMark(value) : '—'}
-        </span>
+        {hexNow !== null ? (
+          // 自由な色は見本の四角だけ（文字の印は無い＝読み上げは aria-label が色の名前を言う）
+          <span
+            aria-hidden="true"
+            style={{ backgroundColor: hexNow }}
+            className="inline-block h-4 w-5 rounded-sm border border-border-strong"
+          />
+        ) : (
+          <span
+            aria-hidden="true"
+            className={`inline-flex items-center justify-center rounded-sm border px-1 ${
+              value ? SWATCH_CLASS[value] : 'border-border-strong bg-surface text-ink3'
+            }`}
+          >
+            {value ? colorMark(value) : '—'}
+          </span>
+        )}
       </button>
 
       {open ? (
@@ -1104,7 +1138,7 @@ export function ColorPicker({ value, onChange, ariaLabel, disabled = false }: Co
           className="z-30 w-max rounded-md border border-border-strong bg-surface p-2"
         >
           {COLOR_ORDER.map((c) => {
-            const selected = c === value
+            const selected = c === value && hexNow === null
             return (
               <button
                 key={c}
@@ -1131,7 +1165,7 @@ export function ColorPicker({ value, onChange, ariaLabel, disabled = false }: Co
           })}
           <button
             type="button"
-            aria-pressed={value == null}
+            aria-pressed={value == null && hexNow === null}
             onClick={() => {
               onChange(null)
               close(true)
@@ -1145,10 +1179,68 @@ export function ColorPicker({ value, onChange, ariaLabel, disabled = false }: Co
               —
             </span>
             <span className="flex-1">色なし</span>
-            <span aria-hidden="true" className={value == null ? '' : 'invisible'}>
+            <span aria-hidden="true" className={value == null && hexNow === null ? '' : 'invisible'}>
               ✓
             </span>
           </button>
+          {free ? (
+            <div className="mt-2 border-t border-border pt-2">
+              <p className="px-1 text-sm text-ink2">自由な色</p>
+              <div className="mt-1 grid grid-cols-6">
+                {COLOR_SWATCHES.map((h) => {
+                  const selected = h === hexNow
+                  return (
+                    <button
+                      key={h}
+                      type="button"
+                      aria-pressed={selected}
+                      aria-label={colorHexLabel(h)}
+                      title={colorHexLabel(h)}
+                      onClick={() => {
+                        onPickHex(h)
+                        close(true)
+                      }}
+                      className="flex min-h-tap min-w-tap items-center justify-center rounded"
+                    >
+                      <span
+                        aria-hidden="true"
+                        style={{ backgroundColor: h }}
+                        className={`flex h-8 w-8 items-center justify-center rounded-sm border text-sm ${
+                          selected ? 'border-2 border-ink' : 'border-border-strong'
+                        }`}
+                      >
+                        {selected ? <span style={{ color: INK_ON_LIGHT.ink }}>✓</span> : null}
+                      </span>
+                    </button>
+                  )
+                })}
+              </div>
+              {/* その他の色（ブラウザの色の窓で好きな色を選ぶ。〔この色にする〕を押すまで送らない＝選びかけで何度も保存しない） */}
+              <div className="mt-2 flex items-center gap-gap px-1">
+                <label className="flex min-h-tap flex-1 items-center gap-gap text-base text-ink">
+                  <input
+                    type="color"
+                    value={custom}
+                    onChange={(e) => setCustom(e.target.value)}
+                    className="h-9 w-11 shrink-0 cursor-pointer rounded border border-border-strong bg-surface p-0.5"
+                  />
+                  その他の色
+                </label>
+                <button
+                  type="button"
+                  onClick={() => {
+                    const h = normalizeColorHex(custom)
+                    if (h === null) return
+                    onPickHex(h)
+                    close(true)
+                  }}
+                  className="min-h-tap shrink-0 rounded border border-border-strong px-2 text-base text-link"
+                >
+                  この色にする
+                </button>
+              </div>
+            </div>
+          ) : null}
         </div>
       ) : null}
     </div>

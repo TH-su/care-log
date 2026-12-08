@@ -63,6 +63,8 @@ export function PresenceSummary({ text }: { text: string | null }) {
     <p
       // 高さは文字の大きさに合わせた1行ぶん（px を書かない）
       style={{ height: 'calc(var(--lh-base) * 1em)' }}
+      // 空の時の印（日報だけ、空の行を詰める＝sheet.css・2026-12-08 本人指示。ほかの画面は今までどおり1行を取る）
+      data-presence-empty={text === null ? '' : undefined}
       className="truncate text-sm font-bold text-info print:hidden"
     >
       {text !== null ? (

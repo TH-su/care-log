@@ -197,6 +197,15 @@ export interface Note {
    * 新規登録で省くと送らない（サーバーの既定値 '{}'）
    */
   categories?: NoteCategory[]
+  /**
+   * 自由に選んだ行の色（#rrggbb の小文字・0071・2026-12-08 本人指示・省略可）。ある時は color より優先して塗る。
+   * 列を返さない経路では付かない＝分からない
+   */
+  color_hex?: string | null
+  /** 「指示・決定事項」の印（0071・2026-12-08 本人指示・省略可）。印の付いた行が「指示・決定事項」の窓に出る */
+  decision?: boolean
+  /** 指示・決定事項の保護（0071・省略可）。保護した行は窓の表示の期限（直近1週間）を過ぎても出し続ける */
+  decision_keep?: boolean
   rev: number
   read_count?: number
   my_read?: boolean

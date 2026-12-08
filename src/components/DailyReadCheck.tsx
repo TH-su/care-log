@@ -252,7 +252,7 @@ export function ReadCheckPanel({
                   {m.checked ? '✔' : '□'}
                 </span>
                 {m.name}
-                {m.why === 'night' && <span className="ml-1 text-xs text-ink2">夜勤</span>}
+                {/* 夜勤の人にも「夜勤」の字は出さない（2026-12-08 本人指示「（夜勤）の文字は不要」。並べる決まり why はそのまま） */}
                 {unread && <span className="ml-1 text-xs">未読</span>}
               </button>
             </li>

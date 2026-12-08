@@ -1,0 +1,113 @@
+// 0071（2026-12-08 本人指示）: 申し送りの自由な色（noteColor.ts）と「指示・決定事項」の窓の決まり（decision.ts）、
+// 画面の結線（日報の枠の左のボタン・分類の窓の印・確認欄の「夜勤」の字・余白の詰め）を確かめる。
+// 架空の値だけ（個人情報なし）。
+
+import { describe, it } from 'node:test'
+import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
+import {
+  COLOR_SWATCHES,
+  colorHexLabel,
+  colorHexStyle,
+  contrastRatio,
+  INK_ON_DARK,
+  INK_ON_LIGHT,
+  inkFor,
+  normalizeColorHex,
+} from '../src/lib/noteColor.ts'
+import { DECISION_DAYS, decisionSince, decisionUntil, pickDecisionRows } from '../src/lib/decision.ts'
+
+const read = (p) => readFileSync(new URL(`../${p}`, import.meta.url), 'utf8')
+
+describe('自由な色（noteColor）', () => {
+  it('#rrggbb の小文字にそろえ、形の違う値は null', () => {
+    assert.equal(normalizeColorHex('#A1B2C3'), '#a1b2c3')
+    assert.equal(normalizeColorHex(' #ffe066 '), '#ffe066')
+    for (const bad of ['#abc', 'red', '#12345g', '', null, undefined, 3, '#1234567']) assert.equal(normalizeColorHex(bad), null)
+  })
+  it('候補は24色・重複なし・すべて正しい形・文字（濃い字）との差 4.5:1 以上', () => {
+    assert.equal(COLOR_SWATCHES.length, 24)
+    assert.equal(new Set(COLOR_SWATCHES).size, 24)
+    for (const h of COLOR_SWATCHES) {
+      assert.equal(normalizeColorHex(h), h)
+      assert.ok(contrastRatio(h, INK_ON_LIGHT.ink) >= 4.5, `${h} と濃い字の差`)
+      assert.ok(contrastRatio(h, INK_ON_LIGHT.ink2) >= 4.5, `${h} と薄い字（ink2）の差`)
+    }
+  })
+  it('濃い地には明るい字、明るい地には濃い字（どちらも 4.5:1 以上）', () => {
+    assert.equal(inkFor('#ffffff'), INK_ON_LIGHT)
+    assert.equal(inkFor('#000080'), INK_ON_DARK)
+    // 「その他の色」で選べるどの色でも、行の主の字は地との差 4.5:1 以上（中間の明るさは黒か白に切り替える）
+    for (const h of ['#000000', '#123456', '#ff0000', '#00ff00', '#0000ff', '#808080', '#ffff00', '#ffffff', '#7f7f7f', '#e05050']) {
+      assert.ok(contrastRatio(h, colorHexStyle(h)['--c-ink']) >= 4.5, `${h}`)
+    }
+  })
+  it('行の style は地の色と文字の変数を返す。形の違う色は null（塗らない）', () => {
+    const st = colorHexStyle('#FFE066')
+    assert.equal(st.backgroundColor, '#ffe066')
+    assert.equal(st['--c-ink'], INK_ON_LIGHT.ink)
+    assert.equal(st['--c-danger'], INK_ON_LIGHT.danger)
+    assert.equal(colorHexStyle('nope'), null)
+    assert.equal(colorHexStyle(null), null)
+  })
+  it('読み上げの名前（候補は色の名前・候補でない色は値）', () => {
+    assert.equal(colorHexLabel('#fde2e2'), '赤（ごく淡い）')
+    assert.equal(colorHexLabel('#ffffff'), '白')
+    assert.equal(colorHexLabel('#123456'), '自由な色 #123456')
+  })
+})
+
+describe('指示・決定事項の窓（decision）', () => {
+  it('期間は今日を含めて7日・保護しない行は記録日＋6日まで', () => {
+    assert.equal(DECISION_DAYS, 7)
+    assert.equal(decisionSince('2026-12-08'), '2026-12-02')
+    assert.equal(decisionSince('2026-03-03'), '2026-02-25')
+    assert.equal(decisionUntil('2026-12-02'), '2026-12-08')
+  })
+  it('印のある行だけ・期間内か保護した行だけ・新しい順（同じ日は書いた時刻の新しい順）', () => {
+    const rows = [
+      { id: 1, note_on: '2026-12-01', decision: true, decision_keep: false, created_at: '2026-12-01T01:00:00Z' }, // 期間外
+      { id: 2, note_on: '2026-11-20', decision: true, decision_keep: true, created_at: '2026-11-20T01:00:00Z' }, // 保護
+      { id: 3, note_on: '2026-12-08', decision: true, decision_keep: false, created_at: '2026-12-08T01:00:00Z' },
+      { id: 4, note_on: '2026-12-08', decision: true, decision_keep: false, created_at: '2026-12-08T05:00:00Z' },
+      { id: 5, note_on: '2026-12-05', decision: false, decision_keep: true, created_at: '2026-12-05T01:00:00Z' }, // 印なし
+      { id: 6, note_on: '2026-12-02', decision: true, decision_keep: false, created_at: '2026-12-02T01:00:00Z' }, // 期間の初日
+    ]
+    assert.deepEqual(
+      pickDecisionRows(rows, '2026-12-02').map((r) => r.id),
+      [4, 3, 6, 2],
+    )
+  })
+})
+
+describe('画面の結線', () => {
+  const page = read('src/pages/DailySheetPage.tsx')
+  const css = read('src/styles/sheet.css')
+  it('日報の枠の左に縦長のボタンを置き、窓を出す', () => {
+    assert.match(page, /<div className="dsheet-frame-wrap">\s*<DecisionRailButton/)
+    assert.match(page, /<DecisionDialog\s/)
+    assert.match(css, /\.dsheet-frame-wrap > \.dsheet-decision-rail \{\s*display: flex;[\s\S]*?writing-mode: vertical-rl;/)
+    // 紙には出さない（@media screen の外では隠す）
+    assert.match(css, /\.dsheet-frame-wrap > \.dsheet-decision-rail \{\s*display: none;\s*\}/)
+  })
+  it('分類の窓に印のボタン・色の窓に自由な色をつなぐ', () => {
+    assert.match(page, /<DecisionToggle[\s\S]*?onChange=\{\(v\) => void onUpdateNote\(n, \{ decision: v \}\)\}/)
+    assert.equal((page.match(/onPickHex=\{/g) ?? []).length, 3)
+  })
+  it('確認欄に「夜勤」の字を出さない', () => {
+    const rc = read('src/components/DailyReadCheck.tsx')
+    assert.doesNotMatch(rc, />夜勤<\/span>/)
+  })
+  it('余白の詰めは画面だけ（main 4px・表題行 4px・空の入力中の行は詰める）', () => {
+    assert.match(css, /main:has\(\.dsheet-frame\) \{\s*padding-top: var\(--sp-1\);/)
+    assert.match(css, /\.dsheet-stack > p\[data-presence-empty\] \{\s*display: none;/)
+    assert.match(read('src/components/presence.tsx'), /data-presence-empty=\{text === null \? '' : undefined\}/)
+  })
+  it('申し送りの列に3列を足し、送れる欄にも足す', () => {
+    const db = read('src/lib/db.ts')
+    assert.match(db, /color,color_hex,decision,decision_keep,after16/)
+    for (const f of ['color_hex', 'decision', 'decision_keep']) {
+      assert.ok((db.match(new RegExp(`'${f}',`, 'g')) ?? []).length >= 2, f)
+    }
+  })
+})
