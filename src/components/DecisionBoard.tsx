@@ -9,10 +9,10 @@
 // 個人情報: 画面に出すのは日報と同じ（対象の表示名・本文・記入者）。console に出さない。
 
 import { useCallback, useEffect, useRef, useState } from 'react'
+import { createPortal } from 'react-dom'
 import { DECISION_ROWS, fetchDecisionNotes, saveNoteEdits } from '../lib/db'
 import { decisionSince, decisionUntil, pickDecisionRows } from '../lib/decision'
 import { fmtDayLabel, todayIso } from '../lib/format'
-import { SHIFT_LABEL } from '../lib/types'
 import type { Note } from '../lib/types'
 import { ModalShell } from './ui'
 
@@ -170,8 +170,10 @@ export function DecisionDialog({
   }
   const since = decisionSince(today)
 
-  return (
-    <ModalShell open={open} onClose={onClose} label="指示・決定事項">
+  // 窓は body の直下に描く（日報の枠の中に描くと、外の覆いが見出しの帯や左の列に届かず、外を押しても閉じない所がある）
+  if (!open) return null
+  return createPortal(
+    <ModalShell open={open} onClose={onClose} label="指示・決定事項" wide>
       <div className="flex items-center justify-between gap-gap border-b-2 border-ink dsheet-decision-head px-3 py-2">
         <h2 className="min-w-0 flex-1 text-lg font-bold">
           指示・決定事項
@@ -238,15 +240,9 @@ export function DecisionDialog({
                       <li key={n.id} className={`rounded-md border p-2${keep ? ' border-2 border-ink' : ' border-border-strong'}`}>
                         <div className="flex flex-wrap items-start gap-gap">
                           <div className="min-w-0 flex-1">
-                            <p className="text-sm text-ink2">
-                              {SHIFT_LABEL[n.shift]}
-                              {n.shift === 'day' && n.after16 ? '（16時以降）' : ''}・{targetLabel(n.resident_id)}
-                              {who !== '' ? `・記入 ${who}` : ''}
-                            </p>
+                            {/* 対象（入居者）は少し大きく太字で目立たせる。勤務の区分（日勤・夜勤など）は出さない（2026-12-08 本人指示） */}
+                            <p className="text-lg font-bold text-ink">{targetLabel(n.resident_id)}</p>
                             <p className="whitespace-pre-wrap break-words text-base text-ink">{n.body}</p>
-                            <p className="mt-1 text-sm text-ink2">
-                              {keep ? '保護中（期限なし）' : `${fmtDayLabel(decisionUntil(n.note_on))}まで表示`}
-                            </p>
                           </div>
                           <button
                             type="button"
@@ -261,6 +257,11 @@ export function DecisionDialog({
                             <span aria-hidden="true">{keep ? '🔒 ' : ''}</span>
                             {keep ? '保護中' : '保護'}
                           </button>
+                        </div>
+                        {/* 右下に、記入者、その下に表示の期限（2026-12-08 本人指示） */}
+                        <div className="mt-1 text-right text-sm text-ink2">
+                          {who !== '' ? <p>記入 {who}</p> : null}
+                          <p>{keep ? '保護中（期限なし）' : `${fmtDayLabel(decisionUntil(n.note_on))}まで表示`}</p>
                         </div>
                         {m ? (
                           <p
@@ -280,6 +281,7 @@ export function DecisionDialog({
           </>
         )}
       </div>
-    </ModalShell>
+    </ModalShell>,
+    document.body,
   )
 }

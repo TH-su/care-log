@@ -292,6 +292,8 @@ export interface ModalShellProps {
   initialFocus?: RefObject<HTMLElement>
   /** 幅を1段狭める（申し送りの詳細のように中身が短い窓。既定は max-w-md） */
   narrow?: boolean
+  /** 広い窓（約 62rem・一覧を読む窓。指示・決定事項） */
+  wide?: boolean
   /**
    * 窓を「いま見えている範囲」（visualViewport）に合わせて置く（既定 false＝従来どおり）。
    * 背後の画面が横にはみ出していると、固定配置の基準（レイアウト上の画面）が見えている範囲より
@@ -342,6 +344,7 @@ export function ModalShell({
   onClose,
   initialFocus,
   narrow = false,
+  wide = false,
   fitVisualViewport = false,
   restoreNoScroll = false,
   children,
@@ -371,7 +374,7 @@ export function ModalShell({
         aria-modal="true"
         aria-label={label}
         tabIndex={-1}
-        className={`relative flex max-h-full w-full ${narrow ? 'max-w-sm' : 'max-w-md'} flex-col rounded-lg border border-border-strong bg-surface`}
+        className={`relative flex max-h-full w-full ${narrow ? 'max-w-sm' : wide ? 'max-w-[61.5rem]' : 'max-w-md'} flex-col rounded-lg border border-border-strong bg-surface`}
       >
         {children}
       </div>

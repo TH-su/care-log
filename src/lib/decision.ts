@@ -36,3 +36,11 @@ export function pickDecisionRows<T extends Pick<Note, 'id' | 'note_on' | 'decisi
     )
 }
 
+
+/** 「指示・決定事項」の印の付いた行の地の色（明るい黄色・画面だけ。2026-12-08 本人指示）。行の色・自由な色より先に当てる */
+export const DECISION_ROW_HEX = '#fff59d'
+
+/** 画面で行に敷く自由な色（印の付いた行は明るい黄色・それ以外は選んだ自由な色） */
+export function noteRowHex(n: { decision?: boolean | null; color_hex?: string | null }): string | null {
+  return n.decision === true ? DECISION_ROW_HEX : (n.color_hex ?? null)
+}
