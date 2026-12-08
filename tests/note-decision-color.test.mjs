@@ -15,7 +15,7 @@ import {
   inkFor,
   normalizeColorHex,
 } from '../src/lib/noteColor.ts'
-import { DECISION_DAYS, decisionSince, decisionUntil, pickDecisionRows } from '../src/lib/decision.ts'
+import { DECISION_DAYS, DECISION_ROW_HEX, decisionSince, decisionUntil, noteRowHex, pickDecisionRows } from '../src/lib/decision.ts'
 
 const read = (p) => readFileSync(new URL(`../${p}`, import.meta.url), 'utf8')
 
@@ -112,5 +112,35 @@ describe('画面の結線', () => {
     for (const f of ['color_hex', 'decision', 'decision_keep']) {
       assert.ok((db.match(new RegExp(`'${f}',`, 'g')) ?? []).length >= 2, f)
     }
+  })
+})
+
+describe('指示・決定事項の見た目（2026-12-08 本人指示の2回目）', () => {
+  it('印の付いた行は明るい黄色を敷き、選んだ色より先に当てる。印の無い行は選んだ自由な色のまま', () => {
+    assert.equal(noteRowHex({ decision: true, color_hex: '#123456' }), DECISION_ROW_HEX)
+    assert.equal(noteRowHex({ decision: false, color_hex: '#123456' }), '#123456')
+    assert.equal(noteRowHex({ decision: false }), null)
+    // 明るい黄色の地でも主の字は 4.5:1 以上（暗い表示でも行の字は地に合わせる）
+    assert.ok(contrastRatio(DECISION_ROW_HEX, colorHexStyle(DECISION_ROW_HEX)['--dsheet-hex-ink']) >= 4.5)
+    const daily = read('src/pages/DailySheetPage.tsx')
+    assert.match(daily, /colorHexStyle\(noteRowHex\(first\)\)/)
+    assert.match(daily, /colorHexStyle\(noteRowHex\(n\)\) !== null/)
+  })
+  it('縦のボタンと窓の見出しは明るい黄色', () => {
+    assert.match(read('src/styles/sheet.css'), /--dsheet-c-decision-bg: #ffeb3b;/)
+  })
+  it('窓は広く（約2.2倍）、body の直下に描く（外の覆いが画面全体に届く＝外を押すと閉じる）', () => {
+    const src = read('src/components/DecisionBoard.tsx')
+    assert.match(src, /label="指示・決定事項" wide>/)
+    assert.match(src, /createPortal\(/)
+    assert.match(src, /document\.body,/)
+    assert.match(read('src/components/ui.tsx'), /wide \? 'max-w-\[61\.5rem\]'/)
+  })
+  it('窓の行は勤務の区分を出さず、入居者を大きく太字、右下に記入者とその下に期限', () => {
+    const src = read('src/components/DecisionBoard.tsx')
+    assert.doesNotMatch(src, /SHIFT_LABEL/)
+    assert.doesNotMatch(src, /16時以降/)
+    assert.match(src, /<p className="text-lg font-bold text-ink">\{targetLabel\(n\.resident_id\)\}<\/p>/)
+    assert.match(src, /<div className="mt-1 text-right text-sm text-ink2">\s*\{who !== '' \? <p>記入 \{who\}<\/p> : null\}\s*<p>\{keep \?/)
   })
 })

@@ -2005,7 +2005,7 @@ main:has(.dsheet-frame) {
 /* 黄色・黒枠の色（tokens.css に無い色なので日報の専用の変数に置く。暗い表示でも黄色の地に黒い字のまま＝目印の色を変えない。
    地と字の差 14:1 以上） */
 :root {
-  --dsheet-c-decision-bg: #ffd84d;
+  --dsheet-c-decision-bg: #ffeb3b;
   --dsheet-c-decision-ink: #111111;
   --dsheet-c-decision-line: #111111;
 }

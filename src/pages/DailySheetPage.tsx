@@ -227,6 +227,7 @@ import type { NoteGroupRow, NoteSection } from '../lib/noteGroup'
 import { matchSearch, noteSearchText, parseSearchQuery } from '../lib/noteSearch'
 import { normalizeCategories, scheduleColorPatch } from '../lib/noteCategory'
 import { COLOR_HEX_CLASS, colorHexStyle } from '../lib/noteColor'
+import { noteRowHex } from '../lib/decision'
 import { DecisionDialog, DecisionRailButton, DecisionToggle } from '../components/DecisionBoard'
 import { reporterPrimary } from '../lib/reporterPick'
 // 発熱者・他症状者のバイタル欄の印（A1 平熱との差・A9 SpO2 の個別の下限）。平熱と目標は画面を開いた時に1回読んで控える
@@ -9168,7 +9169,7 @@ function NoteRow({
   }
   /** 自由な色を選んだ（0071）。5色の名前は空にして送る＝旧版の端末では色なしに見える（旧版は自由な色を知らない） */
   const setHex = (n: Note, hex: string) => void onUpdateNote(n, { color: null, color_hex: hex })
-  const rowHexStyle = !multi && first ? colorHexStyle(first.color_hex) : null
+  const rowHexStyle = !multi && first ? colorHexStyle(noteRowHex(first)) : null
   /** 対象を選ぶ行き先。まとめた行は、まとめた記録の全部の対象を選び直す（行＝その方の記録のため） */
   const pickTarget = () =>
     ctx.openResident({ for: 'noteTarget', key: multi ? `gids:${notes.map((n) => n.id).join(',')}` : rowKey })
@@ -9246,9 +9247,9 @@ function NoteRow({
                   id={`cl-note-row-${ctx.day}-${n.id}`}
                   tabIndex={-1}
                   className={`flex ${perLineReporter ? 'items-stretch' : 'items-start'}${i > 0 ? ' border-t border-border' : ''}${
-                    colorHexStyle(n.color_hex) !== null ? ` ${COLOR_HEX_CLASS}` : n.color ? ` ${NOTE_COLOR_CLASS[n.color]}` : ''
+                    colorHexStyle(noteRowHex(n)) !== null ? ` ${COLOR_HEX_CLASS}` : n.color ? ` ${NOTE_COLOR_CLASS[n.color]}` : ''
                   }${dim ? ' dsheet-search-dim' : ''}`}
-                  style={colorHexStyle(n.color_hex) ?? undefined}
+                  style={colorHexStyle(noteRowHex(n)) ?? undefined}
                 >
                   <div className={`flex min-w-0 flex-1 items-start${perLineReporter ? ' border-r border-border' : ''}`}>
                   <div className="min-w-0 flex-1">
