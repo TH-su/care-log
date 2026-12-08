@@ -13,6 +13,7 @@
 //   - 個人情報を console・UI状態キー（cl_view 等）に出さない。コード・placeholder に実名を書かない
 //   - 破壊的操作（下書きの破棄・登録の取り消し）は確認ダイアログ or Undo を挟む
 
+import { applyRich, richKeyKind, RichText, RichTools } from '../components/RichText'
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react'
 import type { FormEvent } from 'react'
 import {
@@ -1312,7 +1313,7 @@ export function NoteFormPage() {
                               {/* 夜勤明けに前日の夜勤の欄へ書いた申し送りは「翌2:00」（F34） */}
                               {fmtTimeHM(n.occurred_at) ? ` ${fmtRecordTime(n.occurred_at, noteIsNextMorning(n))}` : ''}
                             </span>
-                            <span className="ml-2">{n.body}</span>
+                            <span className="ml-2"><RichText text={n.body} /></span>
                             {(n.reporter_id !== null || (n.reporter_name ?? null) !== null) && (
                               <span className="ml-2 text-ink2">
                                 {n.reporter_id !== null ? (staffById.get(n.reporter_id)?.name ?? '') : reporterLabel(n, () => null)}
@@ -1375,13 +1376,36 @@ export function NoteFormPage() {
               </div>
 
               <div>
-                <label htmlFor={ids.body} className={labelClass}>
-                  本文
-                </label>
+                <div className="flex flex-wrap items-end justify-between gap-gap">
+                  <label htmlFor={ids.body} className={labelClass}>
+                    本文
+                  </label>
+                  {/* 〔太字〕〔斜体〕: 選んだ文字に **太字**・__斜体__ の印を付ける（2026-12-08 本人指示）。⌘/Ctrl+B・I でも同じ */}
+                  <RichTools
+                    areaRef={bodyRef}
+                    onChange={(v) => {
+                      setPhraseUndo((s) => (s.length === 0 ? s : []))
+                      voiceLast.current = null
+                      update({ body: v }, 'body')
+                      setTouched(true)
+                    }}
+                  />
+                </div>
                 <textarea
                   id={ids.body}
                   ref={bodyRef}
                   value={form.body}
+                  onKeyDown={(e) => {
+                    const rk = e.nativeEvent.isComposing ? null : richKeyKind(e)
+                    if (rk === null) return
+                    e.preventDefault()
+                    applyRich(e.currentTarget, rk, (v) => {
+                      setPhraseUndo((s) => (s.length === 0 ? s : []))
+                      voiceLast.current = null
+                      update({ body: v }, 'body')
+                      setTouched(true)
+                    })
+                  }}
                   onChange={(e) => {
                     // 手で入力したら定型句の「1つ戻す」は使えなくする（戻すと手入力まで消えるため・2026-09-26 裁定）。
                     // 定型句の差し込み・1つ戻すは onChange を通らない（insertPhrase / undoPhrase が update を直接呼ぶ）

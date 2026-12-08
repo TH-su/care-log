@@ -17,6 +17,7 @@
 //   送れて減った時・送る直前に読み直す）。端末に業務データを残さない
 // 1人の画面の useDaycareNoteMarks は1人・1日ごとの読み込みと2タップの小窓のまま（2026-11-10 1人の画面の印の守りで、読み込みの番号・人と日の照合・送れた行の控えをこの部品とそろえた）。
 
+import { plainText } from '../lib/richText'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import type { ReactNode } from 'react'
 import {
@@ -489,7 +490,7 @@ export function useDaycareNoteMarksDay({ day, actorId, canWrite, blockedReason, 
       const hold = changeHold(live)
       const stale = known && markDiffers(rec.kind, live.note.body, text)
       const reason = hold.reason ?? (isBusy ? '送信中です。' : precheck())
-      const label = `${name}さんの${what}は申し送り済み${lives.length > 1 ? `（${lives.length}件）` : ''}（「${live.note.body}」）。${stale ? `${text === null ? MSG_STALE_GONE : MSG_STALE}` : ''}${
+      const label = `${name}さんの${what}は申し送り済み${lives.length > 1 ? `（${lives.length}件）` : ''}（「${plainText(live.note.body)}」）。${stale ? `${text === null ? MSG_STALE_GONE : MSG_STALE}` : ''}${
         reason !== null ? `押せません。${reason}` : '押すと印を外します（確認があります）'
       }`
       return (
@@ -658,7 +659,7 @@ export function useDaycareNoteMarksDay({ day, actorId, canWrite, blockedReason, 
       <ConfirmDialog
         open={delRow !== null}
         title="申し送りの印を外しますか"
-        body={delRow === null ? '' : `${delRow.name}さんの申し送り「${delRow.row.note.body}」を取り消します。`}
+        body={delRow === null ? '' : `${delRow.name}さんの申し送り「${plainText(delRow.row.note.body)}」を取り消します。`}
         confirmLabel="外す"
         danger
         onConfirm={() => delRow !== null && void sendRemove(delRow.rid, delRow.d, delRow.rec, delRow.row, delRow.name)}
@@ -667,7 +668,7 @@ export function useDaycareNoteMarksDay({ day, actorId, canWrite, blockedReason, 
       <ConfirmDialog
         open={fixRow !== null}
         title="申し送りを直しますか"
-        body={fixRow === null ? '' : `${fixRow.name}さんの申し送り「${fixRow.row.note.body}」を「${fixRow.full}」に直します（いまの記録の文）。`}
+        body={fixRow === null ? '' : `${fixRow.name}さんの申し送り「${plainText(fixRow.row.note.body)}」を「${fixRow.full}」に直します（いまの記録の文）。`}
         confirmLabel="直す"
         onConfirm={() => fixRow !== null && void sendFix(fixRow.rid, fixRow.d, fixRow.rec, fixRow.row, fixRow.full, fixRow.name)}
         onCancel={() => setFixRow(null)}

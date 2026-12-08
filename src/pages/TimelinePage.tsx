@@ -8,6 +8,8 @@
 //   - 入力封鎖中（native_input_enabled=false）は入力導線を隠さずディセーブル＋理由文
 //   - supabase へは触れず db.ts の関数だけを呼ぶ。個人情報を console・localStorage に出さない
 
+import { RichText } from '../components/RichText'
+import { plainText } from '../lib/richText'
 import { reporterLabel } from '../lib/reporterName'
 import { createContext, memo, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
@@ -1091,7 +1093,7 @@ const DaySection = memo(function DaySection(props: DaySectionProps) {
                     ? 'スタッフへ'
                     : noteTargetName(residentById.get(n.resident_id), n.resident_id)}
                 </span>
-                <span className="min-w-0 grow truncate text-base text-ink">{n.body}</span>
+                <span className="min-w-0 grow truncate text-base text-ink">{plainText(n.body)}</span>
                 <span className="text-sm text-ink2 tabular">
                   {ongoing
                     ? n.ended_at
@@ -1335,7 +1337,7 @@ function StaleOngoingBanner({ stale, residentById, inputEnabled, onEndOngoing }:
                     ‼
                   </span>
                   <span className="text-base font-bold text-ink">{label(n)}</span>
-                  <span className="min-w-0 grow truncate text-base text-ink">{n.body}</span>
+                  <span className="min-w-0 grow truncate text-base text-ink">{plainText(n.body)}</span>
                   <span className="text-sm text-ink2 tabular">{`${n.note_on.slice(0, 4)}年${fmtDayLabel(n.note_on)}から継続中`}</span>
                   <EndOngoingButton
                     note={n}
@@ -1478,7 +1480,7 @@ function NoteCard({
         aria-controls={bodyId}
       >
         <span id={bodyId} className={`tl-card-text block text-lg text-ink ${expanded ? '' : 'clamp-2'}`}>
-          {shown.body}
+          <RichText text={shown.body} />
         </span>
         <span className="mt-1 block text-sm text-link">
           {expanded ? '本文を閉じる' : '本文をすべて表示'}

@@ -8,6 +8,7 @@
 //
 // 拡張子付きで import する（tests から直接読めるようにするため）。個人情報は扱わない。
 
+import { plainText } from './richText.ts'
 /** カタカナ（ァ〜ヶ）をひらがなへ。ヴ・ヵ・ヶ も対応するひらがな（ゔ・ゕ・ゖ）へ */
 function kataToHira(s: string): string {
   return s.replace(/[ァ-ヶ]/g, (c) => String.fromCharCode(c.charCodeAt(0) - 0x60))
@@ -36,7 +37,8 @@ export function noteSearchText(parts: ReadonlyArray<string | null | undefined>):
   const out: string[] = []
   for (const p of parts) {
     if (typeof p !== 'string' || p === '') continue
-    const t = normalizeSearchText(p)
+    // 太字・斜体の印（**・__）は外して比べる（一部を太字にした語でも見つかるように・2026-12-08）
+    const t = normalizeSearchText(plainText(p))
     if (t !== '') out.push(t)
   }
   return out.join('\u0000')

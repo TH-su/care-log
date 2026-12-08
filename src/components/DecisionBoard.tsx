@@ -8,6 +8,7 @@
 // 圏外の時は送信待ちに残り、他の端末の変更と食い違えば競合として止まる（黙って上書きしない）。端末には何も残さない。
 // 個人情報: 画面に出すのは日報と同じ（対象の表示名・本文・記入者）。console に出さない。
 
+import { RichText } from './RichText'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { DECISION_ROWS, fetchDecisionNotes, saveNoteEdits } from '../lib/db'
@@ -271,7 +272,7 @@ export function DecisionDialog({
                             {keep ? '保護中' : '保護'}
                           </button>
                         </div>
-                        <p className="whitespace-pre-wrap break-words text-base text-ink">{n.body}</p>
+                        <p className="whitespace-pre-wrap break-words text-base text-ink"><RichText text={n.body} /></p>
                         {m ? (
                           <p
                             role="status"

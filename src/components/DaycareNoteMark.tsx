@@ -13,6 +13,7 @@
 //   と同じ守り。判断は daycareNoteMarkPerson.ts）。1人の画面は〔前の方〕〔次の方〕で同じ部品のまま人が替わる（Route に key が無い）ので、
 //   人・日を替えたら印をその人・日の分が読めるまで空にする（前に読めた行を見せない＝反証 中1）
 
+import { plainText } from '../lib/richText'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import type { ReactNode } from 'react'
 import {
@@ -526,7 +527,7 @@ export function useDaycareNoteMarks({ residentId, day, actorId, canWrite, blocke
             <p className="text-sm text-ink2">区分「デイ」の申し送りとして送ります。</p>
             {dlg.mode === 'fix' && dlg.row !== null ? (
               <>
-                <p className="text-sm text-ink2">いまの申し送り: {dlg.row.note.body}</p>
+                <p className="text-sm text-ink2">いまの申し送り: {plainText(dlg.row.note.body)}</p>
                 <p className="text-sm text-ink2">いまの記録: {dlg.text}</p>
                 <label className="block text-sm text-ink2">
                   直した後の申し送り（全文を確かめて、必要なら直してください）
@@ -586,7 +587,7 @@ export function useDaycareNoteMarks({ residentId, day, actorId, canWrite, blocke
       <ConfirmDialog
         open={delRow !== null}
         title="申し送りの印を外しますか"
-        body={delRow === null ? '' : `申し送り「${delRow.row.note.body}」を取り消します。`}
+        body={delRow === null ? '' : `申し送り「${plainText(delRow.row.note.body)}」を取り消します。`}
         confirmLabel="外す"
         danger
         onConfirm={() => delRow !== null && void sendRemove(delRow.rid, delRow.d, delRow.rec, delRow.row)}

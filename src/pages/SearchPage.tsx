@@ -20,6 +20,7 @@
 //   - 結果カードは記入者・既読を1行目の右端へ、「カルテを開く」を本文の右へ（640px 未満は従来どおり本文の下）
 //   - 共通部品（Chip・SegmentPicker 等）の既定の見た目と tokens.css は変えない（札の 16px はこの画面で渡す）
 
+import { plainText } from '../lib/richText'
 import { reporterLabel } from '../lib/reporterName'
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react'
 import type { CompositionEvent, FormEvent, ReactNode } from 'react'
@@ -328,7 +329,8 @@ function NoteResultCard({
           className="min-h-tap min-w-0 flex-1 text-left"
         >
           <span id={bodyId} className={`block text-lg text-ink ${expanded ? '' : 'clamp-2'}`}>
-            <Highlight text={note.body} q={bodyQuery} />
+            {/* 太字・斜体の印は外して出す（合った語の印と重ねない・2026-12-08） */}
+            <Highlight text={plainText(note.body)} q={bodyQuery} />
           </span>
           <span className="mt-1 block text-base text-link">
             {expanded ? '本文を閉じる' : '本文をすべて表示'}
