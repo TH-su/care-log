@@ -147,3 +147,25 @@ describe('指示・決定事項の見た目（2026-12-08 本人指示の2回目�
     assert.match(read('src/styles/sheet.css'), /@media screen \{\s*\.dsheet-stack > \.dsheet-frame-wrap \{\s*margin-left: calc\(4px - var\(--sp-4, 1rem\)\);/)
   })
 })
+
+describe('16時以降の欄の水色と、セルの中の改行（2026-12-08 本人指示・4回目）', () => {
+  it('16時以降の欄の地の色は #5796f2・字は読める濃さ（4.5:1 以上）', async () => {
+    const { AFTER16_ROW_HEX } = await import('../src/lib/noteColor.ts')
+    assert.equal(AFTER16_ROW_HEX, '#5796f2')
+    const st = colorHexStyle(AFTER16_ROW_HEX)
+    assert.ok(contrastRatio(st['--dsheet-hex-bg'], st['--dsheet-hex-ink']) >= 4.5)
+  })
+  it('16時以降の欄にだけ渡し、色を選んだ行はその色が勝つ・紙は縞のまま', () => {
+    const src = read('src/pages/DailySheetPage.tsx')
+    assert.equal((src.match(/baseHex=\{AFTER16_ROW_HEX\}/g) ?? []).length, 1)
+    assert.match(src, /title="日勤申し送り（16時以降）"\s*tone="note"\s*baseHex=\{AFTER16_ROW_HEX\}/)
+    assert.match(src, /const baseStyle = rowHexStyle === null && !\(color && !multi\) && baseHex !== undefined \? colorHexStyle\(baseHex\) : null/)
+    assert.match(src, /baseStyle !== null \? `\$\{COLOR_HEX_CLASS\}\$\{alt \? ' sheet-alt' : ''\}`/)
+    assert.match(src, /style=\{rowHexStyle \?\? baseStyle \?\? undefined\}/)
+  })
+  it('改行のセルは Enter・return だけで改行し、⌘/Ctrl+Enter で確定（1行のセルは Enter で確定のまま）', () => {
+    const src = read('src/components/sheet.tsx')
+    assert.match(src, /if \(e\.key === 'Enter'\) \{[\s\S]*?if \(multiline && !\(e\.metaKey \|\| e\.ctrlKey\)\) return\s*e\.preventDefault\(\)\s*finish\(true, true\)/)
+    assert.doesNotMatch(src, /multiline && e\.shiftKey/)
+  })
+})

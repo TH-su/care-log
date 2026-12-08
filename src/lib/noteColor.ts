@@ -86,3 +86,7 @@ export function colorHexStyle(hex: string | null | undefined): Record<string, st
     '--dsheet-hex-link': ink,
   }
 }
+
+/** 日勤申し送り（16時以降）の欄の行に敷く地の色（2026-12-08 本人指示「ビビッドな水色」・添付の色から取った値）。
+ *  色を選んでいない行だけに敷き、5色・自由な色・指示・決定事項の黄色を選んだ行はその色が勝つ。画面だけで紙は変えない */
+export const AFTER16_ROW_HEX = '#5796f2'

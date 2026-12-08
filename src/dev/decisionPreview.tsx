@@ -9,8 +9,8 @@ import '../styles/tokens.css'
 import '../index.css'
 import '../styles/sheet.css'
 import { DecisionDialog, DecisionRailButton, DecisionToggle } from '../components/DecisionBoard'
-import { ColorPicker } from '../components/sheet'
-import { COLOR_HEX_CLASS, colorHexStyle } from '../lib/noteColor'
+import { ColorPicker, SheetCell } from '../components/sheet'
+import { AFTER16_ROW_HEX, COLOR_HEX_CLASS, colorHexStyle } from '../lib/noteColor'
 import { addDays, todayIso } from '../lib/format'
 import type { Note, NoteColor } from '../lib/types'
 
@@ -53,6 +53,7 @@ function App() {
   const [mark, setMark] = useState(false)
   const [color, setColor] = useState<NoteColor | null>(null)
   const [hex, setHex] = useState<string | null>('#c6ebba')
+  const [late, setLate] = useState('架空の夕方の申し送り')
   const rowStyle = colorHexStyle(hex)
   return (
     <main className="min-h-screen bg-bg p-4 text-ink">
@@ -89,6 +90,24 @@ function App() {
           </div>
         </div>
       </div>
+      {/* 16時以降の欄の水色と、Enter だけで改行するセル（架空の文） */}
+      <section aria-label="16時以降の欄の見本" className="mt-4 border border-border-strong">
+        {[0, 1].map((i) => (
+          <div key={i} className={`${COLOR_HEX_CLASS}${i ? ' sheet-alt' : ''}`} style={colorHexStyle(AFTER16_ROW_HEX) ?? undefined}>
+            <SheetCell
+              value={i ? '架空の申し送り（2行目の見本）' : late}
+              onCommit={(v) => setLate(v)}
+              width="100%"
+              align="left"
+              multiline
+              placeholder="内容"
+              ariaLabel={`16時以降の見本${i + 1}`}
+              as="div"
+              tone="row"
+            />
+          </div>
+        ))}
+      </section>
       <DecisionDialog
         open={open}
         onClose={() => setOpen(false)}
