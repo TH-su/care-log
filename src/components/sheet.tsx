@@ -624,7 +624,8 @@ export interface SheetCellProps {
  * スプシ風セル。
  * - セル自体がボタン（クリック / Enter・Space で編集開始）
  * - 編集中は input / textarea をその場に描画。Enter・Tab で確定、Esc で取消
- *   （multiline の改行は Shift+Enter。フォーカスが外れた時も確定＝入力を捨てない）
+ *   （multiline は Enter・return だけで改行し、確定はセルの外を押す・Tab・⌘/Ctrl+Enter。2026-12-08 本人指示。
+ *    フォーカスが外れた時も確定＝入力を捨てない）
  * - 値が変わっていない時は onCommit を呼ばない（読み取り経路から書き込まない）
  */
 export function SheetCell({
@@ -759,7 +760,8 @@ export function SheetCell({
         return
       }
       if (e.key === 'Enter') {
-        if (multiline && e.shiftKey) return // 改行はそのまま通す
+        // 改行のセルは Enter・return だけで改行する（2026-12-08 本人指示）。確定は ⌘/Ctrl+Enter かセルの外へ出た時
+        if (multiline && !(e.metaKey || e.ctrlKey)) return
         e.preventDefault()
         finish(true, true)
       }
