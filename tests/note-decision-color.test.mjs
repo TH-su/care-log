@@ -148,20 +148,17 @@ describe('指示・決定事項の見た目（2026-12-08 本人指示の2回目�
   })
 })
 
-describe('16時以降の欄の水色と、セルの中の改行（2026-12-08 本人指示・4回目）', () => {
-  it('16時以降の欄の地の色は #5796f2・字は読める濃さ（4.5:1 以上）', async () => {
-    const { AFTER16_ROW_HEX } = await import('../src/lib/noteColor.ts')
-    assert.equal(AFTER16_ROW_HEX, '#5796f2')
-    const st = colorHexStyle(AFTER16_ROW_HEX)
-    assert.ok(contrastRatio(st['--dsheet-hex-bg'], st['--dsheet-hex-ink']) >= 4.5)
+describe('16時以降の帯の水色と、セルの中の改行（2026-12-08 本人指示・4回目と5回目）', () => {
+  it('帯の地は #5796f2・字 #14191f（4.5:1 以上）・画面だけ（紙はピンク）', () => {
+    assert.ok(contrastRatio('#5796f2', '#14191f') >= 4.5)
+    assert.match(read('src/styles/sheet.css'), /@media screen \{\s*\.dsheet-title-late \{\s*background: #5796f2;\s*color: #14191f;/)
   })
-  it('16時以降の欄にだけ渡し、色を選んだ行はその色が勝つ・紙は縞のまま', () => {
+  it('16時以降の欄の帯にだけ当て、記載の行は日勤の欄と同じ（行に地の色を敷かない・5回目の指示）', () => {
     const src = read('src/pages/DailySheetPage.tsx')
-    assert.equal((src.match(/baseHex=\{AFTER16_ROW_HEX\}/g) ?? []).length, 1)
-    assert.match(src, /title="日勤申し送り（16時以降）"\s*tone="note"\s*baseHex=\{AFTER16_ROW_HEX\}/)
-    assert.match(src, /const baseStyle = rowHexStyle === null && !\(color && !multi\) && baseHex !== undefined \? colorHexStyle\(baseHex\) : null/)
-    assert.match(src, /baseStyle !== null \? `\$\{COLOR_HEX_CLASS\}\$\{alt \? ' sheet-alt' : ''\}`/)
-    assert.match(src, /style=\{rowHexStyle \?\? baseStyle \?\? undefined\}/)
+    assert.match(src, /late: 'dsheet-title-note dsheet-title-late',/)
+    assert.equal((src.match(/tone="late"/g) ?? []).length, 1)
+    assert.match(src, /title="日勤申し送り（16時以降）"\s*tone="late"/)
+    assert.doesNotMatch(src, /baseHex|AFTER16_ROW_HEX/)
   })
   it('改行のセルは Enter・return だけで改行し、⌘/Ctrl+Enter で確定（1行のセルは Enter で確定のまま）', () => {
     const src = read('src/components/sheet.tsx')
@@ -171,9 +168,8 @@ describe('16時以降の欄の水色と、セルの中の改行（2026-12-08 本
 })
 
 describe('色を敷いた行の字の色（2026-12-08 反証レビューの4件）', () => {
-  it('候補の24色・水色・指示決定事項の黄色のどれでも、行の中の字の色（薄い字・注意・保存の一言を含む）は全部 4.5:1 以上', async () => {
-    const { AFTER16_ROW_HEX } = await import('../src/lib/noteColor.ts')
-    for (const hex of [...COLOR_SWATCHES, AFTER16_ROW_HEX, DECISION_ROW_HEX]) {
+  it('候補の24色・指示決定事項の黄色のどれでも、行の中の字の色（薄い字・注意・保存の一言を含む）は全部 4.5:1 以上', () => {
+    for (const hex of [...COLOR_SWATCHES, DECISION_ROW_HEX]) {
       const st = colorHexStyle(hex)
       for (const k of ['ink', 'ink2', 'ink3', 'danger', 'link', 'ok', 'warn']) {
         assert.ok(contrastRatio(st['--dsheet-hex-bg'], st[`--dsheet-hex-${k}`]) >= 4.5, `${hex} の ${k}`)
