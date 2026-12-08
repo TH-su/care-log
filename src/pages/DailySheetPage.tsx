@@ -788,6 +788,8 @@ function noteTargetName(r: Resident | undefined, id: number | null): string {
  */
 /** 未読の日へ移った後、目的の日の頭に合わせ続ける時間（2026-11-19・その間に上の日が描かれて位置がずれるため） */
 const JUMP_HOLD_MS = 2500
+/** 指示・決定事項の〔リンク〕で記事へ移る時に、その記事の行が描かれるのを待って位置を合わせ続ける長さ（日の読み込みを待つため長め） */
+const NOTE_JUMP_HOLD_MS = 6000
 
 const NARROW_STICKY: CSSProperties = {
   position: 'sticky',
@@ -3379,7 +3381,13 @@ export function DailySheetPage({
    * その日の確認欄の辺りに着いていた。移ってから JUMP_HOLD_MS の間、目的の日の頭の位置を毎フレーム見て、ずれたら合わせ直す。
    * 利用者が画面に触れた・キーを押したら打ち切る（読み始めた所を動かさない。wheel・touchmove の受け手は付けない＝iPhone の重さの規約）
    */
-  const jumpRef = useRef<{ day: string; until: number } | null>(null)
+  /**
+   * day＝移り終えたかを見る日（今表示している日の基準）。noteDay・noteId がある時は、日の頭ではなくその申し送りの行へ合わせる
+   * （指示・決定事項の〔リンク〕・2026-12-08 本人指示）。hold＝合わせ続ける長さ
+   */
+  const jumpRef = useRef<{ day: string; until: number; hold?: number; noteDay?: string; noteId?: number; seen?: boolean } | null>(
+    null,
+  )
   const [jumpTick, setJumpTick] = useState(0)
   /** 今表示している日（移る先の日を確認の窓で待っている間は、まだ前の日） */
   const curDayRef = useRef(day)
@@ -3404,6 +3412,20 @@ export function DailySheetPage({
     },
     [day, goDay, scrollToDay],
   )
+  /**
+   * 指示・決定事項の窓の〔リンク〕: その記事の行へ直接移る（2026-12-08 本人指示）。表示中の日ならその場で、
+   * ほかの日ならその日へ移ってから（未保存の書きかけがあれば確認の窓の後に）、行が描かれるのを待って画面の中ほどへ送る
+   */
+  const goDecisionNote = useCallback(
+    (noteDay: string, noteId: number) => {
+      if (!ISO_DATE_RE.test(noteDay)) return
+      const here = visibleDays.includes(noteDay)
+      jumpRef.current = { day: here ? day : noteDay, until: Date.now() + NOTE_JUMP_HOLD_MS, hold: NOTE_JUMP_HOLD_MS, noteDay, noteId }
+      if (!here) goDay(noteDay)
+      setJumpTick((n) => n + 1)
+    },
+    [day, goDay, visibleDays],
+  )
   // 続けて読む窓（確認の窓と同じ、画面の中央に開く窓・2026-11-20 代表者の指示。日の枠の中には差し込まない）
   const pickTrail = useCallback((n: string) => goUnreadDay(n, unreadTrail ?? undefined), [goUnreadDay, unreadTrail])
   const trailToday = useCallback(() => {
@@ -3417,7 +3439,7 @@ export function DailySheetPage({
     if (j0 === null) return
     // 別の区切りへ移る時は、書きかけの確認の窓を待つことがある。目的の日に切り替わってから（この effect が day で
     // やり直された時から）時間を数え始める（反証 low: 窓に長く留まると期限が切れていた）
-    if (j0.day === day) j0.until = Date.now() + JUMP_HOLD_MS
+    if (j0.day === day) j0.until = Date.now() + (j0.hold ?? JUMP_HOLD_MS)
     let raf = 0
     let lastTop: number | null = null
     const stop = () => {
@@ -3426,10 +3448,46 @@ export function DailySheetPage({
       jumpRef.current = null
       window.cancelAnimationFrame(raf)
     }
-    const targetTop = (): number | null => {
+    /** 申し送りの行へ移る時はその行（検索で隠れている行は使わない）、それ以外は日の頭 */
+    const targetEl = (): HTMLElement | null => {
       const j = jumpRef.current
-      const el = j ? dayElsRef.current.get(j.day) : undefined
+      if (j === null) return null
+      if (j.noteId !== undefined && j.noteDay !== undefined) {
+        const el = document.getElementById(`cl-note-row-${j.noteDay}-${j.noteId}`)
+        if (el !== null && el.closest('.dsheet-search-hide') !== null) {
+          setSearchText('')
+          return null
+        }
+        return el
+      }
+      return dayElsRef.current.get(j.day) ?? null
+    }
+    const targetTop = (): number | null => {
+      const el = targetEl()
       return el ? el.getBoundingClientRect().top : null
+    }
+    const scrollTarget = () => {
+      const j = jumpRef.current
+      if (j === null) return
+      if (j.noteId === undefined) {
+        scrollToDay(j.day)
+        return
+      }
+      const el = targetEl()
+      if (el === null) return
+      try {
+        selfScrollUntilRef.current = performance.now() + SELF_SCROLL_GRACE_MS
+        el.scrollIntoView({ block: 'center', inline: 'nearest' })
+        if (!j.seen) {
+          // 着いた行を少しの間だけ枠で囲む（どの記事かを目で見つけやすく・画面だけ）。読み上げはフォーカスで伝える
+          j.seen = true
+          el.focus({ preventScroll: true })
+          el.classList.add('dsheet-jump-hit')
+          window.setTimeout(() => el.classList.remove('dsheet-jump-hit'), 2400)
+        }
+      } catch {
+        // 位置合わせに失敗しても画面は落とさない
+      }
     }
     const step = () => {
       const j = jumpRef.current
@@ -3439,7 +3497,7 @@ export function DailySheetPage({
       }
       const top = j.day === curDayRef.current ? targetTop() : null
       if (top !== null && (lastTop === null || Math.abs(top - lastTop) > 2)) {
-        scrollToDay(j.day)
+        scrollTarget()
         lastTop = targetTop()
       }
       raf = window.requestAnimationFrame(step)
@@ -3821,6 +3879,7 @@ export function DailySheetPage({
         onClose={() => setDecisionOpen(false)}
         targetLabel={(id) => (id === null ? 'スタッフへ（全体）' : noteTargetName(nameResidents.find((r) => r.id === id), id))}
         onPickDay={goDay}
+        onJumpNote={(n) => goDecisionNote(n.note_on, n.id)}
       />
 
       <ConfirmDialog

@@ -54,6 +54,7 @@ function App() {
   const [color, setColor] = useState<NoteColor | null>(null)
   const [hex, setHex] = useState<string | null>('#c6ebba')
   const [late, setLate] = useState('架空の夕方の申し送り')
+  const [jumped, setJumped] = useState('')
   const rowStyle = colorHexStyle(hex)
   return (
     <main className="min-h-screen bg-bg p-4 text-ink">
@@ -90,6 +91,7 @@ function App() {
           </div>
         </div>
       </div>
+      <p data-testid="jumped">{jumped === '' ? '' : `〔リンク〕で移る先: ${jumped}`}</p>
       {/* 16時以降の欄の水色の帯と、Enter だけで改行するセル（架空の文） */}
       <section aria-label="16時以降の欄の見本" className="mt-4 border border-border-strong">
         <div className="dsheet-note-title dsheet-title-note dsheet-title-late flex items-center gap-1 px-1 font-bold">日勤申し送り（16時以降）</div>
@@ -114,6 +116,7 @@ function App() {
         onClose={() => setOpen(false)}
         targetLabel={(id) => (id === null ? 'スタッフへ（全体）' : `架空利用者${String(id).padStart(2, '0')}`)}
         onPickDay={() => undefined}
+        onJumpNote={(n) => setJumped(`${n.note_on}・${n.id}`)}
         load={async () => store}
         save={async (target, edits) => {
           const id = (target as { id: number }).id
