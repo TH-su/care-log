@@ -2042,6 +2042,8 @@ main:has(.dsheet-frame) {
     --c-ink3: var(--dsheet-hex-ink3);
     --c-danger: var(--dsheet-hex-danger);
     --c-link: var(--dsheet-hex-link);
+    --c-ok: var(--dsheet-hex-ok);
+    --c-warn: var(--dsheet-hex-warn);
   }
   /* 行の中に描く窓（色の窓・分類の窓）は、行の色に合わせた字の色を受け継がず、画面の元の字の色に戻す
      （窓の地は画面の地のまま＝行の字の色だと暗い表示で地と同じ色になって読めない） */
@@ -2051,13 +2053,19 @@ main:has(.dsheet-frame) {
     --dsheet-base-ink3: var(--c-ink3);
     --dsheet-base-danger: var(--c-danger);
     --dsheet-base-link: var(--c-link);
+    --dsheet-base-ok: var(--c-ok);
+    --dsheet-base-warn: var(--c-warn);
   }
-  .dsheet-hex-row :is(.cl-color-pop, .cl-modal-root) {
+  /* 画面の地（bg-surface）を自分で敷く部品（書いている間の入力欄・色のボタンの印）と、まとめた行の中で5色を選んだ記録
+     （dsheet-own-color・地は5色の地）も、元の字の色に戻す（暗い表示で地と字が同じ暗さになって読めないため・2026-12-08 反証レビュー） */
+  .dsheet-hex-row :is(.cl-color-pop, .cl-modal-root, .bg-surface, .dsheet-own-color) {
     --c-ink: var(--dsheet-base-ink);
     --c-ink2: var(--dsheet-base-ink2);
     --c-ink3: var(--dsheet-base-ink3);
     --c-danger: var(--dsheet-base-danger);
     --c-link: var(--dsheet-base-link);
+    --c-ok: var(--dsheet-base-ok);
+    --c-warn: var(--dsheet-base-warn);
   }
 }
 

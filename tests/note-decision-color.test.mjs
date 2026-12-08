@@ -169,3 +169,21 @@ describe('16時以降の欄の水色と、セルの中の改行（2026-12-08 本
     assert.doesNotMatch(src, /multiline && e\.shiftKey/)
   })
 })
+
+describe('色を敷いた行の字の色（2026-12-08 反証レビューの4件）', () => {
+  it('候補の24色・水色・指示決定事項の黄色のどれでも、行の中の字の色（薄い字・注意・保存の一言を含む）は全部 4.5:1 以上', async () => {
+    const { AFTER16_ROW_HEX } = await import('../src/lib/noteColor.ts')
+    for (const hex of [...COLOR_SWATCHES, AFTER16_ROW_HEX, DECISION_ROW_HEX]) {
+      const st = colorHexStyle(hex)
+      for (const k of ['ink', 'ink2', 'ink3', 'danger', 'link', 'ok', 'warn']) {
+        assert.ok(contrastRatio(st['--dsheet-hex-bg'], st[`--dsheet-hex-${k}`]) >= 4.5, `${hex} の ${k}`)
+      }
+    }
+  })
+  it('画面の地を自分で敷く部品・まとめた行の5色の記録は、元の字の色に戻す（暗い表示で読めなくならない）', () => {
+    const css = read('src/styles/sheet.css')
+    assert.match(css, /\.dsheet-hex-row :is\(\.cl-color-pop, \.cl-modal-root, \.bg-surface, \.dsheet-own-color\) \{[^}]*--c-ink: var\(--dsheet-base-ink\);[^}]*--c-ok: var\(--dsheet-base-ok\);[^}]*--c-warn: var\(--dsheet-base-warn\);/)
+    assert.match(css, /\.dsheet-hex-row \{[^}]*--c-ok: var\(--dsheet-hex-ok\);[^}]*--c-warn: var\(--dsheet-hex-warn\);/)
+    assert.match(read('src/pages/DailySheetPage.tsx'), /n\.color \? ` \$\{NOTE_COLOR_CLASS\[n\.color\]\} dsheet-own-color`/)
+  })
+})

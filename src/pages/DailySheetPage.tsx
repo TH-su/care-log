@@ -9256,7 +9256,7 @@ function NoteRow({
                   id={`cl-note-row-${ctx.day}-${n.id}`}
                   tabIndex={-1}
                   className={`flex ${perLineReporter ? 'items-stretch' : 'items-start'}${i > 0 ? ' border-t border-border' : ''}${
-                    colorHexStyle(noteRowHex(n)) !== null ? ` ${COLOR_HEX_CLASS}` : n.color ? ` ${NOTE_COLOR_CLASS[n.color]}` : ''
+                    colorHexStyle(noteRowHex(n)) !== null ? ` ${COLOR_HEX_CLASS}` : n.color ? ` ${NOTE_COLOR_CLASS[n.color]} dsheet-own-color` : ''
                   }${dim ? ' dsheet-search-dim' : ''}`}
                   style={colorHexStyle(noteRowHex(n)) ?? undefined}
                 >

@@ -78,12 +78,16 @@ export function colorHexStyle(hex: string | null | undefined): Record<string, st
   return {
     '--dsheet-hex-bg': h,
     '--dsheet-hex-ink': ink,
-    '--dsheet-hex-ink2': k.ink2,
-    '--dsheet-hex-ink3': k.ink3,
+    // 薄い字（✕・空の欄の「内容」など）も 4.5:1 に届かない地では、届く方へ寄せる（薄い字→やや薄い字→主の字・2026-12-08 反証レビュー）
+    '--dsheet-hex-ink2': contrastRatio(h, k.ink2) >= 4.5 ? k.ink2 : ink,
+    '--dsheet-hex-ink3': contrastRatio(h, k.ink3) >= 4.5 ? k.ink3 : contrastRatio(h, k.ink2) >= 4.5 ? k.ink2 : ink,
     // 注意の赤が淡い灰・紫の地で 4.5:1 に届かない時は主の字にする（読めることを先にする）
     '--dsheet-hex-danger': contrastRatio(h, k.danger) >= 4.5 ? k.danger : ink,
     // リンク色の字（分類・記入者のボタン）は地に合わせられないので主の字にそろえる（下線などの形はそのまま）
     '--dsheet-hex-link': ink,
+    // 行の中の保存の一言（保存しました・送信待ち）の緑・茶も地に合わせられないので主の字にそろえる（意味は文字が持つ）
+    '--dsheet-hex-ok': ink,
+    '--dsheet-hex-warn': ink,
   }
 }
 
