@@ -19,6 +19,7 @@
 //
 // 規律: トークン由来クラスのみ・色だけで意味を伝えない・実名や記録本文をコードに書かない・console 出力なし
 
+import { RichText } from './RichText'
 import { colorHexLabel } from '../lib/noteColor'
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
@@ -1143,7 +1144,7 @@ export function NoteConflictResolver({
                       {who}
                       {stamp ? `・${stamp}` : ''}
                     </p>
-                    <p className="mt-1 whitespace-pre-wrap break-words text-base text-ink">{latest.row.body}</p>
+                    <p className="mt-1 whitespace-pre-wrap break-words text-base text-ink"><RichText text={latest.row.body} /></p>
                     {shownFields
                       .filter((f) => f !== 'body')
                       .map((f) => (
@@ -1171,7 +1172,9 @@ export function NoteConflictResolver({
                   </p>
                 ) : null}
                 {mineBody !== null ? (
-                  <p className="mt-1 whitespace-pre-wrap break-words text-base text-ink">{mineBody}</p>
+                  <p className="mt-1 whitespace-pre-wrap break-words text-base text-ink">
+                    <RichText text={mineBody} />
+                  </p>
                 ) : null}
                 {fields
                   .filter((f) => f !== 'body')

@@ -228,6 +228,7 @@ import { matchSearch, noteSearchText, parseSearchQuery } from '../lib/noteSearch
 import { normalizeCategories, scheduleColorPatch } from '../lib/noteCategory'
 import { COLOR_HEX_CLASS, colorHexStyle } from '../lib/noteColor'
 import { noteRowHex } from '../lib/decision'
+import { plainText } from '../lib/richText'
 import { DecisionDialog, DecisionRailButton, DecisionToggle } from '../components/DecisionBoard'
 import { reporterPrimary } from '../lib/reporterPick'
 // 発熱者・他症状者のバイタル欄の印（A1 平熱との差・A9 SpO2 の個別の下限）。平熱と目標は画面を開いた時に1回読んで控える
@@ -9330,6 +9331,8 @@ function NoteRow({
                       width="100%"
                       align="left"
                       multiline
+                      // 太字・斜体（**太字**・__斜体__）を描き、編集中は〔太字〕〔斜体〕を出す（2026-12-08 本人指示）
+                      rich
                       placeholder="内容"
                       ariaLabel={`申し送りの内容（${i + 1}件目）`}
                       as="div"
@@ -9407,6 +9410,8 @@ function NoteRow({
               width="100%"
               align="left"
               multiline
+              // 太字・斜体（**太字**・__斜体__）を描き、編集中は〔太字〕〔斜体〕を出す（2026-12-08 本人指示）
+              rich
               placeholder="内容"
               ariaLabel="申し送りの内容"
               as="div"
@@ -9605,7 +9610,11 @@ function NoteCategoryModal({
                     <p className="text-sm text-ink">
                       <span className="font-bold">{i + 1}件目</span>
                       <span className="ml-2 break-words text-ink2">
-                        {n.body.length > 40 ? `${n.body.slice(0, 40)}…` : n.body}
+                        {/* 太字・斜体の印は外してから切り詰める（印が途中で切れて見えないように） */}
+                        {(() => {
+                          const t = plainText(n.body)
+                          return t.length > 40 ? `${t.slice(0, 40)}…` : t
+                        })()}
                         {line?.suffix ?? ''}
                       </span>
                     </p>

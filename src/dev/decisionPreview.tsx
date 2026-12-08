@@ -53,7 +53,7 @@ function App() {
   const [mark, setMark] = useState(false)
   const [color, setColor] = useState<NoteColor | null>(null)
   const [hex, setHex] = useState<string | null>('#c6ebba')
-  const [late, setLate] = useState('架空の夕方の申し送り')
+  const [late, setLate] = useState('架空の夕方の**大事な**申し送り（__要確認__）')
   const [jumped, setJumped] = useState('')
   const rowStyle = colorHexStyle(hex)
   return (
@@ -107,6 +107,7 @@ function App() {
               ariaLabel={`16時以降の見本${i + 1}`}
               as="div"
               tone="row"
+              rich={i === 0}
             />
           </div>
         ))}

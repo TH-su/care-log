@@ -17,6 +17,7 @@
 //   送れて減った時・送る直前に読み直す）。端末に業務データを残さない
 // 1人の画面の useDaycareNoteMarks は1人・1日ごとの読み込みと2タップの小窓のまま（2026-11-10 1人の画面の印の守りで、読み込みの番号・人と日の照合・送れた行の控えをこの部品とそろえた）。
 
+import { plainText } from '../lib/richText'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import type { ReactNode } from 'react'
 import {
@@ -487,9 +488,9 @@ export function useDaycareNoteMarksDay({ day, actorId, canWrite, blockedReason, 
     if (rec !== null && live !== null) {
       // 付けた印（もう一度押すと〔外す〕の確認）。直す・外す操作が送信待ち・止まった時・付け外しできない時（19時のロック・記録者なし 等）は押せない
       const hold = changeHold(live)
-      const stale = known && markDiffers(rec.kind, live.note.body, text)
+      const stale = known && markDiffers(rec.kind, plainText(live.note.body), text)
       const reason = hold.reason ?? (isBusy ? '送信中です。' : precheck())
-      const label = `${name}さんの${what}は申し送り済み${lives.length > 1 ? `（${lives.length}件）` : ''}（「${live.note.body}」）。${stale ? `${text === null ? MSG_STALE_GONE : MSG_STALE}` : ''}${
+      const label = `${name}さんの${what}は申し送り済み${lives.length > 1 ? `（${lives.length}件）` : ''}（「${plainText(live.note.body)}」）。${stale ? `${text === null ? MSG_STALE_GONE : MSG_STALE}` : ''}${
         reason !== null ? `押せません。${reason}` : '押すと印を外します（確認があります）'
       }`
       return (
@@ -569,7 +570,7 @@ export function useDaycareNoteMarksDay({ day, actorId, canWrite, blockedReason, 
     }
     const stopped = pend !== null && pend.state !== 'pending' ? (pend.locked ? MSG_STOPPED_ADD_LOCKED : MSG_STOPPED_ADD) : pendDel !== null && pendDel.state !== 'pending' ? MSG_STOPPED_EDIT : null
     if (stopped !== null) items.push({ key: 'stop', tone: 'stop', text: stopped })
-    if (live !== null && rec !== null && known && markDiffers(rec.kind, live.note.body, text)) items.push({ key: 'stale', tone: 'stale', text: text === null ? MSG_STALE_GONE : MSG_STALE })
+    if (live !== null && rec !== null && known && markDiffers(rec.kind, plainText(live.note.body), text)) items.push({ key: 'stale', tone: 'stale', text: text === null ? MSG_STALE_GONE : MSG_STALE })
     return { items, live, mine, stillQueued, stopped }
   }
 
@@ -593,7 +594,7 @@ export function useDaycareNoteMarksDay({ day, actorId, canWrite, blockedReason, 
               {text !== null && live !== null && rec !== null ? (
                 <button
                   type="button"
-                  {...blockProps(fixWhy, k, undefined, () => setFixRow({ rid, d: day, rec, row: live, name, full: markFixProposal(rec.kind, live.note.body, text) }))}
+                  {...blockProps(fixWhy, k, undefined, () => setFixRow({ rid, d: day, rec, row: live, name, full: markFixProposal(rec.kind, plainText(live.note.body), text) }))}
                   title={fixWhy ?? undefined}
                   aria-label={fixWhy === null ? `${name}さんの申し送りを直す（いまの記録の文にします）` : `${name}さんの申し送りを直せません。${fixWhy}`}
                   className="min-h-tap rounded border border-border-strong bg-surface px-3 text-base text-ink aria-disabled:text-ink3"
@@ -658,7 +659,7 @@ export function useDaycareNoteMarksDay({ day, actorId, canWrite, blockedReason, 
       <ConfirmDialog
         open={delRow !== null}
         title="申し送りの印を外しますか"
-        body={delRow === null ? '' : `${delRow.name}さんの申し送り「${delRow.row.note.body}」を取り消します。`}
+        body={delRow === null ? '' : `${delRow.name}さんの申し送り「${plainText(delRow.row.note.body)}」を取り消します。`}
         confirmLabel="外す"
         danger
         onConfirm={() => delRow !== null && void sendRemove(delRow.rid, delRow.d, delRow.rec, delRow.row, delRow.name)}
@@ -667,7 +668,7 @@ export function useDaycareNoteMarksDay({ day, actorId, canWrite, blockedReason, 
       <ConfirmDialog
         open={fixRow !== null}
         title="申し送りを直しますか"
-        body={fixRow === null ? '' : `${fixRow.name}さんの申し送り「${fixRow.row.note.body}」を「${fixRow.full}」に直します（いまの記録の文）。`}
+        body={fixRow === null ? '' : `${fixRow.name}さんの申し送り「${plainText(fixRow.row.note.body)}」を「${fixRow.full}」に直します（いまの記録の文）。`}
         confirmLabel="直す"
         onConfirm={() => fixRow !== null && void sendFix(fixRow.rid, fixRow.d, fixRow.rec, fixRow.row, fixRow.full, fixRow.name)}
         onCancel={() => setFixRow(null)}

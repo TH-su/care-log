@@ -462,10 +462,10 @@ if (M === null) {
       assert.match(day, /const label = off !== null \? `\$\{name\}さんの\$\{what\}を申し送りにできません。\$\{off\}`/)
     })
     it('記録と違う: 比べ方と直す案は純関数（markDiffers・markFixProposal）。「⚑ 申し送り ⓘ」と行の下に〔申し送りを直す〕（確認のあと、送る直前に読み直して本文が見た時のままなら saveNoteEdits）', () => {
-      assert.match(day, /const stale = known && markDiffers\(rec\.kind, live\.note\.body, text\)/)
+      assert.match(day, /const stale = known && markDiffers\(rec\.kind, plainText\(live\.note\.body\), text\)/)
       assert.match(day, /\{stale \? <span aria-hidden="true"> ⓘ<\/span> : null\}/)
-      assert.match(day, /if \(live !== null && rec !== null && known && markDiffers\(rec\.kind, live\.note\.body, text\)\) items\.push/)
-      assert.match(day, /full: markFixProposal\(rec\.kind, live\.note\.body, text\)/)
+      assert.match(day, /if \(live !== null && rec !== null && known && markDiffers\(rec\.kind, plainText\(live\.note\.body\), text\)\) items\.push/)
+      assert.match(day, /full: markFixProposal\(rec\.kind, plainText\(live\.note\.body\), text\)/)
       assert.doesNotMatch(day, /\bisStale\(|\bfixProposal\(/, '比べ方・案は純関数を通す')
       assert.match(read('../src/components/DaycareNoteMark.tsx'), /申し送りの文が、いまの記録と違います（申し送りは前の内容のまま。元の記録か申し送りが直されました）。/)
       assert.match(day, /const MSG_STALE = '申し送りの文が、いまの記録と違います（申し送りは前の内容のまま。元の記録か申し送りが直されました）。'/)

@@ -603,7 +603,7 @@ if (M === null) {
       assert.match(comp, /void sendRemove\(delRow\.rid, delRow\.d, delRow\.rec, delRow\.row\)/)
       assert.match(comp, /useEffect\(\(\) => \{\s+setDlg\(null\)\s+setDelRow\(null\)\s+\}, \[day, residentId\]\)/)
       // 中5（と確認の反証 中1）: 〔申し送りを直す〕は全文の案を見せて直させる（ひと言を推測で切り出さない）
-      assert.match(comp, /comment: fixProposal\(live\.note\.body, text\)/)
+      assert.match(comp, /comment: fixProposal\(plainText\(live\.note\.body\), text\)/) // 太字・斜体の印を外して比べる（2026-12-08）
       assert.match(comp, /\{ body: \{ value: full\.trim\(\), base: row\.note\.body \} \}/)
       assert.match(comp, /直した後の申し送り（全文を確かめて、必要なら直してください）/)
       assert.match(comp, /<textarea/)

@@ -4,6 +4,7 @@
 // 並べ方と件数は glance.ts の computeGlance が決めたものをそのまま出す。記号＋文字で示し色だけに頼らない。
 // 幅 1024 以上（lg）は申し送りを上に広く、事故・与薬・入浴を下に3列で並べ、文字を1段詰める（1366×768 で区画の中身を縦に動かさずに見せるため）
 
+import { plainText } from '../../lib/richText'
 import type { ReactNode } from 'react'
 import type { GlanceRecentChanges } from '../../lib/glance'
 import { BOARD_UNAVAILABLE_TEXT, GLANCE_RULES } from '../../lib/glance'
@@ -42,7 +43,11 @@ export function RecentChanges({ changes, highlight = false, id }: RecentChangesP
               <span className="tabular text-ink2">{md(n.note_on)} </span>
               {n.importance !== 'normal' ? <span className={`font-bold ${n.importance === 'critical' ? 'text-danger' : 'text-warn'}`}>{IMPORTANCE_LABEL[n.importance]} </span> : null}
               {n.ongoing && n.ended_at == null ? <span className="font-bold text-info">[継続中] </span> : null}
-              <span className="break-words">{n.body.length > 80 ? `${n.body.slice(0, 80)}…` : n.body}</span>
+              <span className="break-words">{(() => {
+                // 太字・斜体の印は外してから切り詰める（印が途中で切れて見えないように）
+                const t = plainText(n.body)
+                return t.length > 80 ? `${t.slice(0, 80)}…` : t
+              })()}</span>
             </li>
           ))}
         </Group>

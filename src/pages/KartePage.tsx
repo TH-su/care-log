@@ -31,6 +31,7 @@
 //   ・幅 1024px 以上: 文字の欄も画面の幅まで広げ、期間の切替を1行に、個別の目標｜個人の閾値と、排泄・申し送り｜入浴・与薬・事故を2列に
 //   ・幅 1024px 以上で期間が2週・1か月の時は、バイタルと食事・水分のグラフも2列（chartCols。3か月以上・印刷は1列）
 
+import { RichText } from '../components/RichText'
 import { reporterLabel } from '../lib/reporterName'
 import { createContext, useCallback, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type { ReactNode } from 'react'
@@ -2588,7 +2589,7 @@ function NoteCard({ note, reporterName }: NoteCardProps) {
         className="mt-2 min-h-tap w-full text-left"
       >
         <span id={bodyId} className={`block text-lg text-ink ${expanded ? '' : 'clamp-2'}`}>
-          {note.body}
+          <RichText text={note.body} />
         </span>
         <span className="mt-1 block text-sm text-link">
           {expanded ? '本文を閉じる' : '本文をすべて表示'}

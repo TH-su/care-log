@@ -11,6 +11,7 @@
 // ・取り下げは同じ端末のほかのタブにも効く（墓標・F05）。既に登録されていた時はその旨を出す
 // 規律: トークン由来クラスのみ・色だけで意味を伝えない（記号と文字）・console 出力なし・実名や本文をコードに書かない
 
+import { RichText } from './RichText'
 import { useCallback, useEffect, useId, useMemo, useState } from 'react'
 import type { CSSProperties } from 'react'
 import {
@@ -440,7 +441,7 @@ export function UnsentNotes({ day, noteIds, actorId, staff, residentName, onChan
                 ) : null}
                 <p className="mt-1 text-sm font-bold text-ink">{stateText(u)}</p>
                 {body !== null ? (
-                  <p className="mt-1 whitespace-pre-wrap break-words text-base text-ink">{body}</p>
+                  <p className="mt-1 whitespace-pre-wrap break-words text-base text-ink"><RichText text={body} /></p>
                 ) : u.kind !== 'insert' && Object.prototype.hasOwnProperty.call(u.row.values, 'deleted_at') ? (
                   <p className="mt-1 text-base text-ink2">（この申し送りの削除）</p>
                 ) : (

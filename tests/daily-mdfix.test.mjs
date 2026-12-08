@@ -401,8 +401,9 @@ describe('★F21 「書いています」は、この起動中に手を入れた
   })
   it('申し送りフォーム: 戻した書きかけだけでは配らない（本文を打った・定型句を入れた・音声入力で入れた・対象を選んだ後だけ）', () => {
     assert.match(form, /const composing = touched && \(form\.targetPicked \|\| form\.body\.trim\(\) !== ''\)/)
-    // 本文を打った・定型句を入れた・音声入力で入れた（2026-11-28）・対象を選んだ の4か所
-    assert.equal((form.match(/setTouched\(true\)/g) ?? []).length, 4)
+    // 本文を打った・定型句を入れた・音声入力で入れた（2026-11-28）・対象を選んだ の4か所と、
+    // 本文に太字・斜体を付けた（〔太字〕〔斜体〕のボタンと ⌘/Ctrl+B・I・2026-12-08 本人指示＝本文を打ったのと同じ）の2か所
+    assert.equal((form.match(/setTouched\(true\)/g) ?? []).length, 6)
   })
 })
 

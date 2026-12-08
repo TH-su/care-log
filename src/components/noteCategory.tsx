@@ -10,6 +10,7 @@
 //
 // HIG: 押す所は 44px 以上（min-h-tap）・状態は ✓ と aria-pressed で伝える（色だけに頼らない）・読み上げ名を付ける。
 
+import { RichText } from './RichText'
 import { useEffect, useId, useMemo, useRef, useState } from 'react'
 import { ModalShell } from './ui'
 import { CONTENT_CATEGORIES, NOTE_CATEGORIES, IMPORTANCE_LABEL, SCHEDULE_CATEGORY } from '../lib/types'
@@ -294,7 +295,7 @@ export function CategoryExtractDialog({
                       <CategoryChips categories={it.categories} />
                       {it.reporter !== '' ? <span>記入者 {it.reporter}</span> : null}
                     </span>
-                    <span className="mt-1 block whitespace-pre-wrap break-words text-base">{it.body}</span>
+                    <span className="mt-1 block whitespace-pre-wrap break-words text-base"><RichText text={it.body} /></span>
                   </button>
                 </li>
               ))}

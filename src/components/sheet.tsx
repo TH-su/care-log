@@ -30,6 +30,8 @@ import { COLOR_SWATCHES, colorHexLabel, INK_ON_LIGHT, normalizeColorHex } from '
 import { applyZoom, DEFAULT_ZOOM, getZoom, readZoom, setZoom, snapZoom, subscribeZoom, ZOOM_MAX, ZOOM_MIN } from '../lib/zoom'
 import type { BusyText } from '../lib/presence'
 import { BUSY_RING, BusyMark } from './presence'
+import { applyRich, richKeyKind, RichText, RichTools } from './RichText'
+import { plainText } from '../lib/richText'
 
 // ══════════════════════════════════════════════════════════════
 // 表示倍率（LS.zoom ↔ documentElement の --sheet-zoom）。読み書き・丸め・購読は lib/zoom.ts
@@ -618,6 +620,11 @@ export interface SheetCellProps {
    * 省略＝今までどおり（指定なし＝ふつうのキーボード）。multiline には効かない
    */
   inputMode?: 'numeric' | 'decimal'
+  /**
+   * 本文の太字・斜体（**太字**・__斜体__・2026-12-08 本人指示）。渡すと、表示では印を太字・斜体に描き、
+   * 編集中は〔太字〕〔斜体〕のボタンと ⌘/Ctrl+B・I で選んだ文字に印を付ける。multiline だけで効く
+   */
+  rich?: boolean
 }
 
 /**
@@ -645,7 +652,9 @@ export function SheetCell({
   onEditStart,
   onAbandon,
   inputMode,
+  rich: richProp = false,
 }: SheetCellProps) {
+  const rich = richProp && multiline
   const text = value ?? ''
   const editable = typeof onCommit === 'function'
   const [editing, setEditing] = useState(false)
@@ -675,6 +684,14 @@ export function SheetCell({
     el.style.height = 'auto'
     el.style.height = `${el.scrollHeight}px`
   }, [])
+  /** 太字・斜体の印を付けた本文を入れる（高さも合わせ直す） */
+  const setRichDraft = useCallback(
+    (v: string) => {
+      setDraft(v)
+      window.requestAnimationFrame(autoGrow)
+    },
+    [autoGrow],
+  )
 
   // 編集開始時にフォーカスし、カーソルは末尾へ置く（全選択にしない＝誤って全消しさせない）
   useLayoutEffect(() => {
@@ -759,6 +776,13 @@ export function SheetCell({
         finish(false, true)
         return
       }
+      // ⌘/Ctrl+B・I: 選んだ文字を太字・斜体にする（rich のセルだけ。かな漢字の変換中は効かせない）
+      const rk = rich && !e.nativeEvent.isComposing ? richKeyKind(e) : null
+      if (rk !== null && e.currentTarget instanceof HTMLTextAreaElement) {
+        e.preventDefault()
+        applyRich(e.currentTarget, rk, setRichDraft)
+        return
+      }
       if (e.key === 'Enter') {
         // 改行のセルは Enter・return だけで改行する（2026-12-08 本人指示）。確定は ⌘/Ctrl+Enter かセルの外へ出た時
         if (multiline && !(e.metaKey || e.ctrlKey)) return
@@ -767,7 +791,7 @@ export function SheetCell({
       }
       // Tab は既定動作のまま通す。確定は onBlur が受け持つ（フォーカス移動を妨げない）
     },
-    [finish, multiline],
+    [finish, multiline, rich, setRichDraft],
   )
 
   const onBlur = useCallback(() => {
@@ -789,7 +813,7 @@ export function SheetCell({
   if (tone === 'low') marks.push('低摂取')
   if (level) marks.push(LEVEL_TEXT[level])
   const markWord = marks.length > 0 ? `（${marks.join('・')}）` : ''
-  const label = text === '' ? `${ariaLabel}（未入力）` : `${ariaLabel}: ${text}${markWord}`
+  const label = text === '' ? `${ariaLabel}（未入力）` : `${ariaLabel}: ${rich ? plainText(text) : text}${markWord}`
 
   const look = level ? LEVEL_CLASS[level] : TONE_CLASS[tone]
   const flow = multiline ? 'whitespace-pre-wrap break-words' : 'truncate'
@@ -822,7 +846,7 @@ export function SheetCell({
             ▲
           </span>
         ) : null}
-        {text}
+        {rich ? <RichText text={text} /> : text}
         {level ? (
           <span aria-hidden="true" className="sheet-mark">
             {LEVEL_MARK[level]}
@@ -839,6 +863,7 @@ export function SheetCell({
 
   const inner = isEditing ? (
     multiline ? (
+      <>
       <textarea
         ref={areaRef}
         value={draft}
@@ -854,6 +879,9 @@ export function SheetCell({
         style={innerStyle}
         className={`block w-full resize-none overflow-hidden bg-surface px-1 text-ink ${ALIGN_CLASS[align]}`}
       />
+      {/* 〔太字〕〔斜体〕（rich のセルだけ）。押しても入力欄から焦点を外さない＝セルは閉じない */}
+      {rich ? <RichTools areaRef={areaRef} onChange={setRichDraft} skipTab className="bg-surface px-1 py-1" /> : null}
+      </>
     ) : (
       <input
         ref={inputRef}
