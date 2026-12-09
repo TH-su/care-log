@@ -20,6 +20,13 @@ export interface ReadChecksState {
   loaded: boolean
   /** 表示中の日の勤務表を読み終えたか（読めなかった時も true。読む前に出勤者の欄で判定して赤を出さない） */
   shiftLoaded: boolean
+  /**
+   * その日の ✔・勤務表を読み終えているか（日ごと）。表示の下に続きの区切りを足した時（2026-12-09）、前から表示していた日は
+   * 読み直しの間も前の結果のまま押せる（足すたびに全部の日の確認欄が空になって押せなくならない）。足した日・日を替えた後の日は
+   * 読み終えるまで false（前の日の組の ✔ で判定しない＝今までと同じ）
+   */
+  loadedDay: (day: string) => boolean
+  shiftLoadedDay: (day: string) => boolean
   /** 勤務表から作った日ごとの区分（読めない時は null） */
   duty: DutyTable | null
   /** 勤務表で日報の対象の職員の氏名の鍵（読めない時は null） */
@@ -177,9 +184,18 @@ export function useReadChecks(days: readonly string[], reloadToken: number): Rea
   // 日を替えた直後（読み終える前）は「まだ」とみなす＝前の日の組の ✔・勤務表で判定して赤を出さない
   const loadedNow = loaded && loadedKey === key
   const shiftNow = shiftLoaded && shiftKey === key
+  // 読み終えた組に入っている日（読み直しの最中も、その日の結果は前の組のもので正しい）
+  const loadedDay = useMemo(() => {
+    const set = new Set(loaded && loadedKey ? loadedKey.split(',') : [])
+    return (d: string) => set.has(d)
+  }, [loaded, loadedKey])
+  const shiftLoadedDay = useMemo(() => {
+    const set = new Set(shiftLoaded && shiftKey ? shiftKey.split(',') : [])
+    return (d: string) => set.has(d)
+  }, [shiftLoaded, shiftKey])
   return useMemo(
-    () => ({ checks, missing, loadFailed, loaded: loadedNow, shiftLoaded: shiftNow, duty, dailyKeys, rosterKeys, fac, dayKeys, busy, version: bump, add, cancel }),
-    [checks, missing, loadFailed, loadedNow, shiftNow, duty, dailyKeys, rosterKeys, fac, dayKeys, busy, bump, add, cancel],
+    () => ({ checks, missing, loadFailed, loaded: loadedNow, shiftLoaded: shiftNow, loadedDay, shiftLoadedDay, duty, dailyKeys, rosterKeys, fac, dayKeys, busy, version: bump, add, cancel }),
+    [checks, missing, loadFailed, loadedNow, shiftNow, loadedDay, shiftLoadedDay, duty, dailyKeys, rosterKeys, fac, dayKeys, busy, bump, add, cancel],
   )
 }
 

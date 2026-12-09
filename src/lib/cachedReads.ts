@@ -43,6 +43,7 @@ import { addDays, todayIso } from './format'
 import { installUserActivity, isUserBusy, onUserQuiet } from './userActivity'
 import { defaultIncidentRange } from './incident'
 import { LS, SHEET_DAYS } from './types'
+import { dailyBlockDays } from './dailyWindow'
 // 今日の要注意と同じ日の数え方（日本時間の今日・UTC で数える日の足し引き）。純粋な部品
 import { jstClock } from '../pages/alertsModel'
 import type { Resident } from './types'
@@ -331,20 +332,8 @@ export function resetDataCache(): void {
 
 // ── 先読み ──────────────────────────────────────────────────────────────
 
-/** 日報の10日区切り（DailySheetPage の blockDays と同じ規則: 1〜10 / 11〜20 / 21〜月末） */
-export function dailyBlockDays(iso: string): string[] {
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(iso)) return [iso]
-  const y = Number(iso.slice(0, 4))
-  const m = Number(iso.slice(5, 7))
-  const d = Number(iso.slice(8, 10))
-  const last = new Date(y, m, 0).getDate()
-  if (!Number.isFinite(last) || last < 28) return [iso]
-  const start = d <= 10 ? 1 : d <= 20 ? 11 : 21
-  const end = start === 21 ? last : start + 9
-  const out: string[] = []
-  for (let i = start; i <= end; i++) out.push(`${y}-${String(m).padStart(2, '0')}-${String(i).padStart(2, '0')}`)
-  return out
-}
+/** 日報の10日区切り（1〜10 / 11〜20 / 21〜月末）。規則は lib/dailyWindow に1つだけ置き、画面と同じものを使う */
+export { dailyBlockDays }
 
 /** 一覧の表示の日数（components/sheet.tsx の readSheetPref と同じ形の値を読む。読めない・未知は既定） */
 function readSheetDays(scope: 'v' | 'm' | 'd'): string | null {
@@ -409,9 +398,9 @@ export function prefetchPlan(ctx: PrefetchContext): PrefetchTask[] {
   })
   add('medFirstDay', ensure(cacheKeys.medFirstDay, db.fetchMedFirstDay, { meta: { tables: ['med_admin'] } }))
 
-  // 3. 日報の今の区切り（10日まとめ取り。記録者ごとのキー）。1日表示の端末は今日だけ
-  const unit = readSheetDays('d') === '1' ? '1' : '10'
-  const dDays = unit === '1' ? [today] : dailyBlockDays(today)
+  // 3. 日報の今の区切り（10日まとめ取り。記録者ごとのキー）。20日表示の端末も、先に取るのは今日の区切りだけ
+  //    （次の区切りは画面が開いてから取る＝1回の取得の件数は今までと同じ・2026-12-09 に1日表示を20日表示へ変えた）
+  const dDays = dailyBlockDays(today)
   add('daily', async () => {
     const want = dDays.filter((d) => peekDailyReport(ctx.actorId, d) === undefined)
     if (want.length === 0) return false
