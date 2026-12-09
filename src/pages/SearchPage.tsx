@@ -15,10 +15,13 @@
 //
 // 見やすさ（2026-11-01 本人裁定・案B「検索の見やすさ」。画面の配置と機能はそのまま）:
 //   - 幅 672→1024px（iPad横・PC の左右の空きを使う）。15px の文字は 16px に（本文は 18px のまま・利用者名は 18px）
-//   - 見出し（検索語・探す場所・期間…）は 640px 以上で選択肢の左に置く（見出しだけの行をなくす）
-//   - 1024px 以上は「探す場所」と「勤務帯」を1段に並べる（1024px 未満は従来どおり勤務帯が最後）。
-//     期間・重要度は5択で、2つ並べると札の文字が語の途中で割れるため並べない（1280・1440px で実測）
 //   - 結果カードは記入者・既読を1行目の右端へ、「カルテを開く」を本文の右へ（640px 未満は従来どおり本文の下）
+//
+// 上下を詰める（2026-12-09 本人指示。題名は上の帯に1回だけ・説明の文は結果の欄に1回だけ）:
+//   - 見出し（探す場所・期間…）はどの幅でも選択肢の左に置く。選択肢は幅を中身に合わせ、入らない時は次の行へ折り返す
+//   - 「探す場所」と検索語の欄を1行、「期間」と「勤務帯」を1行に並べ、重要度・分類・印（分類の下）は1行ずつ
+//   - 期間・重要度は5択で、2つ並べると札の文字が語の途中で割れるため並べない（1280・1440px で実測・2026-11-01）
+//   - 文字を大きくした時（150〜200%）も横にはみ出さないよう、表の形（grid）や折り返さない指定は使わない
 //   - 共通部品（Chip・SegmentPicker 等）の既定の見た目と tokens.css は変えない（札の 16px はこの画面で渡す）
 
 import { plainText } from '../lib/richText'
@@ -359,14 +362,15 @@ function NoteResultCard({
 
 // ══════════════════════════════════════════════════════════════
 // 絞り込みの1組（見出しのすぐ右に選択肢を並べ、幅が足りない時は次の行へ折り返す・2026-12-09 本人指示で上下を詰めた）
-// 見出しの幅は lg（1024px 以上）でそろえ、左の列を縦に見通せるようにする
+// 見出しの幅はそろえ、左の列を縦に見通せるようにする
 // ══════════════════════════════════════════════════════════════
 
 function FilterRow({ label, note, children }: { label: string; note?: string; children: ReactNode }) {
   return (
-    <div className="flex min-w-0 items-start gap-2">
-      <span className="w-16 shrink-0 pt-2.5 text-base leading-6 text-ink2 lg:w-[4.5rem]">{label}</span>
-      <div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-2 gap-y-1.5">
+    // 見出しの右の幅が 12rem に満たない時（文字を大きくした iPhone など）だけ、選択肢を見出しの下へ回す
+    <div className="flex min-w-0 flex-wrap items-start gap-x-2">
+      <span className="w-16 shrink-0 pt-2.5 text-base leading-6 text-ink2">{label}</span>
+      <div className="flex min-w-0 grow basis-48 flex-wrap items-center gap-x-2 gap-y-1.5">
         {children}
         {note ? <span className="text-base text-ink2">{note}</span> : null}
       </div>
@@ -401,8 +405,8 @@ function CompactPicker({
             onClick={() => onChange(o.value)}
             className={
               selected
-                ? 'min-h-tap shrink-0 whitespace-nowrap rounded border border-primary bg-primary px-1.5 text-base font-bold text-primary-ink sm:px-2.5'
-                : 'min-h-tap shrink-0 whitespace-nowrap rounded border border-border bg-surface px-1.5 text-base text-ink sm:px-2.5'
+                ? 'min-h-tap max-w-full rounded border border-primary bg-primary px-1.5 text-base font-bold text-primary-ink sm:px-2.5'
+                : 'min-h-tap max-w-full rounded border border-border bg-surface px-1.5 text-base text-ink sm:px-2.5'
             }
           >
             <span aria-hidden="true" className={selected ? '' : 'invisible'}>
@@ -434,7 +438,7 @@ function MarkToggles({ value, onChange }: { value: readonly NoteMark[]; onChange
             aria-pressed={on}
             aria-label={`${b.label}の印で検索する${on ? '（選択中）' : ''}`}
             onClick={() => onChange(MARK_BUTTONS.map((x) => x.mark).filter((m) => (m === b.mark ? !on : value.includes(m))))}
-            className={`${b.cls} min-h-tap shrink-0 rounded-md px-3 text-base font-bold${on ? ' is-on' : ''}`}
+            className={`${b.cls} min-h-tap max-w-full rounded-md px-3 text-base font-bold${on ? ' is-on' : ''}`}
           >
             <span aria-hidden="true">{on ? '✓ ' : ''}</span>
             {b.label}
@@ -658,7 +662,7 @@ export function SearchPage({ residents: residentsProp }: SearchPageProps = {}) {
             ariaLabel="探す場所"
           />
         </FilterRow>
-        <div className="flex min-w-[16rem] flex-1 items-center gap-1.5">
+        <div className="flex min-w-0 grow basis-64 items-center gap-1.5">
           <label htmlFor={fieldId} className="sr-only">
             検索語
           </label>
@@ -688,8 +692,8 @@ export function SearchPage({ residents: residentsProp }: SearchPageProps = {}) {
       {/* ── 絞り込み（1行に入る組は横に並べ、入らない時は次の行へ折り返す） ───── */}
       {showFilters && (
         <div className="mt-1.5 space-y-1.5">
-          {/* 期間・勤務帯／重要度・印を2組ずつ並べる。1024px 以上は表の形にして、右の組（勤務帯・印）の頭を縦にそろえる */}
-          <div className="flex flex-wrap items-start gap-x-6 gap-y-1.5 lg:grid lg:grid-cols-[max-content_minmax(0,1fr)]">
+          {/* 期間と勤務帯を1行に並べる（入らない時は次の行へ折り返す） */}
+          <div className="flex flex-wrap items-start gap-x-6 gap-y-1.5">
             <FilterRow label="期間">
               <CompactPicker
                 options={PERIOD_OPTIONS}
@@ -703,21 +707,21 @@ export function SearchPage({ residents: residentsProp }: SearchPageProps = {}) {
             <FilterRow label="勤務帯">
               <CompactPicker options={SHIFT_OPTIONS} value={shift} onChange={setShift} ariaLabel="勤務帯" />
             </FilterRow>
-            <FilterRow label="重要度">
-              <CompactPicker
-                options={IMPORTANCE_OPTIONS}
-                value={importance}
-                onChange={setImportance}
-                ariaLabel="重要度"
-              />
-            </FilterRow>
-            {/* 印（2026-12-09 本人指示）: 日報の分類の窓と同じ色のボタン。分類と合わせて「どれかが付いている」申し送り */}
-            <FilterRow label="印">
-              <MarkToggles value={marks} onChange={setMarks} />
-            </FilterRow>
           </div>
+          <FilterRow label="重要度">
+            <CompactPicker
+              options={IMPORTANCE_OPTIONS}
+              value={importance}
+              onChange={setImportance}
+              ariaLabel="重要度"
+            />
+          </FilterRow>
           <FilterRow label="分類" note="2つ以上選ぶと、どれかが付いている申し送り">
             <CategoryToggles value={categories} disabled={false} onChange={setCategories} label="検索する" />
+          </FilterRow>
+          {/* 印（2026-12-09 本人指示）: 分類の下。日報の分類の窓と同じ色のボタン。分類と合わせて「どれかが付いている」申し送り */}
+          <FilterRow label="印">
+            <MarkToggles value={marks} onChange={setMarks} />
           </FilterRow>
         </div>
       )}
