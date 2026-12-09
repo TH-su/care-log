@@ -621,8 +621,9 @@ function ResidentList({ state }: ResidentListProps) {
   })
 
   return (
-    <div className={`mx-auto w-full p-4 ${order === 'kana' ? 'max-w-6xl' : 'max-w-4xl'}`}>
-      <h1 className="text-xl font-heavy text-ink">カルテ（利用者一覧）</h1>
+    <div className={`mx-auto w-full px-4 pb-4 print:pt-4 ${order === 'kana' ? 'max-w-6xl' : 'max-w-4xl'}`}>
+      {/* 画面では題名を上の帯（「カルテ」）に1回だけ出す（2026-12-09 本人指示）。紙は今までどおり見出しを刷る */}
+      <h1 className="hidden text-xl font-heavy text-ink print:block">カルテ（利用者一覧）</h1>
       <Link to="/glance" className="inline-flex min-h-tap items-center text-base text-link print:hidden">見守りボード（全員の直近の様子）<span aria-hidden="true"> ›</span></Link>
       <p className="mt-1 text-sm text-ink2">
         利用者を選ぶと、その方のバイタル・食事水分・申し送りをまとめて表示します。

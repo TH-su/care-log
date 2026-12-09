@@ -27,7 +27,7 @@ import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react'
 import type { CompositionEvent, FormEvent, ReactNode } from 'react'
 import { Link, useLocation } from 'react-router-dom'
 import { markFromSearch } from '../lib/decision'
-import { Chip, EmptyBlock, ErrorBlock, LoadingBlock, SegmentPicker } from '../components/ui'
+import { Chip, EmptyBlock, ErrorBlock, LoadingBlock } from '../components/ui'
 import { CategoryChips, CategoryToggles } from '../components/noteCategory'
 import { DbError, fetchAllStaff, fetchResidents, searchNotes } from '../lib/db'
 import type { NoteMark } from '../lib/db'
@@ -358,23 +358,60 @@ function NoteResultCard({
 }
 
 // ══════════════════════════════════════════════════════════════
-// 絞り込みの1段（640px 以上は見出しを左・選択肢を右。未満は従来どおり見出しが上）
+// 絞り込みの1組（見出しのすぐ右に選択肢を並べ、幅が足りない時は次の行へ折り返す・2026-12-09 本人指示で上下を詰めた）
+// 見出しの幅は lg（1024px 以上）でそろえ、左の列を縦に見通せるようにする
 // ══════════════════════════════════════════════════════════════
 
 function FilterRow({ label, note, children }: { label: string; note?: string; children: ReactNode }) {
   return (
-    <div className="sm:flex sm:items-start sm:gap-3">
-      <span className="block shrink-0 text-base text-ink2 sm:w-20 sm:pt-2">{label}</span>
-      <div className="mt-1 min-w-0 flex-1 sm:mt-0">
-        {note ? (
-          <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
-            {children}
-            <span className="text-base text-ink2">{note}</span>
-          </div>
-        ) : (
-          children
-        )}
+    <div className="flex min-w-0 items-start gap-2">
+      <span className="w-16 shrink-0 pt-2.5 text-base leading-6 text-ink2 lg:w-[4.5rem]">{label}</span>
+      <div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-2 gap-y-1.5">
+        {children}
+        {note ? <span className="text-base text-ink2">{note}</span> : null}
       </div>
+    </div>
+  )
+}
+
+/**
+ * 検索の画面だけの詰めた選択（共通の SegmentPicker と同じ色・太字・「✓」で選択中を示す）。
+ * 共通の部品は 48 か所で使うので変えず、ここでは幅を中身に合わせる（押す所の高さは 44px のまま）
+ */
+function CompactPicker({
+  options,
+  value,
+  onChange,
+  ariaLabel,
+}: {
+  options: { value: string; label: string }[]
+  value: string
+  onChange: (v: string) => void
+  ariaLabel: string
+}) {
+  return (
+    <div role="group" aria-label={ariaLabel} className="flex flex-wrap gap-1.5">
+      {options.map((o) => {
+        const selected = o.value === value
+        return (
+          <button
+            key={o.value}
+            type="button"
+            aria-pressed={selected}
+            onClick={() => onChange(o.value)}
+            className={
+              selected
+                ? 'min-h-tap shrink-0 whitespace-nowrap rounded border border-primary bg-primary px-1.5 text-base font-bold text-primary-ink sm:px-2.5'
+                : 'min-h-tap shrink-0 whitespace-nowrap rounded border border-border bg-surface px-1.5 text-base text-ink sm:px-2.5'
+            }
+          >
+            <span aria-hidden="true" className={selected ? '' : 'invisible'}>
+              ✓
+            </span>
+            <span>{o.label}</span>
+          </button>
+        )
+      })}
     </div>
   )
 }
@@ -387,7 +424,7 @@ const MARK_BUTTONS: ReadonlyArray<{ mark: NoteMark; label: string; cls: string }
 
 function MarkToggles({ value, onChange }: { value: readonly NoteMark[]; onChange: (v: NoteMark[]) => void }) {
   return (
-    <div className="flex flex-wrap gap-gap">
+    <div className="flex flex-wrap gap-1.5">
       {MARK_BUTTONS.map((b) => {
         const on = value.includes(b.mark)
         return (
@@ -606,25 +643,25 @@ export function SearchPage({ residents: residentsProp }: SearchPageProps = {}) {
     (importanceFilter(importance) !== undefined || categories.length > 0 || marks.length > 0)
   const tooShort = charCount(typed) < minLen && !filterOnly
 
-  const shiftRow = (
-    <FilterRow label="勤務帯">
-      <SegmentPicker options={SHIFT_OPTIONS} value={shift} onChange={setShift} ariaLabel="勤務帯" />
-    </FilterRow>
-  )
-
   return (
     <div className="mx-auto w-full max-w-5xl pb-8">
-      <div className="flex flex-wrap items-baseline gap-x-3">
-        <h1 className="text-xl font-heavy text-ink">検索</h1>
-        <p className="text-base text-ink2">{HINT[target]}</p>
-      </div>
-
-      {/* ── 検索語 ───────────────────────────────── */}
-      <form onSubmit={onSubmit} role="search" className="mt-2 sm:flex sm:items-start sm:gap-3">
-        <label htmlFor={fieldId} className="block shrink-0 text-base text-ink2 sm:w-20 sm:pt-2">
-          検索語
-        </label>
-        <div className="mt-1 flex min-w-0 flex-1 items-start gap-gap sm:mt-0">
+      {/* 題名は上の帯（App の見出し）に1回だけ出す。説明の文は結果の欄に1回だけ出す（2026-12-09 本人指示） */}
+      {/* ── 探す場所・検索語 ─────────────────────────── */}
+      <form onSubmit={onSubmit} role="search" className="flex flex-wrap items-center gap-x-4 gap-y-1.5">
+        <FilterRow label="探す場所">
+          <CompactPicker
+            options={TARGET_OPTIONS}
+            value={target}
+            onChange={(v) => {
+              if ((TARGETS as readonly string[]).includes(v)) setTarget(v as Target)
+            }}
+            ariaLabel="探す場所"
+          />
+        </FilterRow>
+        <div className="flex min-w-[16rem] flex-1 items-center gap-1.5">
+          <label htmlFor={fieldId} className="sr-only">
+            検索語
+          </label>
           <input
             id={fieldId}
             type="text"
@@ -648,28 +685,13 @@ export function SearchPage({ residents: residentsProp }: SearchPageProps = {}) {
         </div>
       </form>
 
-      {/* ── 対象・絞り込み ─────────────────────────── */}
-      <div className="mt-2 space-y-2">
-        {/* 1024px 以上は「探す場所」と「勤務帯」を1段に並べる。勤務帯は並べる時だけここに出し、
-            1024px 未満は従来どおり最後に出す（display:none の側は読み上げ・Tab の順にも入らない） */}
-        <div className="space-y-2 lg:grid lg:grid-cols-2 lg:gap-x-6 lg:space-y-0">
-          <FilterRow label="探す場所">
-            <SegmentPicker
-              options={TARGET_OPTIONS}
-              value={target}
-              onChange={(v) => {
-                if ((TARGETS as readonly string[]).includes(v)) setTarget(v as Target)
-              }}
-              ariaLabel="探す場所"
-            />
-          </FilterRow>
-          {showFilters && <div className="hidden lg:block">{shiftRow}</div>}
-        </div>
-
-        {showFilters && (
-          <>
+      {/* ── 絞り込み（1行に入る組は横に並べ、入らない時は次の行へ折り返す） ───── */}
+      {showFilters && (
+        <div className="mt-1.5 space-y-1.5">
+          {/* 期間・勤務帯／重要度・印を2組ずつ並べる。1024px 以上は表の形にして、右の組（勤務帯・印）の頭を縦にそろえる */}
+          <div className="flex flex-wrap items-start gap-x-6 gap-y-1.5 lg:grid lg:grid-cols-[max-content_minmax(0,1fr)]">
             <FilterRow label="期間">
-              <SegmentPicker
+              <CompactPicker
                 options={PERIOD_OPTIONS}
                 value={period}
                 onChange={(v) => {
@@ -678,28 +700,30 @@ export function SearchPage({ residents: residentsProp }: SearchPageProps = {}) {
                 ariaLabel="期間"
               />
             </FilterRow>
+            <FilterRow label="勤務帯">
+              <CompactPicker options={SHIFT_OPTIONS} value={shift} onChange={setShift} ariaLabel="勤務帯" />
+            </FilterRow>
             <FilterRow label="重要度">
-              <SegmentPicker
+              <CompactPicker
                 options={IMPORTANCE_OPTIONS}
                 value={importance}
                 onChange={setImportance}
                 ariaLabel="重要度"
               />
             </FilterRow>
-            <FilterRow label="分類" note="2つ以上選ぶと、どれかが付いている申し送り">
-              <CategoryToggles value={categories} disabled={false} onChange={setCategories} label="検索する" />
-            </FilterRow>
             {/* 印（2026-12-09 本人指示）: 日報の分類の窓と同じ色のボタン。分類と合わせて「どれかが付いている」申し送り */}
             <FilterRow label="印">
               <MarkToggles value={marks} onChange={setMarks} />
             </FilterRow>
-            <div className="lg:hidden">{shiftRow}</div>
-          </>
-        )}
-      </div>
+          </div>
+          <FilterRow label="分類" note="2つ以上選ぶと、どれかが付いている申し送り">
+            <CategoryToggles value={categories} disabled={false} onChange={setCategories} label="検索する" />
+          </FilterRow>
+        </div>
+      )}
 
       {/* ── 結果 ───────────────────────────────── */}
-      <div className="mt-3">
+      <div className="mt-2">
         {target === 'resident' ? (
           <ResidentResults
             query={residentQuery}

@@ -378,9 +378,10 @@ export function AlertsPage({ actorId = null }: Props) {
   const dangerCount = alerts.filter((a) => a.reasons.some((x) => x.severity === 'danger')).length
 
   return (
-    <div className="mx-auto w-full max-w-2xl p-4">
-      <h1 className="text-xl font-heavy text-ink">今日の要注意</h1>
-      <p className="tabular mt-1 text-sm text-ink2">
+    <div className="mx-auto w-full max-w-2xl px-4 pb-4 print:pt-4">
+      {/* 画面では題名を上の帯に1回だけ出す（2026-12-09 本人指示）。紙は今までどおり見出しを刷る */}
+      <h1 className="hidden text-xl font-heavy text-ink print:block">今日の要注意</h1>
+      <p className="tabular mt-0 text-sm text-ink2 print:mt-1">
         {fmtDayLabel(day)} {hm(clock.nowMin)} 時点（日本時間）
       </p>
       <p className="mt-1 text-sm text-ink2">
