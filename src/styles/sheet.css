@@ -1998,7 +1998,7 @@ main:has(.dsheet-frame) {
     align-items: center;
     justify-content: center;
     width: var(--tap-min);
-    min-height: 13em;
+    min-height: 8em;
     padding: var(--sp-2) 0;
     border: 3px solid var(--dsheet-c-decision-line);
     border-radius: 6px;
@@ -2028,7 +2028,7 @@ main:has(.dsheet-frame) {
     align-items: center;
     justify-content: center;
     width: var(--tap-min);
-    min-height: 8em;
+    min-height: 5em;
     padding: var(--sp-2) 0;
     border: 3px solid var(--dsheet-c-office-line);
     border-radius: 6px;
