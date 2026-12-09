@@ -12,6 +12,7 @@ import { DecisionDialog, DecisionRailButton, DecisionToggle, OfficeRailButton, O
 import { ColorPicker, SheetCell } from '../components/sheet'
 import { COLOR_HEX_CLASS, colorHexStyle } from '../lib/noteColor'
 import { addDays, todayIso } from '../lib/format'
+import { noteRowHex } from '../lib/decision'
 import type { Note, NoteColor } from '../lib/types'
 
 const params = new URLSearchParams(location.search)
@@ -54,12 +55,13 @@ function App() {
   const [open, setOpen] = useState(params.get('open') === '1')
   const [mark, setMark] = useState(false)
   const [officeOpen, setOfficeOpen] = useState(params.get('open') === 'office')
-  const [offMark, setOffMark] = useState(false)
+  const [offMark, setOffMark] = useState(params.get('mark') === 'office')
   const [color, setColor] = useState<NoteColor | null>(null)
   const [hex, setHex] = useState<string | null>('#c6ebba')
   const [late, setLate] = useState('架空の夕方の**大事な**申し送り（__要確認__）')
   const [jumped, setJumped] = useState('')
-  const rowStyle = colorHexStyle(hex)
+  // 行の地は日報と同じ決め方（指示・決定事項＝黄色・事務連絡＝薄い緑・それ以外は選んだ色）
+  const rowStyle = colorHexStyle(noteRowHex({ decision: mark, office_notice: offMark, color_hex: hex }))
   return (
     <main className="min-h-screen bg-bg p-4 text-ink">
       <h1 className="mb-2 text-lg font-bold">指示・決定事項と自由な色の見本（架空データ）</h1>

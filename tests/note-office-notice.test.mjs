@@ -65,3 +65,21 @@ describe('画面の結線', () => {
     assert.match(db, /else if \(pick\.kind === 'mark'\) query = query\.eq\(pick\.mark, true\)/)
   })
 })
+
+// 2026-12-09 本人指示: 事務連絡の行にも薄い緑を敷く（指示・決定事項の行の黄色と同じ仕組み）
+describe('事務連絡の行の薄い緑（noteRowHex）', async () => {
+  const { OFFICE_ROW_HEX, DECISION_ROW_HEX, noteRowHex } = await import('../src/lib/decision.ts')
+  const { colorHexStyle, contrastRatio } = await import('../src/lib/noteColor.ts')
+  it('事務連絡の行は薄い緑を選んだ色より先に敷く・両方の印は黄色を先にする・印が無ければ選んだ色のまま', () => {
+    assert.equal(noteRowHex({ office_notice: true, color_hex: '#123456' }), OFFICE_ROW_HEX)
+    assert.equal(noteRowHex({ decision: true, office_notice: true }), DECISION_ROW_HEX)
+    assert.equal(noteRowHex({ office_notice: false, color_hex: '#123456' }), '#123456')
+    assert.equal(noteRowHex({ office_notice: false }), null)
+  })
+  it('薄い緑の地でも主の字・薄い字は 4.5:1 以上', () => {
+    const st = colorHexStyle(OFFICE_ROW_HEX)
+    assert.ok(st)
+    assert.ok(contrastRatio(OFFICE_ROW_HEX, st['--dsheet-hex-ink']) >= 4.5)
+    assert.ok(contrastRatio(OFFICE_ROW_HEX, st['--dsheet-hex-ink2']) >= 4.5)
+  })
+})
