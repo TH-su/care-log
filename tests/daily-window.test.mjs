@@ -111,3 +111,28 @@ describe('続きの日', () => {
     assert.match(reads, /const dDays = dailyBlockDays\(today\)/)
   })
 })
+
+describe('反証レビューの直し（2026-12-09）', () => {
+  const hook = readFileSync(new URL('../src/hooks/useReadChecks.ts', import.meta.url), 'utf8')
+  const panel = readFileSync(new URL('../src/components/DailyReadCheck.tsx', import.meta.url), 'utf8')
+  it('確認欄は日ごとに読み終えたかで判定する（続きを足しても前からの日は押せるまま）', () => {
+    assert.match(panel, /const shiftReady = state\.shiftLoadedDay\(day\)/)
+    assert.match(panel, /const disabled = !state\.loadedDay\(day\) \|\| state\.missing \|\| state\.loadFailed/)
+    assert.match(hook, /new Set\(loaded && loadedKey \? loadedKey\.split\(','\) : \[\]\)/)
+  })
+  it('取り置きを減らす時に表示中の日は捨てない', () => {
+    assert.match(daily, /function trimDayCache<T>\(cache: Map<string, T>, visible: readonly string\[\]\): void \{/)
+    assert.equal((daily.match(/trimDayCache\(/g) ?? []).length, 2) // まとめ取りの後・控えから移した後の2か所
+    assert.doesNotMatch(daily, /const oldest = cache(Ref\.current)?\.keys\(\)\.next\(\)\.value/)
+  })
+  it('各日の枠はその日の区切りだけを待つ（20日表示で次の区切りの通信を待たない）', () => {
+    assert.match(daily, /const chunk = visible\.includes\(dayIso\) \? visible\.filter\(\(d\) => dailyBlockDays\(d\)\[0\] === head\) : \[dayIso\]/)
+  })
+  it('紙に出すのは押して移った日の区切りから表示単位の分だけ', () => {
+    assert.match(daily, /const printDays = useMemo\(\(\) => dailyWindowDays\(day, unit, 0\), \[day, unit\]\)/)
+    assert.match(daily, /className=\{printDays\.includes\(d\) \? 'dsheet-day' : 'dsheet-day print:hidden'\}/)
+  })
+  it('利用者のスクロールとして数えるのは日報の枠だけ', () => {
+    assert.match(daily, /if \(e\.target === sheetFrameRef\.current\) userScrolledRef\.current = true/)
+  })
+})

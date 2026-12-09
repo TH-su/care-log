@@ -147,6 +147,7 @@ import {
 import { sameValue } from '../lib/dataCache'
 import {
   dailyAfterLast,
+  dailyBlockDays,
   dailyExtRoom,
   dailyMoveKind,
   dailySplitBlocks,
@@ -716,10 +717,23 @@ function foldedSides(x: {
   }
 }
 
+/**
+ * 取り置きを上限まで減らす（Map の入れた順＝古い順に捨てる）。表示中の日は捨てない（2026-12-09 反証レビュー: 区切りを行き来した後に
+ * 続きを足すと、表示中の日が先に捨てられ、1日の読み直しのたびにその区切りを取り直していた）
+ */
+function trimDayCache<T>(cache: Map<string, T>, visible: readonly string[]): void {
+  if (cache.size <= MAX_CACHE_DAYS) return
+  const keep = new Set(visible)
+  for (const d of [...cache.keys()]) {
+    if (cache.size <= MAX_CACHE_DAYS) break
+    if (!keep.has(d)) cache.delete(d)
+  }
+}
+
 /** 続きの日の見張り: 下の端がこの px 手前まで来たら足す・条件がそろうまで確かめ直す間隔と回数（2026-12-09） */
 const MORE_MARGIN_PX = 240
 const MORE_RETRY_MS = 400
-const MORE_RETRY_MAX = 25
+const MORE_RETRY_MAX = 150
 
 /** 同時に走らせる日報取得の上限（回線の細い現場で10日ぶんを一斉に叩かない） */
 const MAX_PARALLEL_LOADS = 3
@@ -2433,7 +2447,7 @@ interface DaySheetProps {
  * 日報ページ（外枠）。
  * 受け持つのは「どの日を出すか」と、全ての日で共通のもの
  * （利用者・職員・施設名・入力解禁フラグ・変更通知・トースト・取得のキャッシュ）。
- * 1日ぶんの中身と保存は DaySheet が持つ＝10日表示でも1日表示でも同じ部品を並べるだけになる。
+ * 1日ぶんの中身と保存は DaySheet が持つ＝10日表示でも20日表示でも同じ部品を並べるだけになる。
  */
 export function DailySheetPage({
   residents: propResidents,
@@ -2745,12 +2759,8 @@ export function DailySheetPage({
       if (missing.length > 0 && hits.size === missing.length) {
         const gens = new Map(missing.map((d) => [d, cacheGen(d)]))
         for (const [d, r] of hits) cacheRef.current.set(d, r)
-        // 持ち過ぎない（古い順に捨てる。まとめ取りの後と同じ上限）
-        while (cacheRef.current.size > MAX_CACHE_DAYS) {
-          const oldest = cacheRef.current.keys().next().value
-          if (oldest === undefined) break
-          cacheRef.current.delete(oldest)
-        }
+        // 持ち過ぎない（古い順に捨てる。まとめ取りの後と同じ上限・表示中の日は捨てない）
+        trimDayCache(cacheRef.current, visibleDaysRef.current)
         // 裏で取り直して、先に出した控えと中身が違う日があれば「他の端末で記録が更新されました」の帯で知らせる
         // （表は差し替えない＝この画面の約束どおり。取り直した結果は取り置きに入れない＝世代〔F15〕の外に置く）。
         // その間にこの画面が捨てた・書いた日は比べない（この画面の今までの流れが受け持つ）
@@ -2786,12 +2796,8 @@ export function DailySheetPage({
             const report = reports.get(d)
             if (report && cacheGen(d) === gens.get(d)) cache.set(d, report)
           }
-          // 古い順に捨てる（Map は挿入順。持ち過ぎて端末のメモリを食わない）
-          while (cache.size > MAX_CACHE_DAYS) {
-            const oldest = cache.keys().next().value
-            if (oldest === undefined) break
-            cache.delete(oldest)
-          }
+          // 古い順に捨てる（Map は挿入順。持ち過ぎて端末のメモリを食わない・表示中の日は捨てない）
+          trimDayCache(cache, visibleDaysRef.current)
         } finally {
           endLoading()
           // 自分の登録だけを外す（〔最新に更新〕の後に同じ鍵で走り出した新しい取得を消さない）
@@ -2808,9 +2814,13 @@ export function DailySheetPage({
     async (dayIso: string): Promise<DailyReport> => {
       const hit = cacheRef.current.get(dayIso)
       if (hit) return hit
-      // 表示中の区切りをまとめて取る（1日だけ欠けている時もこの1回で埋まる）
+      // 表示中の、その日の10日区切りをまとめて取る（1日だけ欠けている時もこの1回で埋まる）。20日表示・続きを足した時も
+      // ほかの区切りの取得を待たない（2026-12-09 反証レビュー: 今日の区切りが次の区切りの通信を待っていた）
+      const visible = visibleDaysRef.current
+      const head = dailyBlockDays(dayIso)[0]
+      const chunk = visible.includes(dayIso) ? visible.filter((d) => dailyBlockDays(d)[0] === head) : [dayIso]
       try {
-        await loadBlock(visibleDaysRef.current.includes(dayIso) ? visibleDaysRef.current : [dayIso])
+        await loadBlock(chunk)
       } catch {
         // まとめ取りが失敗した（通信・件数の上限）。区切りの全部の日を「読み込めません」にせず、下で1日ずつ取り直す（F63）
       }
@@ -3324,10 +3334,11 @@ export function DailySheetPage({
     const cancel = () => {
       pendingScrollRef.current = null
     }
-    const onScroll = () => {
+    const onScroll = (e: Event) => {
       if (performance.now() < selfScrollUntilRef.current) return // 自分の位置合わせのスクロール
-      // 利用者が自分で動かした（続きの日を自動で足すのは、これがある時だけ・開いた直後に勝手に増やさない）
-      userScrolledRef.current = true
+      // 利用者が日報の枠を自分で動かした（続きの日を自動で足すのは、これがある時だけ・開いた直後に勝手に増やさない）。
+      // 枠の中の横スクロールの器・ページ全体のスクロールは数えない
+      if (e.target === sheetFrameRef.current) userScrolledRef.current = true
       if (pendingScrollRef.current === null) return
       cancel()
     }
@@ -3585,6 +3596,8 @@ export function DailySheetPage({
    * その日の区切りから並べ直す（外れる日に書きかけがあれば確かめる）
    */
   const moreDay = dailyAfterLast(visibleDays)
+  /** 紙に出す日（押して移った日の区切りから表示単位の分。10日表示は今までどおりその日の区切り） */
+  const printDays = useMemo(() => dailyWindowDays(day, unit, 0), [day, unit])
   const canAppend = dailyExtRoom(unit, win.ext) > 0
   const goMore = useCallback(() => {
     if (moreDay === null) return
@@ -3930,7 +3943,8 @@ export function DailySheetPage({
                 }}
                 aria-label={`${fmtSheetDay(d)} の申送`}
                 aria-current={d === day ? 'date' : undefined}
-                className="dsheet-day"
+                // 紙に出すのは、押して移った日の区切りから表示単位の分だけ（続きを足しても紙は今までと同じ日数・2026-12-09）
+                className={printDays.includes(d) ? 'dsheet-day' : 'dsheet-day print:hidden'}
               >
                 <DaySheetMemo
                   day={d}
@@ -4668,7 +4682,7 @@ function DaySheet({
     return vitalDirty || outingDirty
   }, [vitalDrafts, outingDrafts])
 
-  // 書きかけの有無を親へ伝える。枠から外れる時（別の区切りへ移る・1日表示へ切り替える）は
+  // 書きかけの有無を親へ伝える。枠から外れる時（別の区切りへ移る・表示単位を切り替える）は
   // 親が確認ダイアログを出す。外れた時に「書きかけ無し」へ戻す（後片付け）
   // 競合・未保存で止まっているバイタルの入力も「書きかけ」として数える（端末には残らないので、
   // 日付・表示単位を切り替える前の確認＝askLeave の対象にする。端末の控え（cl_dailyDraft）の
@@ -4869,7 +4883,7 @@ function DaySheet({
   // 手で足す・外す保存と同じ列に並べる（応答待ちの間の一覧で並びを決めない）。この画面で一度送れた人は送り直さない（毎分の問い合わせを作らない）
   const autoTriedRef = useRef<{ day: string; ids: Set<number> }>({ day: '', ids: new Set() })
   const autoBusyRef = useRef(false)
-  const todayFac = day === today && readChecks.shiftLoaded ? (readChecks.fac?.get(today) ?? null) : null
+  const todayFac = day === today && readChecks.shiftLoadedDay(day) ? (readChecks.fac?.get(today) ?? null) : null
   useEffect(() => {
     if (day !== today || phase !== 'ready' || !enabled || todayFac === null || autoBusyRef.current) return
     // その日の出勤者に送信待ち（圏外で手で足した・外した）がある間は、書き込みも読み直しもしない（反証 low2:

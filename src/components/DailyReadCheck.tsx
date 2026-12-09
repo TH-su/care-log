@@ -161,10 +161,10 @@ export function ReadCheckPanel({
   if (panel.source === 'future' || panel.source === 'before')
     return showUnread ? <UnreadOnlyPanel summary={summary} unreadSource={unreadSource} onPickDay={onPickDay} /> : null
   // 勤務表を読み終える前は並べない（読む前の仮の並びで押し間違えないように）
-  const shiftReady = state.shiftLoaded
+  const shiftReady = state.shiftLoadedDay(day)
 
   // 赤い「未読」は未読者欄と同じ数え方（昨日まで・日勤は翌日の勤務・夜勤はその日の夜勤入り）。✔ はこの画面の最新で外す
-  const disabled = !state.loaded || state.missing || state.loadFailed
+  const disabled = !state.loadedDay(day) || state.missing || state.loadFailed
 
   const doAdd = async (id: number) => {
     setMsg(null)

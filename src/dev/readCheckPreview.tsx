@@ -57,6 +57,8 @@ function Preview() {
     loadFailed: false,
     loaded: true,
     shiftLoaded: true,
+    loadedDay: () => true,
+    shiftLoadedDay: () => true,
     rosterKeys: roster,
     duty: null,
     dailyKeys: null,
