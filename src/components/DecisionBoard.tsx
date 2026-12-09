@@ -350,8 +350,9 @@ export function DecisionDialog({
                         className={`rounded-md border p-2${keep ? ' border-2 border-ink' : ' border-border-strong'}${office && !offOn ? ' opacity-60' : ''}`}
                       >
                         {/* 1行目: 入居者（大きく太字）・右端に表示の期限と〔保護〕。本文は2行目に窓の右端まで（2026-12-08 本人指示・記入者は出さない） */}
-                        <div className="flex items-center gap-gap">
-                          <p className="min-w-0 flex-1 break-words text-lg font-bold text-ink">{targetLabel(n.resident_id)}</p>
+                        {/* 幅の狭い端末では、名前が1字ずつ縦に折れないよう、期限とボタンを次の行へ送る（2026-12-09 本人指示） */}
+                        <div className="flex flex-wrap items-center gap-gap">
+                          <p className="min-w-[8em] flex-1 break-words text-lg font-bold text-ink">{targetLabel(n.resident_id)}</p>
                           <span className="shrink-0 text-sm text-ink2">
                             {office
                               ? offOn
