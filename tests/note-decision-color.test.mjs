@@ -127,8 +127,9 @@ describe('指示・決定事項の見た目（2026-12-08 本人指示の2回目�
     assert.match(daily, /colorHexStyle\(noteRowHex\(first\)\)/)
     assert.match(daily, /colorHexStyle\(noteRowHex\(n\)\) !== null/)
   })
+  // 色は本人が添えた黄色（2026-12-09 に #ffeb3b から #ffff54 へ本人指示で変えた）
   it('縦のボタンと窓の見出しは明るい黄色', () => {
-    assert.match(read('src/styles/sheet.css'), /--dsheet-c-decision-bg: #ffeb3b;/)
+    assert.match(read('src/styles/sheet.css'), /--dsheet-c-decision-bg: #ffff54;/)
   })
   it('窓は広く（約2.2倍）、body の直下に描く（外の覆いが画面全体に届く＝外を押すと閉じる）', () => {
     const src = read('src/components/DecisionBoard.tsx')

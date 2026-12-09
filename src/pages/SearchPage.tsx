@@ -25,7 +25,8 @@ import { plainText } from '../lib/richText'
 import { reporterLabel } from '../lib/reporterName'
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react'
 import type { CompositionEvent, FormEvent, ReactNode } from 'react'
-import { Link } from 'react-router-dom'
+import { Link, useLocation } from 'react-router-dom'
+import { markFromSearch } from '../lib/decision'
 import { Chip, EmptyBlock, ErrorBlock, LoadingBlock, SegmentPicker } from '../components/ui'
 import { CategoryChips, CategoryToggles } from '../components/noteCategory'
 import { DbError, fetchAllStaff, fetchResidents, searchNotes } from '../lib/db'
@@ -426,12 +427,15 @@ export function SearchPage({ residents: residentsProp }: SearchPageProps = {}) {
 
   // ── 絞り込み ──
   const [target, setTarget] = useState<Target>('body')
-  const [period, setPeriod] = useState<PeriodKey>(DEFAULT_PERIOD)
+  // 日報の窓の〔過去分〕から来た時（?mark=…・2026-12-09 本人指示）は、その印を選び期間を全期間にして、開いた時から過去分を出す
+  const location = useLocation()
+  const [initialMark] = useState(() => markFromSearch(location.search))
+  const [period, setPeriod] = useState<PeriodKey>(initialMark ? 'all' : DEFAULT_PERIOD)
   const [importance, setImportance] = useState<string>('all')
   const [shift, setShift] = useState<string>('all')
   const [categories, setCategories] = useState<NoteCategory[]>([])
   /** 印（指示・決定事項・事務連絡・2026-12-09 本人指示）。検索語と同じく端末に残さない */
-  const [marks, setMarks] = useState<NoteMark[]>([])
+  const [marks, setMarks] = useState<NoteMark[]>(initialMark ? [initialMark] : [])
 
   // ── 利用者マスタ（メモリ保持・即時絞込用）──
   const [loadedResidents, setLoadedResidents] = useState<Resident[] | null>(

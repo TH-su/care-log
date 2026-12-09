@@ -227,9 +227,10 @@ import type { NoteGroupRow, NoteSection } from '../lib/noteGroup'
 import { matchSearch, noteSearchText, parseSearchQuery } from '../lib/noteSearch'
 import { normalizeCategories, scheduleColorPatch } from '../lib/noteCategory'
 import { COLOR_HEX_CLASS, colorHexStyle } from '../lib/noteColor'
-import { noteRowHex } from '../lib/decision'
+import { noteRowHex, pastSearchPath } from '../lib/decision'
 import { plainText } from '../lib/richText'
 import { DecisionDialog, DecisionRailButton, DecisionToggle, OfficeRailButton, OfficeToggle } from '../components/DecisionBoard'
+import { useNavigate } from 'react-router-dom'
 import { reporterPrimary } from '../lib/reporterPick'
 // 発熱者・他症状者のバイタル欄の印（A1 平熱との差・A9 SpO2 の個別の下限）。平熱と目標は画面を開いた時に1回読んで控える
 // （個別の目標は読み込みの控えを通す＝先読みがもう一度読まない・2026-10-29）
@@ -2656,6 +2657,8 @@ export function DailySheetPage({
   const [decisionOpen, setDecisionOpen] = useState(false)
   /** 〔事務連絡〕の窓（0072・2026-12-09 本人指示） */
   const [officeOpen, setOfficeOpen] = useState(false)
+  // 窓の〔過去分〕で検索画面へ移る（2026-12-09 本人指示）
+  const navigate = useNavigate()
 
   // ── 日ごとの取得（キャッシュ＋同時実行の上限）──────────────
   const cacheRef = useRef(new Map<string, DailyReport>())
@@ -3894,6 +3897,10 @@ export function DailySheetPage({
         targetLabel={(id) => (id === null ? 'スタッフへ（全体）' : noteTargetName(nameResidents.find((r) => r.id === id), id))}
         onPickDay={goDay}
         onJumpNote={(n) => goDecisionNote(n.note_on, n.id)}
+        onPast={() => {
+          setDecisionOpen(false)
+          navigate(pastSearchPath('decision'))
+        }}
       />
       <DecisionDialog
         kind="office"
@@ -3902,6 +3909,10 @@ export function DailySheetPage({
         targetLabel={(id) => (id === null ? 'スタッフへ（全体）' : noteTargetName(nameResidents.find((r) => r.id === id), id))}
         onPickDay={goDay}
         onJumpNote={(n) => goDecisionNote(n.note_on, n.id)}
+        onPast={() => {
+          setOfficeOpen(false)
+          navigate(pastSearchPath('office_notice'))
+        }}
       />
 
       <ConfirmDialog

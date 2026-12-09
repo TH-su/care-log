@@ -124,6 +124,7 @@ function App() {
         targetLabel={(id) => (id === null ? 'スタッフへ（全体）' : `架空利用者${String(id).padStart(2, '0')}`)}
         onPickDay={() => undefined}
         onJumpNote={(n) => setJumped(`${n.note_on}・${n.id}`)}
+        onPast={() => setJumped('過去分')}
         load={async () => store}
         save={async (target, edits) => {
           const id = (target as { id: number }).id
@@ -139,6 +140,7 @@ function App() {
         targetLabel={(id) => (id === null ? 'スタッフへ（全体）' : `架空利用者${String(id).padStart(2, '0')}`)}
         onPickDay={() => undefined}
         onJumpNote={(n) => setJumped(`${n.note_on}・${n.id}`)}
+        onPast={() => setJumped('過去分')}
         load={async () => store}
         save={async (target, edits) => {
           const id = (target as { id: number }).id
