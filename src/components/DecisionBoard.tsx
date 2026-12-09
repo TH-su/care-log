@@ -136,6 +136,8 @@ export interface DecisionDialogProps {
   /** 読み取り・保存（既定は db.ts。開発用の見本だけが架空の関数を渡す。省略時は kind に合う読み取り） */
   load?: (since: string) => Promise<Note[]>
   save?: typeof saveNoteEdits
+  /** 〔過去分〕を押した時（検索画面をこの窓の印を選んだ状態で開く・2026-12-09 本人指示）。省略＝〔過去分〕を出さない */
+  onPast?: () => void
 }
 
 export function DecisionDialog({
@@ -147,6 +149,7 @@ export function DecisionDialog({
   onJumpNote,
   load: loadArg,
   save = saveNoteEdits,
+  onPast,
 }: DecisionDialogProps) {
   const office = kind === 'office'
   const loadRows = loadArg ?? (office ? fetchOfficeNotices : fetchDecisionNotes)
@@ -262,16 +265,27 @@ export function DecisionDialog({
     <ModalShell open={open} onClose={onClose} label={title} wide>
       {/* 見出しの帯の上の角も窓と同じ丸みにする（窓の下の角と合わせる・2026-12-09 本人指示） */}
       <div
-        className={`flex items-center justify-between gap-gap rounded-t-lg border-b-2 border-ink ${
+        className={`flex flex-wrap items-center justify-between gap-gap rounded-t-lg border-b-2 border-ink ${
           office ? 'dsheet-office-head' : 'dsheet-decision-head'
         } px-3 py-2`}
       >
-        <h2 className="min-w-0 flex-1 text-lg font-bold">
+        {/* 幅の狭い端末では、題が1字ずつ縦に折れないよう、ボタンを次の行へ送る（〔過去分〕を足した時・2026-12-09） */}
+        <h2 className="min-w-[12em] flex-1 text-lg font-bold">
           {title}
           <span className="ml-2 text-sm font-normal">
             {office ? '印を外すまで出ます' : `${fmtDayLabel(since)}〜${fmtDayLabel(today)}と保護した分`}
           </span>
         </h2>
+        {onPast ? (
+          <button
+            type="button"
+            onClick={onPast}
+            title={`${title}の過去分を検索画面で見る`}
+            className="min-h-tap shrink-0 rounded border border-ink bg-surface px-3 text-base text-ink"
+          >
+            過去分
+          </button>
+        ) : null}
         <button
           type="button"
           onClick={() => void load()}

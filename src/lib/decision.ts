@@ -4,6 +4,20 @@
 import { addDays } from './format.ts'
 import type { Note } from './types.ts'
 
+/**
+ * 窓の〔過去分〕から開く検索画面の行き先（2026-12-09 本人指示）。印は決まった2つだけを URL に載せる
+ * （氏名・記事の中身・番号は載せない）。検索画面は markFromSearch で読み、知らない値は無視する
+ */
+export type PastMark = 'decision' | 'office_notice'
+export const PAST_MARK_PARAM = 'mark'
+export function pastSearchPath(mark: PastMark): string {
+  return `/search?${PAST_MARK_PARAM}=${mark}`
+}
+export function markFromSearch(search: string): PastMark | null {
+  const v = new URLSearchParams(search).get(PAST_MARK_PARAM)
+  return v === 'decision' || v === 'office_notice' ? v : null
+}
+
 /** 窓に出す日数（今日を含めて7日＝本人指示「過去１週間」） */
 export const DECISION_DAYS = 7
 

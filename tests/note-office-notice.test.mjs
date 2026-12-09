@@ -37,8 +37,9 @@ describe('画面の結線', () => {
     // 紙には出さない
     assert.match(css, /\.dsheet-frame-wrap > \.dsheet-office-rail \{\s*display: none;\s*\}/)
   })
-  it('ボタンの色は本人が添えた緑（#7ceb54）・字は黒（差 4.5:1 以上）', () => {
-    assert.match(css, /--dsheet-c-office-bg: #7ceb54;/)
+  // 2026-12-09 に #7ceb54 から本人が添えた次の緑 #b2fc86 へ変えた（本人指示）
+  it('ボタンの色は本人が添えた緑（#b2fc86）・字は黒（差 4.5:1 以上）', () => {
+    assert.match(css, /--dsheet-c-office-bg: #b2fc86;/)
     assert.match(css, /--dsheet-c-office-ink: #111111;/)
   })
   it('分類の窓の〔指示・決定事項〕の下に〔事務連絡〕の印（ロックだけの時も押せる）', () => {
@@ -47,7 +48,7 @@ describe('画面の結線', () => {
     assert.match(page, /k === 'decision' \|\| k === 'decision_keep' \|\| k === 'office_notice'/)
   })
   it('窓の見出しの帯は上の角を窓と同じに丸める（指示・決定事項も事務連絡も）', () => {
-    assert.match(board, /className=\{`flex items-center justify-between gap-gap rounded-t-lg border-b-2 border-ink \$\{\s*office \? 'dsheet-office-head' : 'dsheet-decision-head'/)
+    assert.match(board, /className=\{`flex flex-wrap items-center justify-between gap-gap rounded-t-lg border-b-2 border-ink \$\{\s*office \? 'dsheet-office-head' : 'dsheet-decision-head'/)
   })
   it('申し送りの列・送れる欄・見た行の欄に office_notice を足す', () => {
     assert.match(db, /decision,decision_keep,office_notice,after16/)
