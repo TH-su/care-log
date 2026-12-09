@@ -76,6 +76,13 @@ describe('事務連絡の行の薄い緑（noteRowHex）', async () => {
     assert.equal(noteRowHex({ office_notice: false, color_hex: '#123456' }), '#123456')
     assert.equal(noteRowHex({ office_notice: false }), null)
   })
+  // 2026-12-09 本人指示: 予定の行は事務連絡の印があってもピンクのまま（行の色 pink は 5色の型で敷くので、ここは null を返す）
+  it('分類に「予定」がある行は事務連絡の印があっても薄い緑を敷かない', () => {
+    assert.equal(noteRowHex({ office_notice: true, categories: ['予定'] }), null)
+    assert.equal(noteRowHex({ office_notice: true, categories: ['予定', '体調'] }), null)
+    assert.equal(noteRowHex({ office_notice: true, categories: ['体調'] }), OFFICE_ROW_HEX)
+    assert.equal(noteRowHex({ office_notice: true, categories: null }), OFFICE_ROW_HEX)
+  })
   it('薄い緑の地でも主の字・薄い字は 4.5:1 以上', () => {
     const st = colorHexStyle(OFFICE_ROW_HEX)
     assert.ok(st)
