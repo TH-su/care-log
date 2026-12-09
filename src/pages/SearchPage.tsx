@@ -3,6 +3,7 @@
 // 端末内で即時に絞り込み（通信なし）、本文・記入者は db.ts の searchNotes を叩く。
 // 本文・記入者で重要度・分類を選んだ時は、語が空でもその申し送りを新しい順に出す（2026-10-19・10-20 本人指示）。
 // 分類は日報の分類窓と同じボタン（体調〜家族・〔全て〕・予定）。2つ以上選ぶと「どれかが付いている」申し送り。
+// 分類の下に〔指示・決定事項〕〔事務連絡〕の印も選べる（2026-12-09 本人指示）。分類と合わせて「どれかが付いている」申し送り。
 //
 // この画面の規律:
 //   - 読み取り専用。書き込み経路を持たない（multi-device-sync 原則9「読み取りで書かない」。既読も付けない）
@@ -28,6 +29,7 @@ import { Link } from 'react-router-dom'
 import { Chip, EmptyBlock, ErrorBlock, LoadingBlock, SegmentPicker } from '../components/ui'
 import { CategoryChips, CategoryToggles } from '../components/noteCategory'
 import { DbError, fetchAllStaff, fetchResidents, searchNotes } from '../lib/db'
+import type { NoteMark } from '../lib/db'
 import { addDays, fmtDayLabel, isoDate, todayIso } from '../lib/format'
 import { fmtRecordTime, noteIsNextMorning } from '../lib/nextMorning'
 import { IMPORTANCE_LABEL, noteDisplayName, SHIFT_LABEL } from '../lib/types'
@@ -115,8 +117,8 @@ const PLACEHOLDER: Record<Target, string> = {
 
 const HINT: Record<Target, string> = {
   resident: '利用者名を1文字以上入力すると、その場で絞り込みます。',
-  body: '申し送りの本文を2文字以上入力すると検索します。重要度・分類を選ぶと、語を入れなくてもその申し送りを新しい順に表示します。',
-  reporter: '記入者の氏名を2文字以上入力すると、その方が書いた申し送りを検索します。重要度・分類を選ぶと、語を入れなくてもその申し送りを新しい順に表示します。',
+  body: '申し送りの本文を2文字以上入力すると検索します。重要度・分類・印を選ぶと、語を入れなくてもその申し送りを新しい順に表示します。',
+  reporter: '記入者の氏名を2文字以上入力すると、その方が書いた申し送りを検索します。重要度・分類・印を選ぶと、語を入れなくてもその申し送りを新しい順に表示します。',
 }
 
 // ══════════════════════════════════════════════════════════════
@@ -289,6 +291,8 @@ function NoteResultCard({
           </Chip>
         ))}
         <CategoryChips categories={note.categories ?? []} />
+        {note.decision === true ? <span className="dsheet-mark-chip dsheet-mark-chip-decision">指示・決定事項</span> : null}
+        {note.office_notice === true ? <span className="dsheet-mark-chip dsheet-mark-chip-office">事務連絡</span> : null}
         {note.importance === 'important' && (
           <Chip tone="warn" className="!text-base">
             {IMPORTANCE_LABEL.important}
@@ -374,6 +378,35 @@ function FilterRow({ label, note, children }: { label: string; note?: string; ch
   )
 }
 
+/** 印の2つのボタン（どちらも選べる・もう一度押すと外す）。色は日報の分類の窓の印と同じ（sheet.css） */
+const MARK_BUTTONS: ReadonlyArray<{ mark: NoteMark; label: string; cls: string }> = [
+  { mark: 'decision', label: '指示・決定事項', cls: 'dsheet-decision-toggle' },
+  { mark: 'office_notice', label: '事務連絡', cls: 'dsheet-office-toggle' },
+]
+
+function MarkToggles({ value, onChange }: { value: readonly NoteMark[]; onChange: (v: NoteMark[]) => void }) {
+  return (
+    <div className="flex flex-wrap gap-gap">
+      {MARK_BUTTONS.map((b) => {
+        const on = value.includes(b.mark)
+        return (
+          <button
+            key={b.mark}
+            type="button"
+            aria-pressed={on}
+            aria-label={`${b.label}の印で検索する${on ? '（選択中）' : ''}`}
+            onClick={() => onChange(MARK_BUTTONS.map((x) => x.mark).filter((m) => (m === b.mark ? !on : value.includes(m))))}
+            className={`${b.cls} min-h-tap shrink-0 rounded-md px-3 text-base font-bold${on ? ' is-on' : ''}`}
+          >
+            <span aria-hidden="true">{on ? '✓ ' : ''}</span>
+            {b.label}
+          </button>
+        )
+      })}
+    </div>
+  )
+}
+
 // ══════════════════════════════════════════════════════════════
 // 画面本体
 // ══════════════════════════════════════════════════════════════
@@ -397,6 +430,8 @@ export function SearchPage({ residents: residentsProp }: SearchPageProps = {}) {
   const [importance, setImportance] = useState<string>('all')
   const [shift, setShift] = useState<string>('all')
   const [categories, setCategories] = useState<NoteCategory[]>([])
+  /** 印（指示・決定事項・事務連絡・2026-12-09 本人指示）。検索語と同じく端末に残さない */
+  const [marks, setMarks] = useState<NoteMark[]>([])
 
   // ── 利用者マスタ（メモリ保持・即時絞込用）──
   const [loadedResidents, setLoadedResidents] = useState<Resident[] | null>(
@@ -488,7 +523,7 @@ export function SearchPage({ residents: residentsProp }: SearchPageProps = {}) {
     const q = query.trim()
     const level = importanceFilter(importance)
     // 語が空で重要度か分類を選んでいる時は、それだけで引く（1文字だけの時は従来どおり2文字を待つ）
-    if (!(charCount(q) >= MIN_QUERY || (q === '' && (level !== undefined || categories.length > 0)))) {
+    if (!(charCount(q) >= MIN_QUERY || (q === '' && (level !== undefined || categories.length > 0 || marks.length > 0)))) {
       setResult(IDLE_RESULT)
       return
     }
@@ -504,6 +539,7 @@ export function SearchPage({ residents: residentsProp }: SearchPageProps = {}) {
       toIso,
       importance: level,
       categories: categories.length > 0 ? categories : undefined,
+      marks: marks.length > 0 ? marks : undefined,
       shift: shift === 'all' ? undefined : (shift as Shift),
       limit: FETCH_LIMIT,
     })
@@ -522,7 +558,7 @@ export function SearchPage({ residents: residentsProp }: SearchPageProps = {}) {
         const msg = e instanceof DbError && e.message ? e.message : ERR_SEARCH
         setResult({ status: 'error', notes: [], truncated: false, error: msg })
       })
-  }, [target, query, period, importance, categories, shift, retryTick])
+  }, [target, query, period, importance, categories, marks, shift, retryTick])
 
   // ── 利用者名の絞込（メモリ内・即時）──
   // 変換中は確定済みの語で絞る（未確定のローマ字で結果が踊らないようにする）
@@ -561,7 +597,9 @@ export function SearchPage({ residents: residentsProp }: SearchPageProps = {}) {
   const minLen = target === 'resident' ? MIN_RESIDENT_QUERY : MIN_QUERY
   const typed = target === 'resident' ? residentQuery : query
   const filterOnly =
-    target !== 'resident' && typed === '' && (importanceFilter(importance) !== undefined || categories.length > 0)
+    target !== 'resident' &&
+    typed === '' &&
+    (importanceFilter(importance) !== undefined || categories.length > 0 || marks.length > 0)
   const tooShort = charCount(typed) < minLen && !filterOnly
 
   const shiftRow = (
@@ -646,6 +684,10 @@ export function SearchPage({ residents: residentsProp }: SearchPageProps = {}) {
             </FilterRow>
             <FilterRow label="分類" note="2つ以上選ぶと、どれかが付いている申し送り">
               <CategoryToggles value={categories} disabled={false} onChange={setCategories} label="検索する" />
+            </FilterRow>
+            {/* 印（2026-12-09 本人指示）: 日報の分類の窓と同じ色のボタン。分類と合わせて「どれかが付いている」申し送り */}
+            <FilterRow label="印">
+              <MarkToggles value={marks} onChange={setMarks} />
             </FilterRow>
             <div className="lg:hidden">{shiftRow}</div>
           </>

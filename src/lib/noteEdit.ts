@@ -63,7 +63,7 @@ export function overlayNote(note: Note, values: Record<string, unknown> | null |
   let changed = false
   for (const [k, v] of Object.entries(values)) {
     // 分類（0032）は行に無くても重ねる（列を返さない経路で読んだ行にも、送信待ちの分類を出す）
-    if (k === 'deleted_at' || (!(k in note) && k !== 'categories' && k !== 'reporter_name' && k !== 'color_hex' && k !== 'decision' && k !== 'decision_keep')) continue
+    if (k === 'deleted_at' || (!(k in note) && k !== 'categories' && k !== 'reporter_name' && k !== 'color_hex' && k !== 'decision' && k !== 'decision_keep' && k !== 'office_notice')) continue
     out[k] = v
     changed = true
   }

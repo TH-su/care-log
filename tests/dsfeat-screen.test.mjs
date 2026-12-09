@@ -229,7 +229,7 @@ describe('2. 時間によるロック', () => {
     // サーバーに止められた時（0033）も同じ文言
     assert.match(save, /isNoteLockedError\(err\) \? NOTE_LOCKED_MESSAGE : errText\(err\)/)
     // 保存済みの行の変更・削除・送信待ちの登録への変更も止める（打った本文は一言に残す）
-    assert.match(cbSrc(daily, 'updateNoteCell'), /const decisionOnly = Object\.keys\(patch\)\.every\(\(k\) => k === 'decision' \|\| k === 'decision_keep'\)\s*if \(!decisionOnly && isLockedNow\(rawNote\.shift, rawNote\.after16\)\) \{[\s\S]*?入力した内容/)
+    assert.match(cbSrc(daily, 'updateNoteCell'), /const decisionOnly = Object\.keys\(patch\)\.every\(\(k\) => k === 'decision' \|\| k === 'decision_keep' \|\| k === 'office_notice'\)\s*if \(!decisionOnly && isLockedNow\(rawNote\.shift, rawNote\.after16\)\) \{[\s\S]*?入力した内容/)
     assert.match(cbSrc(daily, 'deleteNoteRow'), /if \(isLockedNow\(note\.shift, note\.after16\)\) \{/)
     assert.match(cbSrc(daily, 'editRegistrationRow'), /if \(isLockedNow\(draft\.shift, draft\.after16\)\) \{/)
   })
