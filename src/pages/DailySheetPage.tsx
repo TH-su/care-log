@@ -145,6 +145,15 @@ import {
   peekDailyReport,
 } from '../lib/cachedReads'
 import { sameValue } from '../lib/dataCache'
+import {
+  dailyAfterLast,
+  dailyExtRoom,
+  dailyMoveKind,
+  dailySplitBlocks,
+  dailyWindowDays,
+  parseDailyUnit,
+} from '../lib/dailyWindow'
+import type { DailyUnit } from '../lib/dailyWindow'
 import type {
   CellEditInput,
   DailyReport,
@@ -707,18 +716,18 @@ function foldedSides(x: {
   }
 }
 
-/** 10日表示の区切り（1〜10 / 11〜20 / 21〜月末。月末が31日なら 21〜31） */
-const BLOCK_STARTS = [1, 11, 21] as const
+/** 続きの日の見張り: 下の端がこの px 手前まで来たら足す・条件がそろうまで確かめ直す間隔と回数（2026-12-09） */
+const MORE_MARGIN_PX = 240
+const MORE_RETRY_MS = 400
+const MORE_RETRY_MAX = 25
 
 /** 同時に走らせる日報取得の上限（回線の細い現場で10日ぶんを一斉に叩かない） */
 const MAX_PARALLEL_LOADS = 3
-/** 画面が保持する取得済みの日の上限（1か月ぶん。超えたら古い順に捨てる） */
-const MAX_CACHE_DAYS = 31
+/** 画面が保持する取得済みの日の上限（超えたら古い順に捨てる）。表示の最大（3区切り＝33日）より多く持つ（表示中の日を捨てない・2026-12-09） */
+const MAX_CACHE_DAYS = 40
 
-/** 表示単位（10日ごと / 1日ごと）。既定は10日（2026-08-28 指示2・4） */
-type SheetUnit = '10' | '1'
-const UNIT_VALUES: readonly SheetUnit[] = ['10', '1']
-const DEFAULT_UNIT: SheetUnit = '10'
+/** 表示単位（10日 / 20日）。既定は10日（2026-08-28 指示2・4）。1日は 2026-12-09 本人指示で20日に変えた（lib/dailyWindow） */
+type SheetUnit = DailyUnit
 
 const VITAL_FIELD_LABEL: Record<'temp' | 'sys_bp' | 'dia_bp' | 'pulse' | 'spo2', string> = {
   temp: '体温',
@@ -1058,29 +1067,9 @@ function altClass(index: number): string {
   return index % 2 === 1 ? 'sheet-alt' : ''
 }
 
-/**
- * その日が属する10日区切りの日を並べる（1〜10 / 11〜20 / 21〜月末）。
- * 月末が31日なら3つ目の区切りは 21〜31（11日ぶん）になる＝取得の上限もこの長さ。
- * 壊れた値では「その日1日だけ」を返す（区切りが作れなくても画面は開ける）。
- */
-function blockDays(iso: string): string[] {
-  if (!ISO_DATE_RE.test(iso)) return [iso]
-  const y = Number(iso.slice(0, 4))
-  const m = Number(iso.slice(5, 7))
-  const d = Number(iso.slice(8, 10))
-  const last = new Date(y, m, 0).getDate()
-  if (!Number.isFinite(last) || last < 28) return [iso]
-  const start = d <= 10 ? BLOCK_STARTS[0] : d <= 20 ? BLOCK_STARTS[1] : BLOCK_STARTS[2]
-  const end = start === BLOCK_STARTS[2] ? last : start + 9
-  const out: string[] = []
-  for (let i = start; i <= end; i++) out.push(`${y}-${pad2(m)}-${pad2(i)}`)
-  return out
-}
-
-/** 保存済みの表示単位を既知値照合で読む（未知値・参照不能は既定の10日へ） */
+/** 保存済みの表示単位を既知値照合で読む（前の版の '1'〔1日〕・未知値・参照不能は既定の10日へ） */
 function readUnit(): SheetUnit {
-  const raw = readSheetPref(LS.sheetDays, 'daily')
-  return UNIT_VALUES.includes(raw as SheetUnit) ? (raw as SheetUnit) : DEFAULT_UNIT
+  return parseDailyUnit(readSheetPref(LS.sheetDays, 'daily'))
 }
 
 /**
@@ -2455,6 +2444,11 @@ export function DailySheetPage({
   const [day, setDay] = useState(() => todayIso())
   /** 表示単位。既定は10日（指示2・4）。端末ごとに記憶する（日付は記憶しない） */
   const [unit, setUnit] = useState<SheetUnit>(readUnit)
+  /**
+   * 表示の並びの起点（その日の区切りから並べる）と、下に足した続きの区切りの数（2026-12-09 本人指示）。
+   * 表示中の日へ移る時は並びを変えない（その日の頭へ送るだけ）＝前後の日が消えて位置が飛ばない。端末には残さない
+   */
+  const [win, setWin] = useState<{ base: string; ext: number }>(() => ({ base: todayIso(), ext: 0 }))
   const [phase, setPhase] = useState<Phase>('loading')
   const [reload, setReload] = useState(0)
   const [residents, setResidents] = useState<Resident[]>(propResidents ?? NO_RESIDENTS)
@@ -2729,7 +2723,17 @@ export function DailySheetPage({
    * まとめると 5要求で済み、区切りの行き来・画面の出入りが目に見えて軽くなる。
    */
   const loadBlock = useCallback(
-    async (days: readonly string[]): Promise<void> => {
+    async function loadOne(days: readonly string[]): Promise<void> {
+      // 20日表示・続きの区切りを足した時は、10日区切りごとに分けて取る（2026-12-09。1回の取得は今までと同じ10日区切りまで＝
+      // 件数の上限〔MAX_ROWS〕に今以上近づけない）。区切りごとの相乗り・世代の扱いは下の今までの流れのまま。
+      // 1つが失敗しても他の区切りは取り終えるまで待ち、その後に失敗を返す（各日の枠は1日ずつ取り直す・F63）
+      const groups = dailySplitBlocks(days)
+      if (groups.length > 1) {
+        const settled = await Promise.allSettled(groups.map((g) => loadOne(g)))
+        const failed = settled.find((r): r is PromiseRejectedResult => r.status === 'rejected')
+        if (failed) throw failed.reason
+        return
+      }
       // 読み込みの控え（裏での先読み）に、取り置きに無い日が全部そろっていて変更通知で古くなっていなければ、取り置きへ移して
       // 先に出す（取りに行くのを待たない）。そろっていない時は今までどおり取りに行く
       const missing = days.filter((d) => !cacheRef.current.has(d))
@@ -2838,7 +2842,7 @@ export function DailySheetPage({
     [dropCachedDay],
   )
 
-  const visibleDays = useMemo(() => (unit === '1' ? [day] : blockDays(day)), [day, unit])
+  const visibleDays = useMemo(() => dailyWindowDays(win.base, unit, win.ext), [win, unit])
   // 確認欄（✔ と勤務表）は表示中の日の分をまとめて読む（日ごとに読みに行かない）。〔最新に更新〕で読み直す
   const readChecks = useReadChecks(visibleDays, reload)
 
@@ -3253,6 +3257,7 @@ export function DailySheetPage({
     sheetViewCleanupRef.current?.()
     sheetViewCleanupRef.current = null
     const frame = inner?.parentElement
+    sheetFrameRef.current = frame ?? null
     if (!inner || !frame) return
     const write = () => {
       const next = `${Math.max(0, frame.clientWidth)}px`
@@ -3273,6 +3278,12 @@ export function DailySheetPage({
    * （操作を奪わない）。なめらかスクロールにはしない＝何度も走るため。
    */
   const pendingScrollRef = useRef<{ day: string; until: number } | null>(null)
+  /** 日報の枠（中だけがスクロールする要素）。下の端の続きの日の見張りの基準にする */
+  const sheetFrameRef = useRef<HTMLElement | null>(null)
+  /** 日の並びの下の端（続きの日のボタン）。ここが見えたら続きの区切りを足す */
+  const moreRef = useRef<HTMLDivElement | null>(null)
+  /** 日を移した後に、利用者が自分でスクロールしたか（続きの日を自動で足す条件） */
+  const userScrolledRef = useRef(false)
 
 
   /** 自分の位置合わせで起きたスクロールを、利用者のスクロールと取り違えないための期限（performance.now の値） */
@@ -3290,9 +3301,15 @@ export function DailySheetPage({
     }
   }, [])
 
-  // 位置合わせの目的地を決め直す（日・表示単位を変えた時と、シートが最初に出た時）
-  useEffect(() => {
+  // 位置合わせの目的地を決め直す（日・表示単位を変えた時と、シートが最初に出た時）。
+  // 描く前（layout effect）にその日の頭へ送る（2026-12-09 本人指示「12/10 から › で 12/20 に飛ぶ」）。以前は次のフレームまで
+  // 待っていたため、並びを入れ替えた時に枠の中身が縮んで起きたスクロール（利用者の操作ではない）で位置合わせが打ち切られ、
+  // 前の区切りの下端の位置のまま（新しい区切りの終わりの日の辺り）に残っていた。ここで送れば、その直後のスクロールは
+  // 自分の位置合わせの猶予（SELF_SCROLL_GRACE_MS）に入る。中身が届いて高さが変わる分は今までどおり次のフレームと取得の後に取り直す
+  useLayoutEffect(() => {
     pendingScrollRef.current = { day, until: Date.now() + 5000 }
+    userScrolledRef.current = false
+    scrollToDay(day)
     const raf = window.requestAnimationFrame(() => {
       if (pendingScrollRef.current?.day === day) scrollToDay(day)
     })
@@ -3308,8 +3325,10 @@ export function DailySheetPage({
       pendingScrollRef.current = null
     }
     const onScroll = () => {
-      if (pendingScrollRef.current === null) return
       if (performance.now() < selfScrollUntilRef.current) return // 自分の位置合わせのスクロール
+      // 利用者が自分で動かした（続きの日を自動で足すのは、これがある時だけ・開いた直後に勝手に増やさない）
+      userScrolledRef.current = true
+      if (pendingScrollRef.current === null) return
       cancel()
     }
     window.addEventListener('pointerdown', cancel, { passive: true })
@@ -3365,16 +3384,22 @@ export function DailySheetPage({
   const goDay = useCallback(
     (next: string, onApplied?: () => void) => {
       if (!ISO_DATE_RE.test(next) || next === day) return
-      const nextDays = unit === '1' ? [next] : blockDays(next)
+      // 表示中の日・表示の次の日へは並びを保ったまま移る（2026-12-09 本人指示「12/10 から › で 12/11 へ」）。
+      // 並べ直すのはそれ以外の日だけ（外れる日に書きかけがあれば確かめる）
+      const move = dailyMoveKind(visibleDays, next, unit, win.ext)
+      const nextDays = move.kind === 'rebuild' ? dailyWindowDays(next, unit, 0) : visibleDays
+      // 表示中の日・次の日へ移る時は外れる日が無い（確かめの窓は出ない）
       const leaving = visibleDays.filter((d) => !nextDays.includes(d))
       askLeave(leaving, () => {
         onApplied?.()
+        if (move.kind === 'append') setWin((w) => ({ base: w.base, ext: w.ext + 1 }))
+        else if (move.kind === 'rebuild') setWin({ base: next, ext: 0 })
         setDay(next)
         // 日付を選び直した＝日付が変わったことは確かめた（過去の日を見に行った時に、帯を出し続けない・F18）
         setAckToday(todayIso())
       })
     },
-    [askLeave, day, unit, visibleDays],
+    [askLeave, day, unit, visibleDays, win.ext],
   )
   /** 日付バーの操作。表示中の日を選んだ時（〔今日〕を今日に押した時など）は、その日の頭へ送る（2026-12-08 本人指示〔今日〕をいつも出す） */
   const goBarDay = useCallback(
@@ -3541,9 +3566,11 @@ export function DailySheetPage({
   const goUnit = useCallback(
     (next: SheetUnit) => {
       if (next === unit) return
-      const nextDays = next === '1' ? [day] : blockDays(day)
+      // 表示単位を変えたら、表示中の日の区切りから並べ直す（足した続きは外す）
+      const nextDays = dailyWindowDays(day, next, 0)
       const leaving = visibleDays.filter((d) => !nextDays.includes(d))
       askLeave(leaving, () => {
+        setWin({ base: day, ext: 0 })
         setUnit(next)
         writeSheetPref(LS.sheetDays, 'daily', next)
         setAckToday(todayIso())
@@ -3551,6 +3578,68 @@ export function DailySheetPage({
     },
     [askLeave, day, unit, visibleDays],
   )
+
+  /**
+   * 続きの日（2026-12-09 本人指示「12/10 以降へのスクロールでも次の日がスムーズに表示」）。表示の最後の日の次の日。
+   * まだ区切りを足せる時は、並びの下に次の10日区切りを足す（今の位置・表示中の日は変えない）。足せない時（33日まで並べた）は
+   * その日の区切りから並べ直す（外れる日に書きかけがあれば確かめる）
+   */
+  const moreDay = dailyAfterLast(visibleDays)
+  const canAppend = dailyExtRoom(unit, win.ext) > 0
+  const goMore = useCallback(() => {
+    if (moreDay === null) return
+    if (canAppend) setWin((w) => ({ base: w.base, ext: w.ext + 1 }))
+    else goDay(moreDay)
+  }, [canAppend, goDay, moreDay])
+
+  // 下の端まで読んだら、続きの区切りを足す（ボタンを押さなくても続けて読める）。見張りは IntersectionObserver だけ
+  // （scroll・wheel・touchmove の受け手は付けない＝iPhone の重さの規約）。足すのは、利用者が枠をスクロールしていて、
+  // 位置合わせの最中でなく、表示中の日を読み込み終えている時だけ（開いた直後・取得の途中に勝手に増やさない）。
+  // 足せる区切りが尽きたら止まる（並べ直しはボタンを押した時だけ）
+  useEffect(() => {
+    const target = moreRef.current
+    const root = sheetFrameRef.current
+    if (!everReady || !canAppend || target === null || root === null || typeof IntersectionObserver !== 'function') return
+    let io: IntersectionObserver | null = null
+    let timer = 0
+    let tries = 0
+    // 下の端が見えている間、条件がそろうまで少し待って確かめ直す（見えたままでは見張りの知らせが二度来ないため。
+    // 取得の途中・位置合わせの最中に見えた時もここで拾う）。見えなくなった・回数を使い切った・外した時は止める
+    const attempt = () => {
+      timer = 0
+      if (!target.isConnected) return
+      const r = root.getBoundingClientRect()
+      const t = target.getBoundingClientRect()
+      if (t.top > r.bottom + MORE_MARGIN_PX || t.bottom < r.top) return
+      const pending = pendingScrollRef.current
+      const busy = (pending !== null && Date.now() <= pending.until) || loadingDaysRef.current.size > 0
+      if (userScrolledRef.current && !busy) {
+        setWin((w) => (dailyExtRoom(unit, w.ext) > 0 ? { base: w.base, ext: w.ext + 1 } : w))
+        return
+      }
+      tries += 1
+      if (tries < MORE_RETRY_MAX) timer = window.setTimeout(attempt, MORE_RETRY_MS)
+    }
+    try {
+      io = new IntersectionObserver(
+        (entries) => {
+          if (timer !== 0) window.clearTimeout(timer)
+          timer = 0
+          if (!entries.some((e) => e.isIntersecting)) return
+          tries = 0
+          attempt()
+        },
+        { root, rootMargin: `0px 0px ${MORE_MARGIN_PX}px 0px` },
+      )
+      io.observe(target)
+    } catch {
+      // 見張りを付けられない端末でも、下の端のボタンで続きを出せる
+    }
+    return () => {
+      io?.disconnect()
+      if (timer !== 0) window.clearTimeout(timer)
+    }
+  }, [everReady, canAppend, unit, visibleDays])
 
   /**
    * 〔最新に更新〕（stale の帯・入力できるか確かめられない時の帯）。取り置きを全部捨て、走っているまとめ取りも
@@ -3886,6 +3975,19 @@ export function DailySheetPage({
                 />
               </section>
             ))}
+            {/* 続きの日（2026-12-09 本人指示）。下の端まで読むと自動で足す。押しても足せる。紙には出さない */}
+            {moreDay !== null && (
+              <div ref={moreRef} className="flex justify-center py-4 print:hidden">
+                <button
+                  type="button"
+                  onClick={goMore}
+                  aria-label={`${fmtSheetDay(moreDay)} から先の申送を表示する`}
+                  className="min-h-tap rounded-md border border-border-strong bg-surface px-4 text-base text-ink"
+                >
+                  {fmtSheetDayShort(moreDay)} から先を表示
+                </button>
+              </div>
+            )}
           </div>
         </SheetFrame>
         </div>
@@ -7435,7 +7537,7 @@ function HeaderDateBar({
         {(
           [
             { value: '10' as SheetUnit, label: '10日', hint: '10日ごとに表示' },
-            { value: '1' as SheetUnit, label: '1日', hint: '1日だけ表示' },
+            { value: '20' as SheetUnit, label: '20日', hint: '20日ぶん続けて表示' },
           ] as const
         ).map((o) => {
           const selected = o.value === unit
@@ -7568,7 +7670,7 @@ function DateBar({
         {(
           [
             { value: '10' as SheetUnit, label: '10日', hint: '10日ごとに表示' },
-            { value: '1' as SheetUnit, label: '1日', hint: '1日だけ表示' },
+            { value: '20' as SheetUnit, label: '20日', hint: '20日ぶん続けて表示' },
           ] as const
         ).map((o) => {
           const selected = o.value === unit
