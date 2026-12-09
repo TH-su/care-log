@@ -2,7 +2,8 @@
 // 拡張子付きで import する（tests から直接読めるようにするため）。個人情報は扱わない。
 
 import { addDays } from './format.ts'
-import type { Note } from './types.ts'
+import type { Note, NoteCategory } from './types.ts'
+import { hasSchedule } from './noteCategory.ts'
 
 /**
  * 窓の〔過去分〕から開く検索画面の行き先（2026-12-09 本人指示）。印は決まった2つだけを URL に載せる
@@ -59,11 +60,17 @@ export const OFFICE_ROW_HEX = '#d8fdc2'
 
 /**
  * 画面で行に敷く自由な色（指示・決定事項の行は明るい黄色、事務連絡の行は薄い緑、それ以外は選んだ自由な色）。
- * 両方の印がある行は指示・決定事項の黄色を先にする（期限のある指示を目立たせる・仮置き）
+ * 両方の印がある行は指示・決定事項の黄色を先にする（期限のある指示を目立たせる・仮置き）。
+ * 分類に「予定」がある行は、事務連絡の印があっても薄い緑を敷かず、予定のピンクのままにする（2026-12-09 本人指示）
  */
-export function noteRowHex(n: { decision?: boolean | null; office_notice?: boolean | null; color_hex?: string | null }): string | null {
+export function noteRowHex(n: {
+  decision?: boolean | null
+  office_notice?: boolean | null
+  categories?: readonly NoteCategory[] | null
+  color_hex?: string | null
+}): string | null {
   if (n.decision === true) return DECISION_ROW_HEX
-  if (n.office_notice === true) return OFFICE_ROW_HEX
+  if (n.office_notice === true && !hasSchedule(n.categories ?? undefined)) return OFFICE_ROW_HEX
   return n.color_hex ?? null
 }
 
