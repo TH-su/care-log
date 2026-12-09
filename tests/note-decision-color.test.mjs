@@ -145,7 +145,7 @@ describe('指示・決定事項の見た目（2026-12-08 本人指示の2回目�
     assert.doesNotMatch(src, /SHIFT_LABEL/)
     assert.doesNotMatch(src, /16時以降/)
     assert.doesNotMatch(src, /reporterText|記入 \{/)
-    assert.match(src, /<div className="flex items-center gap-gap">\s*<p className="min-w-0 flex-1 break-words text-lg font-bold text-ink">\{targetLabel\(n\.resident_id\)\}<\/p>\s*<span className="shrink-0 text-sm text-ink2">[\s\S]*?まで表示[\s\S]*?<\/span>\s*\{onJumpNote \? \([\s\S]*?\) : null\}\s*\{office \? \([\s\S]*?\) : \(\s*<button[\s\S]*?dsheet-decision-keep[\s\S]*?<\/button>\s*\)\}\s*<\/div>\s*<p className="whitespace-pre-wrap break-words text-base text-ink">\s*<RichText text=\{n\.body\} \/>\s*<\/p>/)
+    assert.match(src, /<div className="flex flex-wrap items-center gap-gap">\s*<p className="min-w-\[8em\] flex-1 break-words text-lg font-bold text-ink">\{targetLabel\(n\.resident_id\)\}<\/p>\s*<span className="shrink-0 text-sm text-ink2">[\s\S]*?まで表示[\s\S]*?<\/span>\s*\{onJumpNote \? \([\s\S]*?\) : null\}\s*\{office \? \([\s\S]*?\) : \(\s*<button[\s\S]*?dsheet-decision-keep[\s\S]*?<\/button>\s*\)\}\s*<\/div>\s*<p className="whitespace-pre-wrap break-words text-base text-ink">\s*<RichText text=\{n\.body\} \/>\s*<\/p>/)
   })
   it('縦のボタンを左へ寄せる（左の余白 4px・画面だけ）', () => {
     assert.match(read('src/styles/sheet.css'), /@media screen \{\s*\.dsheet-stack > \.dsheet-frame-wrap \{\s*margin-left: calc\(4px - var\(--sp-4, 1rem\)\);/)
