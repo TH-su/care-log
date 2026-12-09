@@ -136,6 +136,8 @@ const TABLE_LABEL: Record<string, Record<string, string>> = {
     color_hex: '行の色（自由な色）',
     decision: '指示・決定事項の印',
     decision_keep: '指示・決定事項の保護',
+    // 0072（2026-12-09）
+    office_notice: '事務連絡の印',
     after16: '16時以降',
   },
   outings: {

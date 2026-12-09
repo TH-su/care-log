@@ -108,7 +108,8 @@ describe('画面の結線', () => {
   })
   it('申し送りの列に3列を足し、送れる欄にも足す', () => {
     const db = read('src/lib/db.ts')
-    assert.match(db, /color,color_hex,decision,decision_keep,after16/)
+    // 0072（2026-12-09）で事務連絡の印 office_notice を decision_keep の後に足した
+    assert.match(db, /color,color_hex,decision,decision_keep,office_notice,after16/)
     for (const f of ['color_hex', 'decision', 'decision_keep']) {
       assert.ok((db.match(new RegExp(`'${f}',`, 'g')) ?? []).length >= 2, f)
     }
@@ -131,7 +132,9 @@ describe('指示・決定事項の見た目（2026-12-08 本人指示の2回目�
   })
   it('窓は広く（約2.2倍）、body の直下に描く（外の覆いが画面全体に届く＝外を押すと閉じる）', () => {
     const src = read('src/components/DecisionBoard.tsx')
-    assert.match(src, /label="指示・決定事項" wide>/)
+    // 0072（2026-12-09）で事務連絡と同じ部品にしたので、窓の名前は種類から決める（指示・決定事項は今までどおり）
+    assert.match(src, /label=\{title\} wide>/)
+    assert.match(src, /const title = office \? '事務連絡' : '指示・決定事項'/)
     assert.match(src, /createPortal\(/)
     assert.match(src, /document\.body,/)
     assert.match(read('src/components/ui.tsx'), /wide \? 'max-w-\[61\.5rem\]'/)
@@ -141,7 +144,7 @@ describe('指示・決定事項の見た目（2026-12-08 本人指示の2回目�
     assert.doesNotMatch(src, /SHIFT_LABEL/)
     assert.doesNotMatch(src, /16時以降/)
     assert.doesNotMatch(src, /reporterText|記入 \{/)
-    assert.match(src, /<div className="flex items-center gap-gap">\s*<p className="min-w-0 flex-1 break-words text-lg font-bold text-ink">\{targetLabel\(n\.resident_id\)\}<\/p>\s*<span className="shrink-0 text-sm text-ink2">[\s\S]*?まで表示[\s\S]*?<\/span>\s*\{onJumpNote \? \([\s\S]*?\) : null\}\s*<button[\s\S]*?dsheet-decision-keep[\s\S]*?<\/button>\s*<\/div>\s*<p className="whitespace-pre-wrap break-words text-base text-ink">\s*<RichText text=\{n\.body\} \/>\s*<\/p>/)
+    assert.match(src, /<div className="flex items-center gap-gap">\s*<p className="min-w-0 flex-1 break-words text-lg font-bold text-ink">\{targetLabel\(n\.resident_id\)\}<\/p>\s*<span className="shrink-0 text-sm text-ink2">[\s\S]*?まで表示[\s\S]*?<\/span>\s*\{onJumpNote \? \([\s\S]*?\) : null\}\s*\{office \? \([\s\S]*?\) : \(\s*<button[\s\S]*?dsheet-decision-keep[\s\S]*?<\/button>\s*\)\}\s*<\/div>\s*<p className="whitespace-pre-wrap break-words text-base text-ink">\s*<RichText text=\{n\.body\} \/>\s*<\/p>/)
   })
   it('縦のボタンを左へ寄せる（左の余白 4px・画面だけ）', () => {
     assert.match(read('src/styles/sheet.css'), /@media screen \{\s*\.dsheet-stack > \.dsheet-frame-wrap \{\s*margin-left: calc\(4px - var\(--sp-4, 1rem\)\);/)
@@ -187,7 +190,7 @@ describe('色を敷いた行の字の色（2026-12-08 反証レビューの4件�
 describe('指示・決定事項の〔リンク〕（2026-12-08 本人指示・6回目）', () => {
   it('〔保護〕の左に〔リンク〕を置き、押すと窓を閉じてその記事へ移る', () => {
     const src = read('src/components/DecisionBoard.tsx')
-    assert.match(src, /まで表示`\}\s*<\/span>\s*\{onJumpNote \? \([\s\S]*?onClose\(\)\s*onJumpNote\(n\)[\s\S]*?リンク\s*<\/button>\s*\) : null\}\s*<button\s*type="button"\s*aria-pressed=\{keep\}/)
+    assert.match(src, /まで表示`\}\s*<\/span>\s*\{onJumpNote \? \([\s\S]*?onClose\(\)\s*onJumpNote\(n\)[\s\S]*?リンク\s*<\/button>\s*\) : null\}\s*\{office \? \([\s\S]*?\) : \(\s*<button\s*type="button"\s*aria-pressed=\{keep\}/)
   })
   it('日報は記事の行（cl-note-row-日-番号）を待って中ほどへ送る・ほかの日なら先にその日へ移る', () => {
     const src = read('src/pages/DailySheetPage.tsx')

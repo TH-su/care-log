@@ -206,6 +206,11 @@ export interface Note {
   decision?: boolean
   /** 指示・決定事項の保護（0071・省略可）。保護した行は窓の表示の期限（直近1週間）を過ぎても出し続ける */
   decision_keep?: boolean
+  /**
+   * 「事務連絡」の印（0072・2026-12-09 本人指示・省略可）。事務所から長く知らせたい情報だけに付ける。
+   * 印の付いた行は、印を外すまで「事務連絡」の窓に出る（期限なし）。列を返さない経路では付かない＝分からない
+   */
+  office_notice?: boolean
   rev: number
   read_count?: number
   my_read?: boolean

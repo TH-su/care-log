@@ -815,6 +815,8 @@ const NOTE_FIELD_NAME: Record<string, string> = {
   color_hex: '自由な色',
   decision: '指示・決定事項の印',
   decision_keep: '指示・決定事項の保護',
+  // 0072（2026-12-09）
+  office_notice: '事務連絡の印',
   shift: '勤務帯',
   ongoing: '継続',
   ended_at: '継続の終了',
@@ -879,6 +881,7 @@ function noteValueText(
     case 'ongoing':
     case 'decision':
     case 'decision_keep':
+    case 'office_notice':
       return v === true ? 'はい' : 'いいえ'
     case 'color_hex':
       return colorHexLabel(String(v))

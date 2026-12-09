@@ -236,7 +236,7 @@ const FLUID_COLS = 'id,resident_id,taken_on,taken_at,amount_ml,kind,recorded_by,
 // 「未入力」のままだと、2台目の終了が何度送っても競合のまま終わらなかったため
 // categories（分類・0032）は 2026-10-15 に足した。**0032 を当ててからこの版を公開する**（当てる前は列が無く読めない）
 const NOTE_COLS =
-  'id,note_on,shift,facility,category,resident_id,role_tags,categories,importance,body,occurred_at,ongoing,ended_at,ended_by,reporter_id,reporter_name,color,color_hex,decision,decision_keep,after16,rev,created_at'
+  'id,note_on,shift,facility,category,resident_id,role_tags,categories,importance,body,occurred_at,ongoing,ended_at,ended_by,reporter_id,reporter_name,color,color_hex,decision,decision_keep,office_notice,after16,rev,created_at'
 const OUTING_COLS = 'id,resident_id,kind,start_on,start_at,end_on,end_at,companion,note,recorded_by,rev'
 const ATTENDANCE_COLS = 'day,staff_id,role,sort'
 const IMPORT_DAY_COLS = 'source,day,imported_at,src_rows,inserted,updated,skipped,native_skip,unmatched'
@@ -947,6 +947,8 @@ function normalizeNote(row: unknown): Note | null {
   if ('color_hex' in r) note.color_hex = normalizeColorHex(r.color_hex)
   if ('decision' in r) note.decision = r.decision === true
   if ('decision_keep' in r) note.decision_keep = r.decision_keep === true
+  // 事務連絡の印（0072）。列を返さない経路では付けない＝分からない
+  if ('office_notice' in r) note.office_notice = r.office_notice === true
   return note
 }
 
@@ -1420,6 +1422,7 @@ export type NoteEditField =
   | 'color_hex'
   | 'decision'
   | 'decision_keep'
+  | 'office_notice'
   | 'shift'
   | 'ongoing'
   | 'ended_at'
@@ -1439,6 +1442,7 @@ const NOTE_CELL_FIELDS: readonly string[] = [
   'color_hex',
   'decision',
   'decision_keep',
+  'office_notice',
   'shift',
   'ongoing',
   'ended_at',
@@ -1871,6 +1875,7 @@ function cellValueOf(field: string, v: unknown): CellValue | undefined {
     case 'ongoing':
     case 'decision':
     case 'decision_keep':
+    case 'office_notice':
       return typeof v === 'boolean' ? v : undefined
     case 'occurred_at': {
       if (typeof v !== 'string') return undefined
@@ -2098,6 +2103,7 @@ const NOTE_SEEN_FIELD_LIST = [
   'color_hex',
   'decision',
   'decision_keep',
+  'office_notice',
   'shift',
   'ongoing',
   'ended_at',
@@ -5266,6 +5272,10 @@ function normalizeName(s: string): string {
   return s.replace(/[\s　]/g, '').toLowerCase()
 }
 
+/** 申し送りの印（検索で選べる。0071 の指示・決定事項・0072 の事務連絡）。値は notes の列の名前 */
+export const NOTE_MARKS = ['decision', 'office_notice'] as const
+export type NoteMark = (typeof NOTE_MARKS)[number]
+
 /** 申し送り検索（本文 or 記入者・期間必須・既定50件） */
 export async function searchNotes(p: {
   q: string
@@ -5276,15 +5286,21 @@ export async function searchNotes(p: {
   importance?: Importance | Importance[]
   /** 分類（どれかが付いている申し送り・2026-10-20 本人回答）。空・省略は分類で絞らない */
   categories?: readonly NoteCategory[]
+  /**
+   * 印（0071 の指示・決定事項・0072 の事務連絡・2026-12-09 本人指示）。分類と合わせて「どれかが付いている」申し送り。
+   * 空・省略は印で絞らない
+   */
+  marks?: readonly NoteMark[]
   shift?: Shift
   limit?: number
 }): Promise<Note[]> {
   const q = p.q.trim()
   const levels = p.importance === undefined ? [] : Array.isArray(p.importance) ? p.importance : [p.importance]
   const cats = (p.categories ?? []).filter(isNoteCategory)
-  // 語が空でも、重要度か分類を選んでいれば「その申し送りを新しい順に」返す（2026-10-19・10-20 本人指示）。
-  // 語も重要度も分類も無い時は従来どおり何も返さない（全件を読む経路を作らない）
-  if (q === '' && levels.length === 0 && cats.length === 0) return []
+  const marks = NOTE_MARKS.filter((m) => (p.marks ?? []).includes(m))
+  // 語が空でも、重要度か分類・印を選んでいれば「その申し送りを新しい順に」返す（2026-10-19・10-20・12-09 本人指示）。
+  // 語も重要度も分類も印も無い時は従来どおり何も返さない（全件を読む経路を作らない）
+  if (q === '' && levels.length === 0 && cats.length === 0 && marks.length === 0) return []
   const cap = Math.min(Math.max(1, p.limit ?? SEARCH_ROWS), MAX_ROWS)
   const sb = await getClient()
 
@@ -5297,7 +5313,14 @@ export async function searchNotes(p: {
       .map((s) => s.id)
   }
 
-  const build = (byName: boolean) => {
+  // 分類・印は「どれかが付いている」（OR）。分類の重なりと各印を別の問い合わせにして、後で合わせる
+  // （PostgREST の or() に分類の日本語の配列を入れる書き方を避ける）。どれも選ばない時は絞らない1本だけ
+  type SearchPick = { kind: 'cats' } | { kind: 'mark'; mark: NoteMark } | { kind: 'none' }
+  const picks: SearchPick[] =
+    cats.length === 0 && marks.length === 0
+      ? [{ kind: 'none' }]
+      : [...(cats.length > 0 ? [{ kind: 'cats' } as SearchPick] : []), ...marks.map((mark) => ({ kind: 'mark', mark }) as SearchPick)]
+  const build = (byName: boolean, pick: SearchPick) => {
     let query = sb
       .from('notes')
       .select(NOTE_COLS)
@@ -5312,7 +5335,8 @@ export async function searchNotes(p: {
     }
     if (levels.length === 1) query = query.eq('importance', levels[0])
     else if (levels.length > 1) query = query.in('importance', levels)
-    if (cats.length > 0) query = query.overlaps('categories', cats)
+    if (pick.kind === 'cats') query = query.overlaps('categories', cats)
+    else if (pick.kind === 'mark') query = query.eq(pick.mark, true)
     if (p.shift !== undefined) query = query.eq('shift', p.shift)
     return query
       .order('note_on', { ascending: false })
@@ -5320,17 +5344,25 @@ export async function searchNotes(p: {
       .limit(cap) as unknown as Promise<Res<unknown>>
   }
   const byReporter = p.target === 'reporter' && q !== ''
-  const [res, resName] = await Promise.all([
-    byReporter && reporterIds.length === 0 ? Promise.resolve(null) : build(false),
-    byReporter ? build(true) : Promise.resolve(null),
-  ])
-  if (res !== null && res.error !== null) throw readError(res)
-  if (resName !== null && resName.error !== null) throw readError(resName)
-  const rows = res === null ? [] : list(res.data, normalizeNote, cap)
-  if (resName === null) return rows
-  // 職員で見つけた行と名前で見つけた行を合わせ、新しい順（記録日 → id）に並べて上限までにする
+  const reqs: Array<Promise<Res<unknown>>> = []
+  for (const pick of picks) {
+    if (!(byReporter && reporterIds.length === 0)) reqs.push(build(false, pick))
+    if (byReporter) reqs.push(build(true, pick))
+  }
+  const results = await Promise.all(reqs)
+  for (const r of results) if (r.error !== null) throw readError(r)
+  if (results.length === 0) return []
+  const rows = list(results[0].data, normalizeNote, cap)
+  if (results.length === 1) return rows
+  // 職員で見つけた行と名前で見つけた行・分類と印で見つけた行を合わせ、新しい順（記録日 → id）に並べて上限までにする
   const seen = new Set(rows.map((n) => n.id))
-  for (const n of list(resName.data, normalizeNote, cap)) if (!seen.has(n.id)) rows.push(n)
+  for (const r of results.slice(1)) {
+    for (const n of list(r.data, normalizeNote, cap)) {
+      if (seen.has(n.id)) continue
+      seen.add(n.id)
+      rows.push(n)
+    }
+  }
   rows.sort((x, y) => (x.note_on === y.note_on ? y.id - x.id : x.note_on < y.note_on ? 1 : -1))
   return rows.slice(0, cap)
 }
@@ -12460,6 +12492,30 @@ export async function fetchDecisionNotes(since: string): Promise<Note[]> {
     .limit(DECISION_ROWS)) as Res<unknown>
   if (res.error !== null) throw readError(res)
   return list(res.data, normalizeNote, DECISION_ROWS)
+}
+
+// ── 「事務連絡」の窓（0072・2026-12-09 本人指示） ────────────────────────────────
+
+/** 窓に出す上限（印の付いた行。部分索引 notes_office_notice_idx の範囲で読む＝全件は読まない） */
+export const OFFICE_NOTICE_ROWS = 300
+
+/**
+ * 「事務連絡」の印の付いた申し送り（取り消していない行）を新しい順に読む。期限は無い（印を外すまで出る）。
+ * 引数 since は窓の形をそろえるためだけに受け取り、使わない。読むだけ（端末に保存しない）。
+ */
+export async function fetchOfficeNotices(_since?: string): Promise<Note[]> {
+  const sb = await getClient()
+  const res = (await sb
+    .from('notes')
+    .select(NOTE_COLS)
+    .eq('office_notice', true)
+    .is('deleted_at', null)
+    .order('note_on', { ascending: false })
+    .order('created_at', { ascending: false })
+    .order('id', { ascending: false })
+    .limit(OFFICE_NOTICE_ROWS)) as Res<unknown>
+  if (res.error !== null) throw readError(res)
+  return list(res.data, normalizeNote, OFFICE_NOTICE_ROWS)
 }
 
 // ── ひと目ボード・見守りボードの読み込み（読むだけ。書かない・端末に保存しない） ────────────

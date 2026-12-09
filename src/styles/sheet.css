@@ -1966,6 +1966,9 @@ main:has(.dsheet-frame) {
 .dsheet-frame-wrap > .dsheet-decision-rail {
   display: none;
 }
+.dsheet-frame-wrap > .dsheet-office-rail {
+  display: none;
+}
 @media screen {
   main:has(.dsheet-frame) {
     padding-top: var(--sp-1);
@@ -1976,13 +1979,17 @@ main:has(.dsheet-frame) {
   .dsheet-stack > p[data-presence-empty] + .dsheet-frame-wrap {
     margin-top: 0 !important;
   }
+  /* 左の列に〔指示・決定事項〕と、その下に〔事務連絡〕（0072・2026-12-09 本人指示）。右の列に日報の枠（2行ぶんの高さ） */
   .dsheet-frame-wrap {
-    display: flex;
-    align-items: flex-start;
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr);
+    grid-template-rows: auto 1fr;
+    align-items: start;
     gap: var(--sp-1);
   }
   .dsheet-frame-wrap > .dsheet-frame {
-    flex: 1 1 auto;
+    grid-column: 2;
+    grid-row: 1 / span 2;
     min-width: 0;
   }
   .dsheet-frame-wrap > .dsheet-decision-rail {
@@ -1991,7 +1998,7 @@ main:has(.dsheet-frame) {
     align-items: center;
     justify-content: center;
     width: var(--tap-min);
-    min-height: 13em;
+    min-height: 8em;
     padding: var(--sp-2) 0;
     border: 3px solid var(--dsheet-c-decision-line);
     border-radius: 6px;
@@ -2009,6 +2016,36 @@ main:has(.dsheet-frame) {
     outline: 3px solid var(--c-primary);
     outline-offset: 2px;
   }
+  .dsheet-frame-wrap > .dsheet-decision-rail {
+    grid-column: 1;
+    grid-row: 1;
+  }
+  /* 〔事務連絡〕（0072・2026-12-09 本人指示）: 〔指示・決定事項〕の下に同じ形・緑の地（本人が添えた色）・黒枠 */
+  .dsheet-frame-wrap > .dsheet-office-rail {
+    display: flex;
+    grid-column: 1;
+    grid-row: 2;
+    align-items: center;
+    justify-content: center;
+    width: var(--tap-min);
+    min-height: 5em;
+    padding: var(--sp-2) 0;
+    border: 3px solid var(--dsheet-c-office-line);
+    border-radius: 6px;
+    background: var(--dsheet-c-office-bg);
+    color: var(--dsheet-c-office-ink);
+    font-size: var(--fs-base);
+    font-weight: var(--fw-bold);
+    line-height: 1.1;
+    letter-spacing: 0.08em;
+    writing-mode: vertical-rl;
+    text-orientation: upright;
+    cursor: pointer;
+  }
+  .dsheet-frame-wrap > .dsheet-office-rail:focus-visible {
+    outline: 3px solid var(--c-primary);
+    outline-offset: 2px;
+  }
 }
 /* 黄色・黒枠の色（tokens.css に無い色なので日報の専用の変数に置く。暗い表示でも黄色の地に黒い字のまま＝目印の色を変えない。
    地と字の差 14:1 以上） */
@@ -2016,6 +2053,10 @@ main:has(.dsheet-frame) {
   --dsheet-c-decision-bg: #ffeb3b;
   --dsheet-c-decision-ink: #111111;
   --dsheet-c-decision-line: #111111;
+  /* 事務連絡の緑（0072・本人が添えた色・暗い表示でも同じ緑の地に黒い字。地と字の差 12:1 以上） */
+  --dsheet-c-office-bg: #7ceb54;
+  --dsheet-c-office-ink: #111111;
+  --dsheet-c-office-line: #111111;
 }
 .dsheet-decision-toggle,
 .dsheet-decision-keep {
@@ -2038,6 +2079,45 @@ main:has(.dsheet-frame) {
   border-color: var(--dsheet-c-decision-line);
   background: transparent;
   color: var(--dsheet-c-decision-ink);
+}
+/* 検索の結果の印の札（2026-12-09 本人指示）。地の色は窓のボタンと同じ */
+.dsheet-mark-chip {
+  display: inline-block;
+  border: 1px solid var(--c-ink);
+  border-radius: 4px;
+  padding: 0 0.4em;
+  font-size: var(--fs-base);
+  font-weight: var(--fw-bold);
+  line-height: 1.5;
+}
+.dsheet-mark-chip-decision {
+  background: var(--dsheet-c-decision-bg);
+  color: var(--dsheet-c-decision-ink);
+}
+.dsheet-mark-chip-office {
+  background: var(--dsheet-c-office-bg);
+  color: var(--dsheet-c-office-ink);
+}
+/* 事務連絡の印・窓の帯（0072）。形は指示・決定事項と同じで、色だけ緑 */
+.dsheet-office-toggle,
+.dsheet-office-off {
+  border: 2px solid var(--c-ink);
+  background: var(--c-surface);
+  color: var(--c-ink);
+}
+.dsheet-office-toggle.is-on {
+  border-color: var(--dsheet-c-office-line);
+  background: var(--dsheet-c-office-bg);
+  color: var(--dsheet-c-office-ink);
+}
+.dsheet-office-head {
+  background: var(--dsheet-c-office-bg);
+  color: var(--dsheet-c-office-ink);
+}
+.dsheet-office-head button {
+  border-color: var(--dsheet-c-office-line);
+  background: transparent;
+  color: var(--dsheet-c-office-ink);
 }
 
 /* 自由に選んだ行の色（0071・2026-12-08 本人指示）。地の色と字の色は行の style の変数（noteColor.ts の colorHexStyle）で受け、

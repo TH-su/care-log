@@ -44,3 +44,19 @@ export const DECISION_ROW_HEX = '#fff59d'
 export function noteRowHex(n: { decision?: boolean | null; color_hex?: string | null }): string | null {
   return n.decision === true ? DECISION_ROW_HEX : (n.color_hex ?? null)
 }
+
+/**
+ * 「事務連絡」の窓に出す行（0072・2026-12-09 本人指示・純関数）。印があり・取り消していない行を、期限なしで新しい順に並べる
+ * （記録日の降順 → 書いた時刻の降順 → id の降順）
+ */
+export function pickOfficeRows<T extends Pick<Note, 'id' | 'note_on' | 'office_notice'> & { created_at?: string }>(rows: readonly T[]): T[] {
+  return rows
+    .filter((n) => n.office_notice === true)
+    .sort((a, b) =>
+      a.note_on !== b.note_on
+        ? a.note_on < b.note_on ? 1 : -1
+        : (a.created_at ?? '') !== (b.created_at ?? '')
+          ? (a.created_at ?? '') < (b.created_at ?? '') ? 1 : -1
+          : b.id - a.id,
+    )
+}

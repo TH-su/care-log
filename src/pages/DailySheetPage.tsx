@@ -229,7 +229,7 @@ import { normalizeCategories, scheduleColorPatch } from '../lib/noteCategory'
 import { COLOR_HEX_CLASS, colorHexStyle } from '../lib/noteColor'
 import { noteRowHex } from '../lib/decision'
 import { plainText } from '../lib/richText'
-import { DecisionDialog, DecisionRailButton, DecisionToggle } from '../components/DecisionBoard'
+import { DecisionDialog, DecisionRailButton, DecisionToggle, OfficeRailButton, OfficeToggle } from '../components/DecisionBoard'
 import { reporterPrimary } from '../lib/reporterPick'
 // 発熱者・他症状者のバイタル欄の印（A1 平熱との差・A9 SpO2 の個別の下限）。平熱と目標は画面を開いた時に1回読んで控える
 // （個別の目標は読み込みの控えを通す＝先読みがもう一度読まない・2026-10-29）
@@ -818,6 +818,7 @@ type NotePatch = Partial<
     | 'color_hex'
     | 'decision'
     | 'decision_keep'
+    | 'office_notice'
   >
 >
 
@@ -2653,6 +2654,8 @@ export function DailySheetPage({
   const nameResidents = useMemo(() => mergeById(allResidents, residents), [allResidents, residents])
   /** 〔指示・決定事項〕の窓（0071・2026-12-08 本人指示） */
   const [decisionOpen, setDecisionOpen] = useState(false)
+  /** 〔事務連絡〕の窓（0072・2026-12-09 本人指示） */
+  const [officeOpen, setOfficeOpen] = useState(false)
 
   // ── 日ごとの取得（キャッシュ＋同時実行の上限）──────────────
   const cacheRef = useRef(new Map<string, DailyReport>())
@@ -3815,6 +3818,8 @@ export function DailySheetPage({
             枠の外に置いたボタンはスクロールしても同じ位置に残る。画面だけ（紙は今までどおり枠だけ） */}
         <div className="dsheet-frame-wrap">
         <DecisionRailButton onOpen={() => setDecisionOpen(true)} />
+        {/* その下に〔事務連絡〕（0072・2026-12-09 本人指示・緑の地） */}
+        <OfficeRailButton onOpen={() => setOfficeOpen(true)} />
         <SheetFrame className="dsheet-frame dsheet-legible sheet-frame-fit print:!max-h-none">
           {/* 器の幅は「画面幅」か「固定列の合計（SHEET_MIN_W・画面では SHEET_VIEW_MIN_W＝2026-10-31）」の広い方で決める。
               w-max（＝width: max-content）にすると器の幅が中身の最大コンテンツ幅になり、
@@ -3886,6 +3891,14 @@ export function DailySheetPage({
       <DecisionDialog
         open={decisionOpen}
         onClose={() => setDecisionOpen(false)}
+        targetLabel={(id) => (id === null ? 'スタッフへ（全体）' : noteTargetName(nameResidents.find((r) => r.id === id), id))}
+        onPickDay={goDay}
+        onJumpNote={(n) => goDecisionNote(n.note_on, n.id)}
+      />
+      <DecisionDialog
+        kind="office"
+        open={officeOpen}
+        onClose={() => setOfficeOpen(false)}
         targetLabel={(id) => (id === null ? 'スタッフへ（全体）' : noteTargetName(nameResidents.find((r) => r.id === id), id))}
         onPickDay={goDay}
         onJumpNote={(n) => goDecisionNote(n.note_on, n.id)}
@@ -4905,8 +4918,8 @@ function DaySheet({
       const rawNote = notesRef.current.find((n) => n.id === note.id) ?? note
       // 時間によるロック（2026-10-15 仕様 §2）: ロック中の欄の行は直さない（画面は読み取り専用にしてあるが、編集の途中で
       // 時刻を越えた時の確定・打ちかけがここへ来る）。打った本文は捨てずに行の一言に残す（写して書き直せる）
-      // 指示・決定事項の印と保護だけの更新はロックの後も送る（サーバーの notes_lock_guard も止めない・0071）
-      const decisionOnly = Object.keys(patch).every((k) => k === 'decision' || k === 'decision_keep')
+      // 指示・決定事項の印と保護・事務連絡の印だけの更新はロックの後も送る（サーバーの notes_lock_guard も止めない・0071・0072）
+      const decisionOnly = Object.keys(patch).every((k) => k === 'decision' || k === 'decision_keep' || k === 'office_notice')
       if (!decisionOnly && isLockedNow(rawNote.shift, rawNote.after16)) {
         const typed = typeof patch.body === 'string' && patch.body.trim() !== '' ? `（入力した内容：${patch.body.trim()}）` : ''
         setRowStatus(key, { tone: 'danger', text: `▲ ${NOTE_LOCKED_MESSAGE}${typed}` })
@@ -9641,6 +9654,14 @@ function NoteCategoryModal({
                     label={head}
                     // 印を外す時は保護も外す（後で付け直した時に、黙って期限なしの保護に戻らないように）
                     onChange={(v) => void onUpdateNote(n, v ? { decision: true } : { decision: false, ...(n.decision_keep ? { decision_keep: false } : {}) })}
+                  />
+                  {/* 「事務連絡」の印（0072・2026-12-09 本人指示）。付けた行が〔事務連絡〕の窓に印を外すまで出る */}
+                  <OfficeToggle
+                    value={n.office_notice === true}
+                    // ロックだけが理由の時は押せる（印だけの更新はロックで止めない・0072）
+                    disabled={disabled && ctx.lockOnly !== true}
+                    label={head}
+                    onChange={(v) => void onUpdateNote(n, { office_notice: v })}
                   />
                   {/* 重要度（見出しは上に置く＝狭い画面・文字200%でもボタンが窓の幅に収まる） */}
                   <div className="space-y-1">
