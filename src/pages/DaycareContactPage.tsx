@@ -125,7 +125,7 @@ const MSG_GATE_UNKNOWN =
 const MSG_MISSING = 'デイの記録はまだ使えません（サーバー側の設定待ち）。管理者に連絡してください。'
 const MSG_CONTACT_MISSING = '連絡帳のひと言はまだ使えません（サーバー側の設定待ち）。管理者に連絡してください。記録の見本の確認と印刷はできます。'
 const MSG_NOTES_UNREAD = '連絡帳のひと言を読み込めませんでした。〔最新に更新〕を押してください（読めるまで、ひと言の欄は押せません）。'
-const MSG_PAST_OFFICE = '過去の日の連絡帳のひと言は、事務所のログインでだけ書けます（現場の端末は当日だけ）。見本の確認と印刷はできます。'
+const MSG_PAST_OFFICE = '過去の日の項目ごとの記載（バイタル・食事／活動／機能訓練／行動・ご様子）は書けます。全員共通の一文・個別のひと言・看護職のひと言は、事務所のログインでだけ書けます。'
 const MSG_NO_RECORDER = '記録者が選ばれていません。上の「記録者」で選んでから保存してください。'
 const MSG_FUTURE = '未来の日には書けません。'
 const MSG_SECTIONS_MISSING = '連絡帳の項目ごとの記載はまだ使えません（サーバー側の設定待ち）。管理者に連絡してください。個別のひと言・看護職のひと言は書けます。'
@@ -469,9 +469,11 @@ export function DaycareContactPage({ staff = undefined, actorId = null }: Daycar
   // ── 書き込みの可否 ──
   const missing = data?.missing ?? false
   const gateOpen = gate !== null && gate.observed && gate.value === true
-  /** 過去の日のひと言は事務所・管理者のログインだけ（0061 の守りと同じ条件。未来の日は開かない） */
+  /** 過去の日のひと言は事務所・管理者のログインだけ（未来の日は開かない）。
+   *  項目ごとの記載の4欄は過去の日も役割を問わず書ける（2026-12-16 本人指示・サーバーは 0073）＝sectionsWritable */
   const dayWritable = day === today || (day < today && canEditPastDaycareTimes(role))
-  const notesWritable = gateOpen && !missing && data !== null && data.notesOk && day <= today && dayWritable
+  const sectionsWritable = gateOpen && !missing && data !== null && data.notesOk && day <= today
+  const notesWritable = sectionsWritable && dayWritable
 
   // ── 欄の値（保存した行・保存した値・入れかけた値） ──
   const rowOf = (key: FieldKey, d: ContactData | null = data): DaycareDayNote | DaycareContactNote | null => {
@@ -834,9 +836,9 @@ export function DaycareContactPage({ staff = undefined, actorId = null }: Daycar
 
   /** 1つの欄（全員共通の一文・個別のひと言・看護職のひと言） */
   const pageWritable = notesWritable
-  const noteField = (key: FieldKey, label: string, max: number, hint: string | null, labelledName: string | null, enabled = true) => {
-    // 項目ごとの記載の4欄は、列が無い DB（0064 未適用）では書けない（enabled=false・理由は上の帯）
-    const notesWritable = pageWritable && enabled
+  const noteField = (key: FieldKey, label: string, max: number, hint: string | null, labelledName: string | null, enabled = true, pastOpen = false) => {
+    // 項目ごとの記載の4欄は、列が無い DB（0064 未適用）では書けない（enabled=false・理由は上の帯）。過去の日も役割を問わず書ける（pastOpen）
+    const notesWritable = (pastOpen ? sectionsWritable : pageWritable) && enabled
     const value = draftOf(key)
     const count = noteLength(value)
     const busy = saving.has(key)
@@ -1067,7 +1069,7 @@ export function DaycareContactPage({ staff = undefined, actorId = null }: Daycar
                   <section className="min-w-0 space-y-3" aria-label={`${name}さんの今回（${fmtDayLabel(day)}）の分`}>
                     <h3 className="text-base font-bold text-ink">今回（{fmtDayLabel(day)}）の分</h3>
                     {CONTACT_SECTION_FIELDS.map((f) => (
-                      <div key={f}>{noteField(fieldKeyOf(id, f), CONTACT_SECTION_LABEL[f], CONTACT_SECTION_MAX, null, name, data.sectionsReady)}</div>
+                      <div key={f}>{noteField(fieldKeyOf(id, f), CONTACT_SECTION_LABEL[f], CONTACT_SECTION_MAX, null, name, data.sectionsReady, true)}</div>
                     ))}
                     {noteField(fieldKeyOf(id, 'body'), '個別のひと言', CONTACT_BODY_MAX, null, name)}
                     {sheet.abnormal

@@ -75,7 +75,7 @@ import {
   otherActivitiesOf,
 } from '../lib/daycareActivity'
 import type { ActivityAddOutcome, ActivityParticipation, DaycareActivity } from '../lib/daycareActivity'
-import { personPath, readPersonDay } from '../lib/daycarePerson'
+import { daycareAheadLimit, personPath, readDaycareDayAhead } from '../lib/daycarePerson'
 import {
   DAYCARE_BLANK_CELL_CLS,
   DAYCARE_CATEGORY_CLS,
@@ -167,7 +167,7 @@ export function DaycareActivityBulkPage({ staff = undefined, actorId = null }: D
   const [search] = useSearchParams()
   const navigate = useNavigate()
   const [today, setToday] = useState(todayIso())
-  const day = readPersonDay(search.get('day'), today)
+  const day = readDaycareDayAhead(search.get('day'), today)
   const [data, setData] = useState<BulkData | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [loading, setLoading] = useState(true)
@@ -367,7 +367,7 @@ export function DaycareActivityBulkPage({ staff = undefined, actorId = null }: D
   const targets = board === null ? [] : activityTargets(board.rows)
   const nameOf = (id: number) => residents.find((r) => r.id === id)?.name ?? `利用者ID ${id}`
   const missing = data?.activityMissing ?? false
-  const canWrite = gate !== null && gate.observed && gate.value === true && !missing && data !== null && data.activities !== null && day <= today
+  const canWrite = gate !== null && gate.observed && gate.value === true && !missing && data !== null && data.activities !== null
   const rowOf = (rid: number) => board?.rows.find((r) => r.residentId === rid)
 
   // その日のサーバーの行（`${rid}\t${label}` → 行）と、この端末の送信待ちの重ね（1人の画面の活動の欄の shown を全員分に広げたもの）
@@ -457,7 +457,9 @@ export function DaycareActivityBulkPage({ staff = undefined, actorId = null }: D
   }
 
   // 申し送りの印（2026-11-10 計画D）。入力が使えるかと理由はこの画面の旗（活動だけの旗）のまま。記録者・19時のロックは部品が見る
-  const marks = useDaycareNoteMarksDay({ day, actorId, canWrite, blockedReason: canWrite ? null : precheck(), refreshKey: reloadKey, show })
+  const MSG_NOTE_AHEAD = '先の日の申し送りは、その日になってから作ってください。'
+  // 申し送りの印は今日までだけ（先の日の活動から、まだ来ていない日の申し送りを作らない＝反証 中3）
+  const marks = useDaycareNoteMarksDay({ day, actorId, canWrite: canWrite && day <= today, blockedReason: !canWrite ? precheck() : day > today ? MSG_NOTE_AHEAD : null, refreshKey: reloadKey, show })
 
   const say = (key: string, tone: Msg['tone'], text: string, queued = false) =>
     setMsgs((cur) => new Map(cur).set(key, queued ? { tone, text, queued: true } : { tone, text }))
@@ -790,8 +792,8 @@ export function DaycareActivityBulkPage({ staff = undefined, actorId = null }: D
         </span>
         <button
           type="button"
-          onClick={() => goDay(addDays(day, 1) > today ? day : addDays(day, 1))}
-          disabled={day >= today}
+          onClick={() => goDay(addDays(day, 1) > daycareAheadLimit(today) ? day : addDays(day, 1))}
+          disabled={day >= daycareAheadLimit(today)}
           className="min-h-tap min-w-tap rounded border border-border-strong bg-surface px-3 text-lg text-ink disabled:text-ink3"
           aria-label="次の日へ"
         >

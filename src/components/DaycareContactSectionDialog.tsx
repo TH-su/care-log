@@ -6,7 +6,7 @@
 // ・保存は saveDaycareContactField（変えた欄だけを送る・rev 照合）。他の端末が先にその欄を書き換えていた時は上書きせず、
 //   連絡帳の画面と同じ文（conflictText）で今の文を見せ、入れた文は欄に残す。次の〔保存〕はその今の行を基準にする
 // ・書ける条件は連絡帳の画面とそろえる: 入力解禁は連絡帳と同じ旗（getKindInputGate('daycare')・この画面の旗とは別に取る）／
-//   記録者が無い時は保存しない／未来の日は書けない／過去の日は事務所・管理者のログインだけ（canEditPastDaycareTimes）／
+//   記録者が無い時は保存しない／未来の日は書けない／過去の日は役割を問わず書ける（2026-12-16 本人指示・サーバーも 0073）／
 //   4欄の列が無い DB（0064 未適用）は書けない。止める時は隠さずに押せなくして理由の文
 // ・保存していない文があるまま閉じる時は確かめる。開いている間は離れる前の確かめ（registerUnsaved）を効かせる
 // ・端末に何も残さない（localStorage を使わない）。氏名・記録を console に出さない。押す所は 44px 以上・画面の文字は 15px 以上
@@ -15,17 +15,12 @@ import {
   DbError,
   FORBIDDEN_REASON,
   OUTDATED_REASON,
-  cachedMyRole,
   contactSectionsReady,
-  fetchMyRole,
   fetchVoiceInputSettings,
   getKindInputGate,
   kindBlockedMessage,
   saveDaycareContactField,
-  subscribeMyRole,
 } from '../lib/db'
-import type { MyRole } from '../lib/db'
-import { canEditPastDaycareTimes } from '../lib/daycare'
 import {
   CONTACT_SECTION_LABEL,
   CONTACT_SECTION_MAX,
@@ -48,7 +43,6 @@ import { MSG_CONTACT_ENTRY_SECTIONS } from '../hooks/useDaycareContactNotes'
 const MSG_LOADING = '連絡帳を読み込んでいます…'
 const MSG_READ_FAILED = '連絡帳を読み込めませんでした。通信状態を確認して、〔もう一度読む〕を押してください（読めるまで保存できません）。'
 const MSG_GATE_UNKNOWN = 'デイの記録を使える期間かどうかを確認できませんでした（通信エラー）。電波状態を確認して、もう一度開いてください。'
-const MSG_PAST_OFFICE = '過去の日の連絡帳は、事務所のログインでだけ書けます（現場の端末は当日だけ）。'
 const MSG_NO_RECORDER = '記録者が選ばれていません。上の「記録者」で選んでから保存してください。'
 const MSG_FUTURE = '未来の日には書けません。'
 const MSG_OFFLINE = '保存できませんでした。通信状態を確認して、もう一度押してください。'
@@ -97,7 +91,6 @@ function SectionDialogBody({ residentId, name, day, today, fields, actorId, cont
   const [saving, setSaving] = useState(false)
   const [askClose, setAskClose] = useState(false)
   const [gate, setGate] = useState<{ value: boolean; observed: boolean; forbidden?: true; outdated?: true } | null>(null)
-  const [role, setRole] = useState<MyRole | null | undefined>(cachedMyRole())
   const [readTick, setReadTick] = useState(0)
   const firstRef = useRef<HTMLTextAreaElement>(null)
   const backRef = useRef<HTMLButtonElement>(null)
@@ -127,16 +120,8 @@ function SectionDialogBody({ residentId, name, day, today, fields, actorId, cont
     getKindInputGate('daycare')
       .then((g) => alive && setGate(g))
       .catch(() => alive && setGate({ value: false, observed: false }))
-    const ask = () => {
-      void fetchMyRole().then((r) => {
-        if (alive) setRole(r)
-      })
-    }
-    ask()
-    const off = subscribeMyRole(ask)
     return () => {
       alive = false
-      off()
     }
   }, [])
 
@@ -158,9 +143,7 @@ function SectionDialogBody({ residentId, name, day, today, fields, actorId, cont
   const blocked: string | null =
     day > today
       ? MSG_FUTURE
-      : day < today && !canEditPastDaycareTimes(role)
-        ? MSG_PAST_OFFICE
-        : !contactSectionsReady()
+      : !contactSectionsReady()
           ? MSG_CONTACT_ENTRY_SECTIONS
           : gate === null
             ? null

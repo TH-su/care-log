@@ -186,6 +186,24 @@ export function readPersonDay(raw: string | null, today: string): string {
   return raw > today ? today : raw
 }
 
+/** 活動を先の日にも入れられる日数（2026-12-16 本人指示「活動は未来の日でも可能」・日数は仮置き） */
+export const DAYCARE_AHEAD_DAYS = 31
+
+/** 先の日まで開ける画面（活動一括・1人の画面）の日付の読み方。先は今日から DAYCARE_AHEAD_DAYS 日まで、それより先・読めない値は今日 */
+export function readDaycareDayAhead(raw: string | null, today: string): string {
+  if (raw === null || !/^\d{4}-\d{2}-\d{2}$/.test(raw)) return today
+  const d = new Date(`${raw}T00:00:00Z`)
+  if (Number.isNaN(d.getTime()) || d.toISOString().slice(0, 10) !== raw) return today
+  return raw > daycareAheadLimit(today) ? today : raw
+}
+
+/** 先の日の上限（今日＋DAYCARE_AHEAD_DAYS） */
+export function daycareAheadLimit(today: string): string {
+  const d = new Date(`${today}T00:00:00Z`)
+  d.setUTCDate(d.getUTCDate() + DAYCARE_AHEAD_DAYS)
+  return d.toISOString().slice(0, 10)
+}
+
 /**
  * 送信待ちの水分の消し込み。held.base＝前に見たサーバーの合計（画面から外した行を除く）、held.ml＝まだ載っていない量、
  * now＝取り直したサーバーの合計（同じく外した行を除く）。増えた分だけ「載った」と見て減らし、残りが無ければ null。

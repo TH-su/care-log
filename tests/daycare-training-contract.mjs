@@ -149,14 +149,14 @@ export const TRAINING_CASES = [
   },
   {
     id: 'T6',
-    name: '過去の日の守り（実施記録・配置）: 現場は昨日を足せず直せない（42501・daycare_training_past_office_only）。事務所は通る。未来の日の実施記録は誰も書けない（22023）',
+    name: '過去の日（実施記録・配置）: 現場も昨日を足せて直せる（2026-12-16 本人指示・0073）。事務所も通る。未来の日の実施記録は誰も書けない（22023）',
     async run(h) {
       const today = await dayOf(h, 0)
       const yday = await dayOf(h, -1)
       const tmr = await dayOf(h, 1)
       const fieldToday = await addSession(h, { day: today, ck: 't6-1' }, { appRole: 'field' })
       const fieldYday = await addSession(h, { day: yday, resident: 2, ck: 't6-2' }, { appRole: 'field' })
-      const officeYday = await addSession(h, { day: yday, resident: 2, ck: 't6-3' }, { appRole: 'office' })
+      const officeYday = await addSession(h, { day: yday, resident: 3, ck: 't6-3' }, { appRole: 'office' })
       const fieldEdit = await h.as({ appRole: 'field' }, (q) =>
         q(`update public.daycare_training_sessions set program = '歩行の練習' where id = $1 returning id`, [officeYday[0].id]),
       )
@@ -165,7 +165,7 @@ export const TRAINING_CASES = [
       )
       const officeFuture = await addSession(h, { day: tmr, resident: 3, ck: 't6-4' }, { appRole: 'office' })
       const staffYday = await addStaffing(h, { day: yday, ck: 't6-5' }, { appRole: 'field' })
-      const staffYdayOffice = await addStaffing(h, { day: yday, ck: 't6-6' }, { appRole: 'office' })
+      const staffYdayOffice = await addStaffing(h, { day: yday, staff: 2, ck: 't6-6' }, { appRole: 'office' })
       return {
         fieldToday: res(fieldToday),
         fieldYday: res(fieldYday),
@@ -179,12 +179,12 @@ export const TRAINING_CASES = [
     },
     expect: {
       fieldToday: 'ok',
-      fieldYday: '42501',
+      fieldYday: 'ok',
       officeYday: 'ok',
-      fieldEdit: '42501',
+      fieldEdit: 'ok',
       officeEdit: 'ok',
       officeFuture: '22023',
-      staffYday: '42501',
+      staffYday: 'ok',
       staffYdayOffice: 'ok',
     },
   },

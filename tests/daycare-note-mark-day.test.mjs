@@ -511,7 +511,8 @@ if (M === null) {
       }
       const act = code('../src/pages/DaycareActivityBulkPage.tsx')
       assert.match(act, /const dayText = readable \? activityDayMarkText\(activitiesOf\(data\.activities \?\? \[\], rid, day\)\.map\(\(a\) => activityText\(a\)\)\) : null/)
-      assert.match(act, /blockedReason: canWrite \? null : precheck\(\)/)
+      // 2026-12-16: 活動一括は先の日も書けるが、申し送りの印は今日まで（理由の文つき）
+      assert.match(act, /blockedReason: !canWrite \? precheck\(\) : day > today \? MSG_NOTE_AHEAD : null/)
       const tr = code('../src/pages/DaycareTrainingPage.tsx')
       assert.match(tr, /const markRec: MarkRecord \| null = marks\.liveRecord\(rid, 'training'\) \?\? \(s !== null \? \{ kind: 'training', id: s\.id \} : null\)/)
       assert.match(tr, /const markText = s !== null \? trainingMarkText\(sessionText\(s\)\) : null/)
