@@ -727,11 +727,10 @@ if (A === null) {
     i2('活動一括の申し送りの印は今日までだけ', () => {
       assert2.match(rd('../src/pages/DaycareActivityBulkPage.tsx'), /useDaycareNoteMarksDay\(\{ day, actorId, canWrite: canWrite && day <= today,/)
     })
-    i2('連絡帳の画面の項目ごとの4欄は過去の日も役割を問わず開く（ひと言は事務所のまま）', () => {
+    i2('連絡帳の画面の過去の日は事務所のログインだけ（2026-12-16「再度事務所に絞って」・4欄もひと言と同じ）', () => {
       const p = rd('../src/pages/DaycareContactPage.tsx')
-      assert2.match(p, /const sectionsWritable = gateOpen && !missing && data !== null && data\.notesOk && day <= today\n/)
-      assert2.match(p, /CONTACT_SECTION_MAX, null, name, data\.sectionsReady, true\)/)
-      assert2.match(p, /const notesWritable = sectionsWritable && dayWritable/)
+      assert2.doesNotMatch(p, /sectionsWritable|pastOpen/)
+      assert2.match(p, /const notesWritable = gateOpen && !missing && data !== null && data\.notesOk && day <= today && dayWritable/)
     })
   })
 }

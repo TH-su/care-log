@@ -317,7 +317,7 @@ describe('静的検査（段階3a の規律）', () => {
     assert.match(so, /daycare_staffing: 'デイの配置'/)
     assert.match(code('../src/lib/historyView.ts'), /daycare_training_sessions: 'デイの機能訓練'/)
   })
-  it('機能訓練の画面: 書き込みは決まった関数だけ・機能訓練だけの旗・端末に残さない・記録がある方に〔完了〕を出さない・過去の日も現場で書ける（2026-12-16 本人指示）', () => {
+  it('機能訓練の画面: 書き込みは決まった関数だけ・機能訓練だけの旗・端末に残さない・記録がある方に〔完了〕を出さない・過去の日は現場で書かない', () => {
     const p = code('../src/pages/DaycareTrainingPage.tsx')
     const writes = p.match(/\b(save\w+|insert\w+|update\w+|delete\w+|softDelete\w+|upsert\w+)\(/g) ?? []
     assert.deepEqual(
@@ -326,9 +326,8 @@ describe('静的検査（段階3a の規律）', () => {
     )
     assert.match(p, /getKindInputGate\('daycare_training'\)/)
     assert.doesNotMatch(p, /localStorage|sessionStorage|indexedDB/)
-    // 2026-12-16 本人指示: 過去の日も役割を問わず書ける（サーバーも 0073）。未来の日は今までどおり書けない
-    assert.doesNotMatch(p, /pastLocked|canEditPastDaycareTimes|MSG_PAST\b/)
-    assert.match(p, /data\.staffing !== null && day <= today\n/)
+    // 2026-12-16 本人指示で一度開けたが、同じ日に「再度事務所に絞って」で戻した（0074）
+    assert.match(p, /const pastLocked = day < today && !canEditPastDaycareTimes\(role\)/)
     assert.match(p, /\{s !== null \? \(\s*<button[^>]*onClick=\{\(\) => openRow\(s\)\}/)
     // 小窓の入力は直前の値から足す（続けて押した時に前の変更を古い値で上書きしない＝試験用 Supabase の E3 で見つけた）
     assert.match(p, /const setInput = \(patch: Partial<TrainingInput>\) => setEditor\(\(cur\) => \(cur === null \? cur : \{ \.\.\.cur, input: \{ \.\.\.cur\.input, \.\.\.patch \} \}\)\)/)
