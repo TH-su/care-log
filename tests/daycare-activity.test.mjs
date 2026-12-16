@@ -710,3 +710,28 @@ if (A === null) {
     })
   })
 }
+
+// 2026-12-16 本人指示（活動は先の日も書ける）の反証 高1: 保存の関数が先の日で止めない・申し送りの印は今日まで・連絡帳の4欄は過去の日も開く
+{
+  const { readFileSync } = await import('node:fs')
+  const { describe: d2, it: i2 } = await import('node:test')
+  const assert2 = (await import('node:assert/strict')).default
+  const rd = (f) => readFileSync(new URL(f, import.meta.url), 'utf8')
+  d2('活動の先の日（2026-12-16）', () => {
+    i2('insertDaycareActivity は今日から31日先まで通し、それより先だけ止める', () => {
+      const db = rd('../src/lib/db.ts')
+      const f = db.slice(db.indexOf('export async function insertDaycareActivity'), db.indexOf('export async function insertDaycareActivity') + 1200)
+      assert2.match(f, /if \(a\.day > daycareAheadLimit\(localToday\(\)\)\) throw new DbError\('server', DAYCARE_MSG\.future\)/)
+      assert2.doesNotMatch(f, /a\.day > localToday\(\)/)
+    })
+    i2('活動一括の申し送りの印は今日までだけ', () => {
+      assert2.match(rd('../src/pages/DaycareActivityBulkPage.tsx'), /useDaycareNoteMarksDay\(\{ day, actorId, canWrite: canWrite && day <= today,/)
+    })
+    i2('連絡帳の画面の項目ごとの4欄は過去の日も役割を問わず開く（ひと言は事務所のまま）', () => {
+      const p = rd('../src/pages/DaycareContactPage.tsx')
+      assert2.match(p, /const sectionsWritable = gateOpen && !missing && data !== null && data\.notesOk && day <= today\n/)
+      assert2.match(p, /CONTACT_SECTION_MAX, null, name, data\.sectionsReady, true\)/)
+      assert2.match(p, /const notesWritable = sectionsWritable && dayWritable/)
+    })
+  })
+}

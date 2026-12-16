@@ -457,7 +457,9 @@ export function DaycareActivityBulkPage({ staff = undefined, actorId = null }: D
   }
 
   // 申し送りの印（2026-11-10 計画D）。入力が使えるかと理由はこの画面の旗（活動だけの旗）のまま。記録者・19時のロックは部品が見る
-  const marks = useDaycareNoteMarksDay({ day, actorId, canWrite, blockedReason: canWrite ? null : precheck(), refreshKey: reloadKey, show })
+  const MSG_NOTE_AHEAD = '先の日の申し送りは、その日になってから作ってください。'
+  // 申し送りの印は今日までだけ（先の日の活動から、まだ来ていない日の申し送りを作らない＝反証 中3）
+  const marks = useDaycareNoteMarksDay({ day, actorId, canWrite: canWrite && day <= today, blockedReason: !canWrite ? precheck() : day > today ? MSG_NOTE_AHEAD : null, refreshKey: reloadKey, show })
 
   const say = (key: string, tone: Msg['tone'], text: string, queued = false) =>
     setMsgs((cur) => new Map(cur).set(key, queued ? { tone, text, queued: true } : { tone, text }))

@@ -310,6 +310,8 @@ if (C === null) {
       // 2026-12-16 本人指示: 到着を押していない方も既定で選ぶ（休み・到着前の入院中は外す）
       assert.deepEqual([...C.defaultPicked(rows)].sort(), [1, 2, 4])
       assert.deepEqual([...C.defaultPicked([{ residentId: 5, state: 'planned', hospitalized: true }, { residentId: 6, state: 'present', hospitalized: true }])], [6])
+      // 予定外で到着を押して〔元に戻す〕した方（予定なし・到着なし）は選ばない（反証 低4）
+      assert.deepEqual([...C.defaultPicked([{ residentId: 7, state: 'planned', planned: false }, { residentId: 8, state: 'planned', planned: true }])], [8])
       assert.equal(C.contactPath(DAY, DAY), '/record/daycare/contact')
       assert.equal(C.contactPath('2026-11-08', DAY), '/record/daycare/contact?day=2026-11-08')
       assert.equal(C.contactNoteOf([{ id: 1, resident_id: 2, day: DAY, body: 'x', nurse_note: null, printed_at: null, rev: 1 }], 2, DAY)?.id, 1)
@@ -393,7 +395,9 @@ describe('連絡帳の画面・紙（静的検査）', () => {
   it('入力解禁は input_enabled_daycare（getKindInputGate(\'daycare\')）。封鎖中は隠さずに押せなくして理由文（見本と印刷は使える）', () => {
     assert.match(page, /getKindInputGate\('daycare'\)/)
     assert.doesNotMatch(page, /getKindInputGate\('(bath|daycare_activity|daycare_training)'\)/)
-    assert.match(page, /const notesWritable = gateOpen && !missing && data !== null && data\.notesOk && day <= today/)
+    // 2026-12-16: 4欄は sectionsWritable（過去の日も役割を問わず）・ひと言は notesWritable（過去の日は事務所）
+    assert.match(page, /const sectionsWritable = gateOpen && !missing && data !== null && data\.notesOk && day <= today/)
+    assert.match(page, /const notesWritable = sectionsWritable && dayWritable/)
     assert.match(page, /disabled=\{!notesWritable \|\| busy\}/)
     assert.match(page, /disabled=\{!notesWritable \|\| busy \|\| !dirty\}/)
     assert.match(page, /kindBlockedMessage\('daycare'\)\}。見本の確認と印刷はできます。/)
@@ -526,9 +530,10 @@ describe('移行 0061_daycare_contact.sql（静的検査）', () => {
     assert.match(m, /not pg_catalog\.has_function_privilege\('authenticated', 'public\.daycare_contact_day_guard\(\)', 'execute'\)/)
     // 画面も同じ条件で欄を押せなくする（理由の文つき）・db.ts は守りの誤りを別の案内にする
     assert.match(page2, /const dayWritable = day === today \|\| \(day < today && canEditPastDaycareTimes\(role\)\)/)
-    assert.match(page2, /const notesWritable = gateOpen && !missing && data !== null && data\.notesOk && day <= today && dayWritable/)
+    assert.match(page2, /const notesWritable = sectionsWritable && dayWritable/)
     assert.match(page2, /\{day < today && !dayWritable \? \(/)
-    assert.match(read('../src/pages/DaycareContactPage.tsx'), /const MSG_PAST_OFFICE = '過去の日の連絡帳のひと言は、事務所のログインでだけ書けます（現場の端末は当日だけ）。/)
+    // 2026-12-16: 4欄は過去の日も書ける・ひと言の3つは事務所のまま（文も合わせた）
+    assert.match(read('../src/pages/DaycareContactPage.tsx'), /const MSG_PAST_OFFICE = '過去の日の項目ごとの記載（バイタル・食事／活動／機能訓練／行動・ご様子）は書けます。全員共通の一文・個別のひと言・看護職のひと言は、事務所のログインでだけ書けます。'/)
     const db = code('../src/lib/db.ts')
     assert.match(db, /e\.code === '42501' && typeof e\.message === 'string' && e\.message\.startsWith\('daycare_contact_past_office_only:'\)/)
     assert.match(db, /if \(isContactPastOfficeOnly\(res\)\) return new DbError\('server', CONTACT_MSG\.pastOffice\)/)
@@ -1046,7 +1051,7 @@ describe('項目ごとの記載・各画面との連動（静的検査・2026-11
     assert.match(staff, /<table className="dcc-items">\s*<tbody>\s*\{sheet\.sections\.map\(\(it\) => \(\s*<tr key=\{it\.label\}>\s*<th scope="row">\{it\.label\}<\/th>\s*<td>\{it\.value\}<\/td>/)
   })
   it('連絡帳の画面: 4欄の入力・知らない欄は送らない・印刷の前の確かめに4欄・離れる前の確かめ', () => {
-    assert.match(page, /CONTACT_SECTION_FIELDS\.map\(\(f\) => \(\s*<div key=\{f\}>\{noteField\(fieldKeyOf\(id, f\), CONTACT_SECTION_LABEL\[f\], CONTACT_SECTION_MAX, null, name, data\.sectionsReady\)\}<\/div>/)
+    assert.match(page, /CONTACT_SECTION_FIELDS\.map\(\(f\) => \(\s*<div key=\{f\}>\{noteField\(fieldKeyOf\(id, f\), CONTACT_SECTION_LABEL\[f\], CONTACT_SECTION_MAX, null, name, data\.sectionsReady, true\)\}<\/div>/)
     assert.match(page, /const field = fieldOfKey\(key\)\s*if \(field === null \|\| !Number\.isSafeInteger\(residentId\)\) return/)
     assert.match(page, /CONTACT_SECTION_FIELDS\.some\(\(f\) => isDirty\(fieldKeyOf\(id, f\)\)\)/)
     assert.match(page, /useEffect\(\(\) => registerUnsaved\(\(\) => unsavedRef\.current\), \[\]\)/)

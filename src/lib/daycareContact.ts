@@ -711,8 +711,13 @@ export function prevAttendedDays(rows: readonly ArrivalLike[], residentIds: read
 }
 
 /** 印刷する方の既定（休み・到着前の入院中を除く全員＝contactAttended・2026-12-16 本人指示。それまでは在席・帰宅だけ） */
-export function defaultPicked(rows: readonly { residentId: number; state: AttendanceState; hospitalized?: boolean }[]): Set<number> {
-  return new Set(rows.filter((r) => contactAttended(r.state, r.hospitalized === true)).map((r) => r.residentId))
+// 予定の無い方（予定外で到着を押して〔元に戻す〕した方）は、到着が無ければ選ばない（反証 低4・一括の画面の daycareBulkRows と同じ）
+export function defaultPicked(rows: readonly { residentId: number; state: AttendanceState; hospitalized?: boolean; planned?: boolean }[]): Set<number> {
+  return new Set(
+    rows
+      .filter((r) => contactAttended(r.state, r.hospitalized === true) && !(r.state === 'planned' && r.planned === false))
+      .map((r) => r.residentId),
+  )
 }
 
 /** 連絡帳の画面のルート（業務日は ?day= で持つ。今日は付けない） */

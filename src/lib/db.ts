@@ -100,6 +100,7 @@ import { normalizeMedSlots, validateMedAdminInput } from './med'
 import { DAYCARE_VITAL_FIELDS, absentBathAction, daycareArrivalKeys, hmOf, isAutoOnlyAttendance, isDaycareVitalKey, validateAttendance } from './daycare'
 import type { DaycareVitalField, KeyedVital } from './daycare'
 import type { DaycareVitalUnmeasured } from './daycareProgress'
+import { daycareAheadLimit } from './daycarePerson'
 import { activityLabelError, normalizeActivityLabel, participationOf } from './daycareActivity'
 import type { ActivityParticipation, DaycareActivity } from './daycareActivity'
 import {
@@ -8837,7 +8838,8 @@ export async function insertDaycareActivity(a: {
   const why = activityLabelError(label)
   if (why !== null) throw new DbError('server', why)
   assertDay(a.day)
-  if (a.day > localToday()) throw new DbError('server', DAYCARE_MSG.future)
+  // 活動は先の日も書ける（2026-12-16 本人指示）。画面と同じく今日から DAYCARE_AHEAD_DAYS 日先まで
+  if (a.day > daycareAheadLimit(localToday())) throw new DbError('server', DAYCARE_MSG.future)
   const participation = a.participation ?? 'full'
   await writeGate('daycare_activity_log')
   const note = a.note === undefined || a.note === null || a.note.trim() === '' ? null : a.note
