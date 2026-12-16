@@ -61,7 +61,7 @@ import { useDaycareNoteMarksDay } from '../components/DaycareNoteMarkDay'
 import { trainingMarkText } from '../lib/daycareNoteMark'
 import type { MarkRecord } from '../lib/daycareNoteMark'
 import { writeDaycareHandoffFor } from '../lib/daycareHandoff'
-import { buildDaycareBoard } from '../lib/daycare'
+import { buildDaycareBoard, canEditPastDaycareTimes } from '../lib/daycare'
 import {
   STAFFING_ROLES,
   STAFFING_ROLE_LABEL,
@@ -103,6 +103,7 @@ const MSG_NO_RECORDER = '記録者が選ばれていません。上の「記録�
 const MSG_GATE_UNKNOWN =
   'デイの機能訓練の記録を使える期間かどうかを確認できませんでした（通信エラー）。電波状態を確認して、再試行してください。記録の閲覧はこのままできます。'
 const MSG_MISSING = 'デイの機能訓練の記録はまだ使えません（サーバー側の設定待ち）。管理者に連絡してください。'
+const MSG_PAST = '過去の日の機能訓練の記録と配置は、事務所のログインでだけ入力・修正できます（現場の端末は見るだけです）。'
 const MSG_QUEUED = '電波が届かないため、この端末に保存しました（電波が戻ると自動で送信します）。'
 const MSG_NOT_PERSISTED =
   '送信できませんでした。この端末にも保存できていません（保存領域の空きが不足している可能性があります）。この画面を閉じずに、電波が戻ってからもう一度押してください。'
@@ -359,9 +360,9 @@ export function DaycareTrainingPage({ staff = undefined, actorId = null }: Dayca
   const nameOf = (id: number) => residents.find((r) => r.id === id)?.name ?? `利用者ID ${id}`
   const staffName = (id: number | null) => (id === null ? '' : ((staff ?? []).find((s) => s.id === id)?.name ?? `職員ID ${id}`))
   const missing = data?.missing ?? false
-  // 過去の日も役割を問わず入力・修正できる（2026-12-16 本人指示・サーバーも 0073）。未来の日は今までどおり書けない
+  const pastLocked = day < today && !canEditPastDaycareTimes(role)
   const gateOk = gate !== null && gate.observed && gate.value === true
-  const canWrite = gateOk && !missing && data !== null && data.sessions !== null && data.staffing !== null && day <= today
+  const canWrite = gateOk && !missing && data !== null && data.sessions !== null && data.staffing !== null && day <= today && !pastLocked
   const sessions = data?.sessions ?? []
   const pending = pendingTrainingOps()
   // 送信待ちの配置の追加（止まっていない分）も、時間帯ごと配置として数える（圏外で入れた指導員で〔完了〕できるように・反証 軽4。
@@ -393,6 +394,7 @@ export function DaycareTrainingPage({ staff = undefined, actorId = null }: Dayca
 
   const precheck = (): string | null => {
     if (missing) return MSG_MISSING
+    if (pastLocked) return MSG_PAST
     if (!canWrite) {
       return gate?.forbidden
         ? FORBIDDEN_REASON
@@ -431,7 +433,8 @@ export function DaycareTrainingPage({ staff = undefined, actorId = null }: Dayca
     refreshKey: reloadKey,
     show,
   })
-  const errText = (e: unknown, _d: string) => {
+  const errText = (e: unknown, d: string) => {
+    if (e instanceof DbError && e.kind === 'forbidden' && d < todayIso()) return MSG_PAST
     if (e instanceof DbError) return e.message
     return '保存できませんでした。通信状態を確認して、もう一度お試しください。'
   }
@@ -793,6 +796,11 @@ export function DaycareTrainingPage({ staff = undefined, actorId = null }: Dayca
               : gate.observed
                 ? `${kindBlockedMessage('daycare_training')}。記録の閲覧はできます。`
                 : MSG_GATE_UNKNOWN}
+        </p>
+      ) : pastLocked ? (
+        <p role="status" className="rounded-lg border border-warn bg-warn-bg px-3 py-1.5 text-base text-ink">
+          <span aria-hidden="true">ⓘ </span>
+          {MSG_PAST}
         </p>
       ) : null}
     </div>
