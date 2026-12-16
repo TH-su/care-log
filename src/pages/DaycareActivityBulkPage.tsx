@@ -8,9 +8,10 @@
 // ・枠を押すたびに 無し → 参加 → 一部 → 見学 → 不参加 → 消す（nextParticipation）。消した時は確かめを挟まず、トーストの〔元に戻す〕で
 //   消す前の度合いに戻す（取り消しが送信待ちの時も出す。db.ts が取り消しの後に送る＝activityDeletePending）。
 //   トーストが出ている間に続けて消した分は、1つのトーストでまとめて戻す（2件目を消しても1件目を戻せる＝反証 中1）
-// ・まだ来ていない方（予定のまま）の枠を押した時は「まだ到着していません。記録しますか」を挟む（その方・その日につき、この画面を開いている間に1回）
-// ・列の見出しを押すと、来た方（在席・帰宅）のうち、その項目の記録の無い方にまとめて「参加」で入れる（columnFillTargets・確かめの小窓つき）。
-//   まだ来ていない方・もう記録がある方は変えない（親の検収 中2 の決まりを引き継ぐ）
+// ・到着の記録の有無で入力を止めない・確かめも挟まない（2026-12-16 本人指示: 休みの方は今日の画面で休みにするので、それ以外の方は
+//   来ている前提。後から書き足す・直すこともあるため、いつでも入れられるようにする。それまでの「まだ到着していません。記録しますか」は外した）
+// ・列の見出しを押すと、表に出ている方（休み・入院中を除く）のうち、その項目の記録の無い方にまとめて「参加」で入れる（columnFillTargets・確かめの小窓つき）。
+//   もう記録がある方は変えない
 // ・送信待ちの重ね方・合流・食い違い・知らせの文は1人の画面の活動の欄（DaycareActivitySection）と同じ。送信待ちの追加・修正・
 //   取り消しの枠は届くまで押せない。保存中の枠も押せない（前の保存の結果＝新しい rev の行の上に次を送る）
 // ・保存は1人ずつ insertDaycareActivity・updateDaycareActivity・softDeleteDaycareActivity（2台で同じレクを入れても、同じ度合いなら
@@ -63,7 +64,6 @@ import {
   ACTIVITY_LABEL_MAX,
   ACTIVITY_PARTICIPATION_LABEL,
   DAYCARE_ACTIVITY_CHIPS,
-  activityDefaultChecked,
   activityLabelError,
   activityTargets,
   activitiesOf,
@@ -182,14 +182,10 @@ export function DaycareActivityBulkPage({ staff = undefined, actorId = null }: D
   const [msgs, setMsgs] = useState<Map<string, Msg>>(new Map())
   /** 列の見出しの確かめの小窓（入れる項目） */
   const [fillAsk, setFillAsk] = useState<string | null>(null)
-  /** まだ来ていない方の確かめの小窓（label=null は〔＋〕から） */
-  const [lateAsk, setLateAsk] = useState<{ rid: number; day: string; label: string | null } | null>(null)
   /** ほかの活動を入れる小窓（rid=null は「その他」の見出しから＝まとめて入れる） */
   const [otherAsk, setOtherAsk] = useState<{ rid: number | null; day: string } | null>(null)
   const [otherText, setOtherText] = useState('')
   const otherInput = useRef<HTMLInputElement>(null)
-  /** まだ来ていない方で、この画面を開いている間に記録を確かめた方（`${day}:${rid}`。画面のメモリだけ） */
-  const lateOk = useRef<Set<string>>(new Set())
   /** 〔元に戻す〕のまとまり（トーストが出ている間に続けて消した分。2件目を消しても1件目を戻せるように＝反証 中1） */
   const undoBatch = useRef<{ at: number; items: UndoItem[] }>({ at: 0, items: [] })
   const { toast, show } = useToast()
@@ -283,7 +279,6 @@ export function DaycareActivityBulkPage({ staff = undefined, actorId = null }: D
     setResult(null)
     setMsgs(new Map())
     setFillAsk(null)
-    setLateAsk(null)
     setOtherAsk(null)
     void load(day, false)
   }, [day, reloadKey, load])
@@ -669,19 +664,12 @@ export function DaycareActivityBulkPage({ staff = undefined, actorId = null }: D
     }
   }
 
-  /** まだ来ていない方（予定のまま）か、この画面を開いている間に確かめた方か */
-  const arrivalOk = (rid: number, d: string) => activityDefaultChecked(rowOf(rid)) || lateOk.current.has(`${d}:${rid}`)
-
   /** 枠を押した: 無し → 参加 → 一部 → 見学 → 不参加 → 消す（送り先は押した時の人・日・項目に固定） */
   const cycle = async (rid: number, label: string) => {
     const d = day
     const why = precheck()
     if (why !== null) {
       say(`${rid}:${d}`, 'warn', why)
-      return
-    }
-    if (!arrivalOk(rid, d)) {
-      setLateAsk({ rid, day: d, label })
       return
     }
     const cell = cellOf(rid, label)
@@ -700,15 +688,11 @@ export function DaycareActivityBulkPage({ staff = undefined, actorId = null }: D
     setOtherText('')
     setOtherAsk({ rid, day })
   }
-  /** 〔＋〕: 書けない時は理由を出す。まだ来ていない方は先に確かめる */
+  /** 〔＋〕: 書けない時は理由を出す（到着の有無では止めない） */
   const plusFor = (rid: number) => {
     const why = precheck()
     if (why !== null) {
       say(`${rid}:${day}`, 'warn', why)
-      return
-    }
-    if (!arrivalOk(rid, day)) {
-      setLateAsk({ rid, day, label: null })
       return
     }
     openOther(rid)
@@ -724,7 +708,7 @@ export function DaycareActivityBulkPage({ staff = undefined, actorId = null }: D
     openOther(null)
   }
 
-  /** 列の見出しを押した: 相手（来た方で記録の無い方）がいれば確かめの小窓を出す */
+  /** 列の見出しを押した: 相手（休み・到着前の入院中を除く、記録の無い方）がいれば確かめの小窓を出す */
   const askFill = (l: string) => {
     const why = precheck()
     if (why !== null) {
@@ -937,7 +921,7 @@ export function DaycareActivityBulkPage({ staff = undefined, actorId = null }: D
           {readable && targets.length > 0 ? <DaycareUnfilledCount counts={unfilled} /> : null}
         </div>
         <p className="text-sm leading-snug text-ink2">
-          枠を押すたびに「参加 → 一部 → 見学 → 不参加 → 消す」と変わります（消した時は画面の下に出る〔元に戻す〕で戻せます）。列の見出しを押すと、来た方のうち記録の無い方にまとめて「参加」で入れます（まだ来ていない方・もう記録がある方は変えません）。
+          枠を押すたびに「参加 → 一部 → 見学 → 不参加 → 消す」と変わります（消した時は画面の下に出る〔元に戻す〕で戻せます）。列の見出しを押すと、記録の無い方にまとめて「参加」で入れます（休みの方は表に出ません・もう記録がある方は変えません）。到着を押す前でも入れられます。
         </p>
         {data.activities === null && !missing ? (
           <div role="alert" className="space-y-2 rounded border border-danger bg-danger-bg p-2 text-base text-ink">
@@ -989,7 +973,7 @@ export function DaycareActivityBulkPage({ staff = undefined, actorId = null }: D
                     <th scope="col" className="sticky left-0 top-0 z-30 bg-surface2 px-2 py-2 text-sm font-bold text-ink2">
                       <span className="dc-vital-name block">氏名</span>
                     </th>
-                    {/* 列の見出しはボタン: 来た方のうち記録の無い方にまとめて「参加」（確かめの小窓つき）。
+                    {/* 列の見出しはボタン: 記録の無い方（到着の前の方も入る）にまとめて「参加」（確かめの小窓つき）。
                         2026-11-09 計画B3: 見出しの帯は分類の色（活動＝コーラル＝tokens.css の --c-cat-activity*）。氏名の列は今の灰のまま */}
                     {DAYCARE_ACTIVITY_CHIPS.map((c) => (
                       <th key={c} scope="col" className={`sticky top-0 z-20 ${DAYCARE_CATEGORY_CLS.activity.band} px-1 py-1`}>
@@ -997,7 +981,7 @@ export function DaycareActivityBulkPage({ staff = undefined, actorId = null }: D
                           type="button"
                           disabled={!canWrite || running}
                           onClick={() => askFill(c)}
-                          aria-label={`「${c}」を、来た方のうち記録の無い方にまとめて「参加」で入れる`}
+                          aria-label={`「${c}」を、記録の無い方にまとめて「参加」で入れる`}
                           className="min-h-tap w-full min-w-tap rounded border border-border-strong bg-surface px-2 text-base font-bold text-ink disabled:text-ink3"
                         >
                           {c}
@@ -1009,7 +993,7 @@ export function DaycareActivityBulkPage({ staff = undefined, actorId = null }: D
                         type="button"
                         disabled={!canWrite || running}
                         onClick={askOther}
-                        aria-label="その他：ほかの活動を、来た方のうち記録の無い方にまとめて「参加」で入れる（項目を入れてから確かめます）"
+                        aria-label="その他：ほかの活動を、記録の無い方にまとめて「参加」で入れる（項目を入れてから確かめます）"
                         className="min-h-tap w-full min-w-tap rounded border border-border-strong bg-surface px-2 text-base font-bold text-ink disabled:text-ink3"
                       >
                         その他
@@ -1027,7 +1011,7 @@ export function DaycareActivityBulkPage({ staff = undefined, actorId = null }: D
                     // 行の地は1人ずつ交互（2026-11-09 計画B3）。知らせの行と左に残る氏名の列（sticky）も同じ地
                     const rowBg = daycareRowTone(pi)
                     // 来た・まだ（○ 来所前／● 在席 9:32／✓ 帰宅 15:28）。2026-11-09 計画B で食事一括・今日のカードと同じ記号・言葉にそろえた
-                    // （それまでは来ていない方だけ「（未到着）」）。来ていない方の枠を押すと確かめを挟むのは今までどおり（arrivalOk）
+                    // （それまでは来ていない方だけ「（未到着）」）。来ていない方の枠も確かめを挟まずに入れられる（2026-12-16 本人指示）
                     const cm = daycareCameMark(rowOf(rid))
                     const others = readable ? otherLabelsOf(rid) : []
                     const stoppedNotes = readable ? [...DAYCARE_ACTIVITY_CHIPS, ...others].flatMap((l) => cellOf(rid, l).stopped) : []
@@ -1065,7 +1049,7 @@ export function DaycareActivityBulkPage({ staff = undefined, actorId = null }: D
                                   {/* 空の欄がある行の印（2026-11-09 計画B2）。リンクは aria-label で読むので、読み上げの文はリンクの外に置く */}
                                   {rowBlank ? <DaycareRowBlankMark sr={false} /> : null}
                                 </span>
-                                {/* 来た・まだの印（まだ来ていない方は親の検収 中2 の印。枠を押すと確かめを挟む） */}
+                                {/* 来た・まだの印（印だけ。来所前の方も枠を押せば入れられる＝2026-12-16 本人指示） */}
                                 <span className={`text-sm leading-tight ${cm.textCls}`}>
                                   <span aria-hidden="true">{cm.mark} </span>
                                   {cm.word}
@@ -1209,26 +1193,10 @@ export function DaycareActivityBulkPage({ staff = undefined, actorId = null }: D
       <ConfirmDialog
         open={fillAsk !== null}
         title={fillAsk === null ? '' : `「${fillAsk}」をまとめて入れますか`}
-        body={fillAsk === null ? '' : `${fillAsk}を、来た方のうち記録の無い ${fillTargets(fillAsk).length}人に「参加」で入れます。まだ来ていない方・もう記録がある方は変えません。`}
+        body={fillAsk === null ? '' : `${fillAsk}を、記録の無い ${fillTargets(fillAsk).length}人に「参加」で入れます（到着を押す前の方も入ります）。もう記録がある方は変えません。`}
         confirmLabel="入れる"
         onConfirm={() => fillAsk !== null && void runBulk(fillAsk)}
         onCancel={() => setFillAsk(null)}
-      />
-      <ConfirmDialog
-        open={lateAsk !== null}
-        title={lateAsk === null ? '' : `${nameOf(lateAsk.rid)}さんはまだ到着していません。記録しますか`}
-        body="到着の記録がまだ無い方です（休みにしても活動の記録は残ります）。来ていることを確かめてから記録してください。この画面を開いている間、この方には2回目から確かめません。"
-        confirmLabel="記録する"
-        onConfirm={() => {
-          const t = lateAsk
-          setLateAsk(null)
-          if (t === null || t.day !== day) return
-          // その方・その日につき、この画面を開いている間に1回だけ確かめる（画面のメモリだけ・端末に残さない）
-          lateOk.current.add(`${t.day}:${t.rid}`)
-          if (t.label === null) openOther(t.rid)
-          else void cycle(t.rid, t.label)
-        }}
-        onCancel={() => setLateAsk(null)}
       />
       {marks.dialogs}
       <DaycareContactSectionDialog

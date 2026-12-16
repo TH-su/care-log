@@ -215,19 +215,19 @@ if (A === null) {
         { residentId: 6, state: 'planned', planned: false, hospitalized: false },
       ]
       assert.deepEqual(A.activityTargets(rows), [1, 3, 4])
-      // 親の検収 中2: 最初からチェックを付けるのは来た方（在席・帰宅）だけ。まだ来ていない方は一覧に出すがチェックを外す
-      assert.deepEqual(rows.map((r) => A.activityDefaultChecked(r)), [true, false, true, false, false, false])
+      // 2026-12-16 本人指示（親の検収 中2 を改めた）: 休みの方は今日の画面で休みにするので、それ以外の方は来ている前提で入れる。
+      // 休み・入院中の方だけ外す（到着の前＝予定のままの方も入る）
+      assert.deepEqual(rows.map((r) => A.activityDefaultChecked(r)), [true, false, true, true, false, true])
       assert.equal(A.activityDefaultChecked(undefined), false)
-      // 2026-10-26 表にした（固定し直し・意図は同じ）: チェックの代わりに、列の見出しの一括で入れる相手を来た方のうち記録の無い方だけにする
-      // （columnFillTargets＝activityDefaultChecked）。まだ来ていない方は表に出すが「（未到着）」の札を出す
+      // 列の見出しの一括で入れる相手は columnFillTargets＝activityDefaultChecked（2026-12-16 本人指示で到着の前の方も入れる）
       const b = read('../src/pages/DaycareActivityBulkPage.tsx')
       assert.match(b, /const fillTargets = \(l: string\) => columnFillTargets\(targetRows, \(rid\) => has\(rid, l\)\)/)
       // 2026-11-09 計画B（固定し直し・意図は同じ）: まだ来ていない方の札は「（未到着）」から、食事一括・今日のカードと同じ「○ 来所前」に
       // （来た方も「● 在席 9:32」「✓ 帰宅 15:28」を出す＝daycareCameMark）。札は氏名のリンクの中（押せる高さ 44px の中に2段）
       assert.match(b, /const cm = daycareCameMark\(rowOf\(rid\)\)/)
       assert.match(b, /<span className=\{`text-sm leading-tight \$\{cm\.textCls\}`\}>\s*<span aria-hidden="true">\{cm\.mark\} <\/span>\s*\{cm\.word\}\s*<\/span>\s*<\/Link>/)
-      // 来ていない方の枠を押すと確かめを挟むのは今までどおり（activityDefaultChecked）
-      assert.match(b, /const arrivalOk = \(rid: number, d: string\) => activityDefaultChecked\(rowOf\(rid\)\) \|\| lateOk\.current\.has\(`\$\{d\}:\$\{rid\}`\)/)
+      // 2026-12-16 本人指示: 来ていない方の枠を押しても確かめを挟まない（「まだ到着していません」の小窓を外した）
+      assert.doesNotMatch(b, /arrivalOk|lateAsk|lateOk|さんはまだ到着していません。記録しますか/)
     })
     it('まとめて記録の結果の文は人数で出す（合流・送信待ち・先に違う度合い・失敗を分ける）', () => {
       assert.equal(A.bulkResultText('体操', ['saved', 'saved', 'merged']), '「体操」: 2人に入れました。1人は同じ記録が先にありました。')
@@ -251,7 +251,7 @@ if (A === null) {
       assert.deepEqual(A.otherActivitiesOf(list, 2, '2026-10-26').map((a) => a.label), ['囲碁'])
       assert.deepEqual(A.otherActivitiesOf([], 1, '2026-10-26'), [])
     })
-    it('活動一括の表: 列の見出しで「参加」を入れる相手は来た方（在席・帰宅）で記録の無い方だけ（未到着・記録のある方は除く・並びはそのまま）', () => {
+    it('活動一括の表: 列の見出しで「参加」を入れる相手は休み・入院中でない方で記録の無い方だけ（到着の前も入る・記録のある方は除く・並びはそのまま・2026-12-16 本人指示）', () => {
       const rows = [
         { residentId: 11, state: 'present' },
         { residentId: 12, state: 'planned' },
@@ -262,7 +262,11 @@ if (A === null) {
       ]
       // 14 は記録がある（一部など）、16 は取り消しの送信待ち・送信待ちの追加がある＝どちらも記録ありとして渡される
       const has = new Set([14, 16])
-      assert.deepEqual(A.columnFillTargets(rows, (rid) => has.has(rid)), [11, 13])
+      assert.deepEqual(A.columnFillTargets(rows, (rid) => has.has(rid)), [11, 12, 13])
+      // 入院中の方（予定のまま）は入れない
+      assert.deepEqual(A.columnFillTargets([{ residentId: 21, state: 'planned', hospitalized: true }], () => false), [])
+      // 入院中の印が残っていても、来て在席・帰宅になった方は入れる（表の決まりと同じ・反証 中1）
+      assert.deepEqual(A.columnFillTargets([{ residentId: 22, state: 'present', hospitalized: true }, { residentId: 23, state: 'left', hospitalized: true }], () => false), [22, 23])
       assert.deepEqual(A.columnFillTargets(rows, () => true), [])
       assert.deepEqual(A.columnFillTargets([], () => false), [])
     })
@@ -653,19 +657,15 @@ if (A === null) {
       // 送信待ちの重ねは、この端末の送信待ちそのもの（pendingActivityOps）から出す
       assert.match(b, /setPending\(pendingActivityOps\(\)\)/)
     })
-    it('活動一括の表: 未到着の方の枠は確かめを挟む（その方・その日につき画面を開いている間に1回・端末に残さない）・列の見出しは確かめの小窓から一括', () => {
+    it('活動一括の表: 到着の前の方の枠も確かめを挟まずに入れる（2026-12-16 本人指示）・列の見出しは確かめの小窓から一括', () => {
       const b = code('../src/pages/DaycareActivityBulkPage.tsx')
-      assert.match(b, /const arrivalOk = \(rid: number, d: string\) => activityDefaultChecked\(rowOf\(rid\)\) \|\| lateOk\.current\.has\(`\$\{d\}:\$\{rid\}`\)/)
-      assert.match(b, /if \(!arrivalOk\(rid, d\)\) \{\s*setLateAsk\(\{ rid, day: d, label \}\)\s*return/)
-      assert.match(b, /<ConfirmDialog\s+open=\{lateAsk !== null\}\s+title=\{lateAsk === null \? '' : `\$\{nameOf\(lateAsk\.rid\)\}さんはまだ到着していません。記録しますか`\}/)
-      assert.match(b, /lateOk\.current\.add\(`\$\{t\.day\}:\$\{t\.rid\}`\)/)
-      assert.match(b, /const lateOk = useRef<Set<string>>\(new Set\(\)\)/)
-      // 〔＋〕も未到着の方は先に確かめる
-      assert.match(b, /if \(!arrivalOk\(rid, day\)\) \{\s*setLateAsk\(\{ rid, day, label: null \}\)/)
+      assert.doesNotMatch(b, /arrivalOk|lateAsk|lateOk/)
+      // 枠を押した時は、書けない理由（旗・記録者など）だけを見て、到着では止めない
+      assert.match(b, /const cycle = async \(rid: number, label: string\) => \{\s*const d = day\s*const why = precheck\(\)\s*if \(why !== null\) \{\s*say\(`\$\{rid\}:\$\{d\}`, 'warn', why\)\s*return\s*\}\s*const cell = cellOf\(rid, label\)/)
       // 列の見出し → 確かめの小窓 → 〔入れる〕で runBulk（1人ずつ insertDaycareActivity・結果は bulkResultText）
       assert.match(b, /onClick=\{\(\) => askFill\(c\)\}/)
       assert.match(b, /<ConfirmDialog\s+open=\{fillAsk !== null\}/)
-      assert.match(b, /`\$\{fillAsk\}を、来た方のうち記録の無い \$\{fillTargets\(fillAsk\)\.length\}人に「参加」で入れます。/)
+      assert.match(b, /`\$\{fillAsk\}を、記録の無い \$\{fillTargets\(fillAsk\)\.length\}人に「参加」で入れます（到着を押す前の方も入ります）。/)
       assert.match(b, /confirmLabel="入れる"\s+onConfirm=\{\(\) => fillAsk !== null && void runBulk\(fillAsk\)\}/)
       const run = b.slice(b.indexOf('const runBulk = async'), b.indexOf('const otherErr ='))
       assert.match(run, /const ids = fillTargets\(l\)/)

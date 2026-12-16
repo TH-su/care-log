@@ -111,11 +111,13 @@ export function activityTargets(rows: readonly Pick<DaycareBoardRow, 'residentId
 }
 
 /**
- * 活動一括で最初からチェックを付けるか（2026-10-24 親の検収 中2）: 来た方（在席・帰宅）だけ。まだ来ていない方（予定のまま）は一覧に出すが
- * 最初のチェックは外す（休みにしても活動の記録は残るので、来ていない方に「参加」を入れない）。2回目に表にする時もこの決まりを引き継ぐ
+ * 活動一括の列の見出しで「参加」を入れてよい方か（2026-12-16 本人指示で改めた）: 休みでも、到着の前の入院中でもない方。
+ * 休みの方は今日の画面で休みにするので、それ以外の方は来ている前提で、到着を押す前（予定のまま）でも入れる。
+ * それまで（2026-10-24 親の検収 中2）は来た方（在席・帰宅）だけだった
  */
-export function activityDefaultChecked(row: Pick<DaycareBoardRow, 'state'> | undefined): boolean {
-  return row !== undefined && (row.state === 'present' || row.state === 'left')
+export function activityDefaultChecked(row: (Pick<DaycareBoardRow, 'state'> & { hospitalized?: boolean }) | undefined): boolean {
+  // 入院中の印は到着の前だけ外す（来て在席・帰宅になった方は入れる＝表の決まり daycareBulkRows と同じ・反証 中1）
+  return row !== undefined && row.state !== 'absent' && !(row.state === 'planned' && row.hospitalized === true)
 }
 
 // ── 活動一括の表（2026-10-26 2回目・§9.3・§9.4。バイタル一括と同じ1行1人の表） ──
@@ -135,11 +137,11 @@ export function otherActivitiesOf(list: readonly DaycareActivity[], residentId: 
 }
 
 /**
- * 列の見出しを押した時に「参加」を入れる相手: 表に出ている方のうち来た方（在席・帰宅＝activityDefaultChecked）で、
+ * 列の見出しを押した時に「参加」を入れる相手: 表に出ている方のうち休み・入院中でない方（到着の前も入る＝activityDefaultChecked・2026-12-16 本人指示）で、
  * その項目の記録（送信待ちの追加・取り消しの送信待ちを含む）がまだ無い方。もう記録がある方（一部・見学など）は変えない
  */
 export function columnFillTargets(
-  rows: readonly Pick<DaycareBoardRow, 'residentId' | 'state'>[],
+  rows: readonly (Pick<DaycareBoardRow, 'residentId' | 'state'> & { hospitalized?: boolean })[],
   hasRecord: (residentId: number) => boolean,
 ): number[] {
   return rows.filter((r) => activityDefaultChecked(r) && !hasRecord(r.residentId)).map((r) => r.residentId)
