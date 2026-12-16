@@ -993,9 +993,13 @@ if (C !== null) {
       const db = code('../src/lib/db.ts')
       const f = db.slice(db.indexOf('export async function fetchDaycarePrevContacts'), db.indexOf('async function readDayNoteLive'))
       assert.doesNotMatch(f, /\.eq\('absent', false\)|\.not\('arrived_at', 'is', null\)/)
-      assert.match(f, /\.from\('daycare_contact_notes'\)\s*\.select\('resident_id,day'\)/)
-      assert.match(f, /const prevDay = prevAttendedDays\(rows, ids, dayIso, noteRows\)/)
-      assert.match(f, /const truncated = rows\.length >= DAYCARE_PREV_ROWS \|\| noteRows\.length >= DAYCARE_PREV_ROWS/)
+      // 2026-12-16 本人指示「活動や機能訓練の記録がある日も前回に数えて」: 連絡帳・活動・機能訓練の人と日を同時に読んで渡す
+      assert.match(f, /inRange\('daycare_contact_notes', 'resident_id,day'\)/)
+      assert.match(f, /inRange\('daycare_activity_log', 'resident_id,day'\)/)
+      assert.match(f, /inRange\('daycare_training_sessions', 'resident_id,day'\)/)
+      assert.match(f, /\.is\('deleted_at', null\)/)
+      assert.match(f, /const prevDay = prevAttendedDays\(rows, ids, dayIso, recs\.flat\(\)\)/)
+      assert.match(f, /const truncated = rows\.length >= DAYCARE_PREV_ROWS \|\| recs\.some\(\(r\) => r\.length >= DAYCARE_PREV_ROWS\)/)
     })
   })
 

@@ -10344,9 +10344,9 @@ export interface DaycarePrevContacts {
 const DAYCARE_PREV_ROWS = 1000
 
 /**
- * 渡した方の、day より前の前回の参加の日（到着の時刻があるか連絡帳の行がある日で、休みでない日・PREV_LOOKBACK_DAYS の間）と、
- * その日の連絡帳の行を読む（読むだけ）。到着の記録と連絡帳の人と日は期間を切って1回ずつ・連絡帳の行は出てきた日の分だけ1回（全件を読まない）。
- * 2026-12-16 本人指示「前回の参加の分も到着を見ない」: 到着を押していない日も、連絡帳を書いた日は前回として出す。読めない時は例外（画面は前回の欄だけ「読み込めませんでした」）
+ * 渡した方の、day より前の前回の参加の日（到着の時刻があるか、連絡帳・活動・機能訓練の記録がある日で、休みでない日・PREV_LOOKBACK_DAYS の間）と、
+ * その日の連絡帳の行を読む（読むだけ）。到着の記録と記録の人と日は期間を切って1回ずつ（同時に）・連絡帳の行は出てきた日の分だけ1回（全件を読まない）。
+ * 2026-12-16 本人指示「前回の参加の分も到着を見ない」「活動や機能訓練の記録がある日も前回に数えて」: 到着を押していない日も、記録がある日は前回として出す。読めない時は例外（画面は前回の欄だけ「読み込めませんでした」）
  */
 export async function fetchDaycarePrevContacts(dayIso: string, residentIds: readonly number[]): Promise<DaycarePrevContacts> {
   assertDay(dayIso)
@@ -10355,31 +10355,31 @@ export async function fetchDaycarePrevContacts(dayIso: string, residentIds: read
   const sb = await getClient()
   const from = addDaysIso(dayIso, -PREV_LOOKBACK_DAYS)
   const to = addDaysIso(dayIso, -1)
-  const att = (await (sb
-    .from('daycare_attendance')
-    .select('resident_id,day,arrived_at,absent')
-    .in('resident_id', ids)
-    .gte('day', from)
-    .lte('day', to)
-    .is('deleted_at', null)
-    .order('day', { ascending: false })
-    .limit(DAYCARE_PREV_ROWS) as unknown as Promise<Res<unknown>>)) as Res<unknown>
+  const inRange = (table: string, cols: string) =>
+    sb
+      .from(table)
+      .select(cols)
+      .in('resident_id', ids)
+      .gte('day', from)
+      .lte('day', to)
+      .is('deleted_at', null)
+      .order('day', { ascending: false })
+      .limit(DAYCARE_PREV_ROWS) as unknown as Promise<Res<unknown>>
+  // 到着の記録（休みの行も読む＝休みの日を外すため）と、連絡帳・活動・機能訓練を書いた日（人と日だけ）を同時に読む
+  const [att, nd, act, trn] = await Promise.all([
+    inRange('daycare_attendance', 'resident_id,day,arrived_at,absent'),
+    inRange('daycare_contact_notes', 'resident_id,day'),
+    inRange('daycare_activity_log', 'resident_id,day'),
+    inRange('daycare_training_sessions', 'resident_id,day'),
+  ])
   if (att.error !== null) throw daycareReadError(att)
-  const rows = Array.isArray(att.data) ? (att.data as ArrivalLike[]) : []
-  // 連絡帳を書いた日（人と日だけ）。休みの行がある日は prevAttendedDays が外す
-  const nd = (await (sb
-    .from('daycare_contact_notes')
-    .select('resident_id,day')
-    .in('resident_id', ids)
-    .gte('day', from)
-    .lte('day', to)
-    .is('deleted_at', null)
-    .order('day', { ascending: false })
-    .limit(DAYCARE_PREV_ROWS) as unknown as Promise<Res<unknown>>)) as Res<unknown>
   if (nd.error !== null) throw contactReadError(nd)
-  const noteRows = Array.isArray(nd.data) ? (nd.data as NoteDayLike[]) : []
-  const truncated = rows.length >= DAYCARE_PREV_ROWS || noteRows.length >= DAYCARE_PREV_ROWS
-  const prevDay = prevAttendedDays(rows, ids, dayIso, noteRows)
+  if (act.error !== null) throw daycareReadError(act)
+  if (trn.error !== null) throw daycareReadError(trn)
+  const rows = Array.isArray(att.data) ? (att.data as ArrivalLike[]) : []
+  const recs = [nd, act, trn].map((r) => (Array.isArray(r.data) ? (r.data as NoteDayLike[]) : []))
+  const truncated = rows.length >= DAYCARE_PREV_ROWS || recs.some((r) => r.length >= DAYCARE_PREV_ROWS)
+  const prevDay = prevAttendedDays(rows, ids, dayIso, recs.flat())
   const days = [...new Set([...prevDay.values()].filter((d): d is string => d !== null))]
   if (days.length === 0) return { prevDay, notes: [], truncated }
   const res = await selectContactNotes((cols) =>

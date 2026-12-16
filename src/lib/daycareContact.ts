@@ -690,12 +690,13 @@ export const PREV_LOOKBACK_DAYS = 60
 
 /** 到着の記録の行（fetchDaycarePrevContacts が読む列の形） */
 export type ArrivalLike = { resident_id: unknown; day: unknown; arrived_at: unknown; absent: unknown }
-/** 連絡帳の行の人と日（fetchDaycarePrevContacts が読む列の形） */
+/** 連絡帳・活動・機能訓練の記録の行の人と日（fetchDaycarePrevContacts が読む列の形） */
 export type NoteDayLike = { resident_id: unknown; day: unknown }
 
 /**
  * 人ごとの前回の参加の日（day より前のいちばん新しい日）。来た日として数えるのは、到着の時刻があり休みでない日と、
- * 連絡帳の行がある日（到着を押していなくても＝2026-12-16 本人指示「前回の参加の分も到着を見ない」）。
+ * 連絡帳・活動・機能訓練の記録がある日（到着を押していなくても＝2026-12-16 本人指示「前回の参加の分も到着を見ない」
+ * 「活動や機能訓練の記録がある日も前回に数えて」。記録の行は noteRows にまとめて渡す）。
  * その日に休みの行がある日は数えない。どちらも無い方は null。day の当日・後の日の行は使わない。並び・重なりは問わない（純関数）
  */
 export function prevAttendedDays(
