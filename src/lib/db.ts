@@ -130,7 +130,7 @@ import {
   normalizeNoteText,
   prevAttendedDays,
 } from './daycareContact'
-import type { ArrivalLike, ContactNoteField, DaycareContactNote, DaycareDayNote } from './daycareContact'
+import type { ArrivalLike, ContactNoteField, NoteDayLike, DaycareContactNote, DaycareDayNote } from './daycareContact'
 import type { DueCopyRow, DueCopySettings } from './trainingDue'
 import type { TrainingDueCopyInput, TrainingDueSettingsInput, TrainingDueSyncResult } from './trainingPlanClient'
 import { clearWeightCache, setWeightDbReader } from './weightClient'
@@ -10336,7 +10336,7 @@ export interface DaycarePrevContacts {
   prevDay: Map<number, string | null>
   /** 前回の参加の日のその方の行（書いていない方は入らない） */
   notes: DaycareContactNote[]
-  /** 到着の記録が読み取りの上限に届いた（前回の日を決めきれない方がいる）。画面は null の方を「確かめられません」と出す */
+  /** 到着・連絡帳の記録が読み取りの上限に届いた（前回の日を決めきれない方がいる）。画面は null の方を「確かめられません」と出す */
   truncated: boolean
 }
 
@@ -10344,8 +10344,9 @@ export interface DaycarePrevContacts {
 const DAYCARE_PREV_ROWS = 1000
 
 /**
- * 渡した方の、day より前の前回の参加の日（到着の時刻があり休みでない日・PREV_LOOKBACK_DAYS の間）と、その日の連絡帳の行を読む（読むだけ）。
- * 到着の記録は期間を切って1回・連絡帳の行は出てきた日の分だけ1回（全件を読まない）。読めない時は例外（画面は前回の欄だけ「読み込めませんでした」）
+ * 渡した方の、day より前の前回の参加の日（到着の時刻があるか連絡帳の行がある日で、休みでない日・PREV_LOOKBACK_DAYS の間）と、
+ * その日の連絡帳の行を読む（読むだけ）。到着の記録と連絡帳の人と日は期間を切って1回ずつ・連絡帳の行は出てきた日の分だけ1回（全件を読まない）。
+ * 2026-12-16 本人指示「前回の参加の分も到着を見ない」: 到着を押していない日も、連絡帳を書いた日は前回として出す。読めない時は例外（画面は前回の欄だけ「読み込めませんでした」）
  */
 export async function fetchDaycarePrevContacts(dayIso: string, residentIds: readonly number[]): Promise<DaycarePrevContacts> {
   assertDay(dayIso)
@@ -10360,15 +10361,25 @@ export async function fetchDaycarePrevContacts(dayIso: string, residentIds: read
     .in('resident_id', ids)
     .gte('day', from)
     .lte('day', to)
-    .eq('absent', false)
-    .not('arrived_at', 'is', null)
     .is('deleted_at', null)
     .order('day', { ascending: false })
     .limit(DAYCARE_PREV_ROWS) as unknown as Promise<Res<unknown>>)) as Res<unknown>
   if (att.error !== null) throw daycareReadError(att)
   const rows = Array.isArray(att.data) ? (att.data as ArrivalLike[]) : []
-  const truncated = rows.length >= DAYCARE_PREV_ROWS
-  const prevDay = prevAttendedDays(rows, ids, dayIso)
+  // 連絡帳を書いた日（人と日だけ）。休みの行がある日は prevAttendedDays が外す
+  const nd = (await (sb
+    .from('daycare_contact_notes')
+    .select('resident_id,day')
+    .in('resident_id', ids)
+    .gte('day', from)
+    .lte('day', to)
+    .is('deleted_at', null)
+    .order('day', { ascending: false })
+    .limit(DAYCARE_PREV_ROWS) as unknown as Promise<Res<unknown>>)) as Res<unknown>
+  if (nd.error !== null) throw contactReadError(nd)
+  const noteRows = Array.isArray(nd.data) ? (nd.data as NoteDayLike[]) : []
+  const truncated = rows.length >= DAYCARE_PREV_ROWS || noteRows.length >= DAYCARE_PREV_ROWS
+  const prevDay = prevAttendedDays(rows, ids, dayIso, noteRows)
   const days = [...new Set([...prevDay.values()].filter((d): d is string => d !== null))]
   if (days.length === 0) return { prevDay, notes: [], truncated }
   const res = await selectContactNotes((cols) =>

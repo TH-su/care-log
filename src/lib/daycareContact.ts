@@ -690,23 +690,44 @@ export const PREV_LOOKBACK_DAYS = 60
 
 /** 到着の記録の行（fetchDaycarePrevContacts が読む列の形） */
 export type ArrivalLike = { resident_id: unknown; day: unknown; arrived_at: unknown; absent: unknown }
+/** 連絡帳の行の人と日（fetchDaycarePrevContacts が読む列の形） */
+export type NoteDayLike = { resident_id: unknown; day: unknown }
 
 /**
- * 人ごとの前回の参加の日（day より前で、到着の時刻があり休みでない、いちばん新しい日）。
- * 到着の記録が無い方は null。day の当日・後の日の行は使わない。並び・重なりは問わない（純関数）
+ * 人ごとの前回の参加の日（day より前のいちばん新しい日）。来た日として数えるのは、到着の時刻があり休みでない日と、
+ * 連絡帳の行がある日（到着を押していなくても＝2026-12-16 本人指示「前回の参加の分も到着を見ない」）。
+ * その日に休みの行がある日は数えない。どちらも無い方は null。day の当日・後の日の行は使わない。並び・重なりは問わない（純関数）
  */
-export function prevAttendedDays(rows: readonly ArrivalLike[], residentIds: readonly number[], day: string): Map<number, string | null> {
+export function prevAttendedDays(
+  rows: readonly ArrivalLike[],
+  residentIds: readonly number[],
+  day: string,
+  noteRows: readonly NoteDayLike[] = [],
+): Map<number, string | null> {
   const want = new Set(residentIds)
   const out = new Map<number, string | null>()
   for (const id of residentIds) out.set(id, null)
-  for (const r of rows) {
+  const keyOf = (r: { resident_id: unknown; day: unknown }): { id: number; d: string } | null => {
     const id = typeof r.resident_id === 'number' ? r.resident_id : Number(r.resident_id)
     const d = typeof r.day === 'string' ? r.day.slice(0, 10) : null
-    if (!Number.isSafeInteger(id) || !want.has(id) || d === null || !/^\d{4}-\d{2}-\d{2}$/.test(d)) continue
-    if (d >= day || r.absent === true || r.arrived_at === null || r.arrived_at === undefined || r.arrived_at === '') continue
-    const cur = out.get(id) ?? null
-    if (cur === null || d > cur) out.set(id, d)
+    if (!Number.isSafeInteger(id) || !want.has(id) || d === null || !/^\d{4}-\d{2}-\d{2}$/.test(d) || d >= day) return null
+    return { id, d }
   }
+  const absent = new Set<string>()
+  for (const r of rows) {
+    const k = keyOf(r)
+    if (k !== null && r.absent === true) absent.add(`${k.id}|${k.d}`)
+  }
+  const take = (k: { id: number; d: string } | null) => {
+    if (k === null || absent.has(`${k.id}|${k.d}`)) return
+    const cur = out.get(k.id) ?? null
+    if (cur === null || k.d > cur) out.set(k.id, k.d)
+  }
+  for (const r of rows) {
+    if (r.absent === true || r.arrived_at === null || r.arrived_at === undefined || r.arrived_at === '') continue
+    take(keyOf(r))
+  }
+  for (const n of noteRows) take(keyOf(n))
   return out
 }
 
