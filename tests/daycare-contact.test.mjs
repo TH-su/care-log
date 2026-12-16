@@ -978,6 +978,25 @@ if (C !== null) {
       assert.equal(C.prevAttendedDays(rows, [1], DAY).get(1), '2026-11-05')
       assert.equal(C.PREV_LOOKBACK_DAYS, 60)
     })
+    it('到着を見ない（2026-12-16 本人指示）: 到着を押していない日でも、連絡帳の行がある日は前回にする。休みの行がある日は外す', () => {
+      const note = (resident_id, day) => ({ resident_id, day })
+      // 到着の行が無い日（11-06）に連絡帳がある → その日
+      assert.equal(C.prevAttendedDays([arr(1, '2026-11-02')], [1], DAY, [note(1, PREV_DAY)]).get(1), PREV_DAY)
+      // 到着の時刻が空の行（押していない）でも、連絡帳があればその日
+      assert.equal(C.prevAttendedDays([arr(1, PREV_DAY, { arrived_at: null })], [1], DAY, [note(1, PREV_DAY)]).get(1), PREV_DAY)
+      // 休みの行がある日の連絡帳は数えない
+      assert.equal(C.prevAttendedDays([arr(1, '2026-11-02'), arr(1, PREV_DAY, { absent: true, arrived_at: null })], [1], DAY, [note(1, PREV_DAY)]).get(1), '2026-11-02')
+      // 当日・後の日・ほかの方の連絡帳は使わない
+      assert.equal(C.prevAttendedDays([], [1], DAY, [note(1, DAY), note(1, '2026-11-10'), note(2, PREV_DAY)]).get(1), null)
+    })
+    it('前回の分の読み取り: 到着の記録は休みの行も読み（休みの日を外すため）、連絡帳の人と日も読んで渡す', () => {
+      const db = code('../src/lib/db.ts')
+      const f = db.slice(db.indexOf('export async function fetchDaycarePrevContacts'), db.indexOf('async function readDayNoteLive'))
+      assert.doesNotMatch(f, /\.eq\('absent', false\)|\.not\('arrived_at', 'is', null\)/)
+      assert.match(f, /\.from\('daycare_contact_notes'\)\s*\.select\('resident_id,day'\)/)
+      assert.match(f, /const prevDay = prevAttendedDays\(rows, ids, dayIso, noteRows\)/)
+      assert.match(f, /const truncated = rows\.length >= DAYCARE_PREV_ROWS \|\| noteRows\.length >= DAYCARE_PREV_ROWS/)
+    })
   })
 
   describe('項目ごとの記載の4欄（紙面・欄の上限と値）', () => {
