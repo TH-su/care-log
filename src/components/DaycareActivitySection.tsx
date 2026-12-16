@@ -53,7 +53,6 @@ const MSG_NOT_PERSISTED =
 const MSG_GATE_UNKNOWN =
   'デイの活動の記録を使える期間かどうかを確認できませんでした（通信エラー）。電波状態を確認して、再試行してください。記録の閲覧はこのままできます。'
 const MSG_LOAD = '活動の記録を読み込めませんでした。通信状態を確認して、〔読み直す〕を押してください。'
-const MSG_FUTURE = '未来の日には記録できません。'
 
 type Gate = { value: boolean; observed: boolean; forbidden?: true; outdated?: true }
 /** queued＝送信待ちにした旨の一言（その方・その日の送信待ちが無くなったら外す＝届いた後に「自動で送信します」を残さない） */
@@ -80,7 +79,7 @@ const toneCls: Record<Msg['tone'], string> = {
   danger: 'border-danger bg-danger-bg',
 }
 
-export function DaycareActivitySection({ residentId, residentName, day, today, actorId, show, refreshKey = 0, markSlot }: Props) {
+export function DaycareActivitySection({ residentId, residentName, day, actorId, show, refreshKey = 0, markSlot }: Props) {
   const [gate, setGate] = useState<Gate | null>(null)
   const [rows, setRows] = useState<DaycareActivity[] | null>(null)
   const [rowsDay, setRowsDay] = useState<string | null>(null)
@@ -170,10 +169,10 @@ export function DaycareActivitySection({ residentId, residentName, day, today, a
     }
   }, [scheduleReload])
 
-  const canWrite = gate !== null && gate.observed && gate.value === true && !missing && day <= today
+  // 先の日も書ける（2026-12-16 本人指示「活動は未来の日でも可能」。画面は今日＋31日まで開く）
+  const canWrite = gate !== null && gate.observed && gate.value === true && !missing
   const precheck = (): string | null => {
     if (missing) return null
-    if (day > today) return MSG_FUTURE
     if (!canWrite) {
       return gate?.forbidden
         ? FORBIDDEN_REASON
@@ -390,7 +389,7 @@ export function DaycareActivitySection({ residentId, residentName, day, today, a
   const notice =
     gate === null || missing
       ? null
-      : !canWrite && day <= today
+      : !canWrite
         ? gate.forbidden
           ? FORBIDDEN_REASON
           : gate.outdated

@@ -86,14 +86,15 @@ async function prepare(h, day = D, opts = {}) {
     `insert into public.outings (resident_id, kind, start_on, end_on) values (8, 'overnight', ($1::date - 1), ($1::date + 1))`,
     [day],
   )
-  await flags(h, opts.auto ?? 'true', opts.daycare ?? 'true')
+  await flags(h, opts.auto ?? 'true', opts.daycare ?? 'true', opts.leave ?? 'true')
 }
 
-async function flags(h, auto, daycare) {
+/** 旗（0073: 自動の帰宅は auto_enabled_daycare_leave。試験は既定で入れて帰宅の決まりも確かめる。切の時は AU16） */
+async function flags(h, auto, daycare, leave = 'true') {
   await h.pg(
-    `insert into public.app_settings (key, value) values ('auto_enabled_daycare_attendance', $1), ('input_enabled_daycare', $2)
+    `insert into public.app_settings (key, value) values ('auto_enabled_daycare_attendance', $1), ('input_enabled_daycare', $2), ('auto_enabled_daycare_leave', $3)
      on conflict (tenant_id, key) do update set value = excluded.value`,
-    [auto, daycare],
+    [auto, daycare, leave],
   )
 }
 
@@ -171,7 +172,7 @@ export const AUTO_CASES = [
   },
   {
     id: 'AU2',
-    name: '時刻をずらして流す: 開始の時刻で到着・終了の時刻で帰宅。予定が2件の方・照合できない予定・入院・外泊・在籍でない方は入れない。もう一度流しても増えない',
+    name: '時刻をずらして流す: 9:00 に到着（0073・開始の時刻を読めない予定も）・終了の時刻で帰宅。予定が2件の方・照合できない予定・入院・外泊・在籍でない方は入れない。もう一度流しても増えない',
     async run(h) {
       await prepare(h)
       const out = {}
@@ -194,20 +195,22 @@ export const AUTO_CASES = [
     expect: {
       early: { day: D, arrived: 0, left: 0, snapshot: false, skipped: 'early' },
       snapEarly: 0,
-      t0900: { day: D, arrived: 1, left: 0, snapshot: true, skipped: null },
-      t0931: { day: D, arrived: 1, left: 0, snapshot: false, skipped: null },
-      t1005: { day: D, arrived: 1, left: 0, snapshot: false, skipped: null },
+      // 0073: 9:00 に 1・2・3・5（開始の時刻を読めない予定）の4人へ到着。帰宅は各自の予定の終了の時刻
+      t0900: { day: D, arrived: 4, left: 0, snapshot: true, skipped: null },
+      t0931: { day: D, arrived: 0, left: 0, snapshot: false, skipped: null },
+      t1005: { day: D, arrived: 0, left: 0, snapshot: false, skipped: null },
       t1201: { day: D, arrived: 0, left: 1, snapshot: false, skipped: null },
-      t1531: { day: D, arrived: 0, left: 1, snapshot: false, skipped: null },
+      t1531: { day: D, arrived: 0, left: 2, snapshot: false, skipped: null },
       t1601: { day: D, arrived: 0, left: 1, snapshot: false, skipped: null },
       again: { day: D, arrived: 0, left: 0, snapshot: false, skipped: null },
       rows: [
-        [1, '09:30', '15:30', true, true, false, null],
+        [1, '09:00', '15:30', true, true, false, null],
         [2, '09:00', '12:00', true, true, false, null],
-        [3, '10:00', '16:00', true, true, false, null],
+        [3, '09:00', '16:00', true, true, false, null],
+        [5, '09:00', '15:30', true, true, false, null],
       ],
       snap: { plan_source: 'kv', opened_by: null, n: 14 },
-      auto: 3,
+      auto: 4,
       twoEvents: 0,
     },
   },
@@ -233,13 +236,15 @@ export const AUTO_CASES = [
       absent: 'ok',
       manual: 'ok',
       deleted: 'ok',
-      t0931: { day: D, arrived: 0, left: 0, snapshot: true, skipped: null },
-      t1005: { day: D, arrived: 1, left: 0, snapshot: false, skipped: null },
+      // 0073: 9:31（9:00 から60分の枠の中）に、休みの 1・手で押した 2 を除き、取り消した行だけの 3 と 5 に 9:00 で入れる
+      t0931: { day: D, arrived: 2, left: 0, snapshot: true, skipped: null },
+      t1005: { day: D, arrived: 0, left: 0, snapshot: false, skipped: null },
       t1201: { day: D, arrived: 0, left: 1, snapshot: false, skipped: null },
       rows: [
         [1, null, null, false, false, true, 'later'],
         [2, '08:50', '12:00', false, true, false, null],
-        [3, '10:00', null, true, false, false, null],
+        [3, '09:00', null, true, false, false, null],
+        [5, '09:00', null, true, false, false, null],
       ],
       del3: 2,
     },
@@ -249,7 +254,8 @@ export const AUTO_CASES = [
     name: '予定の終了の後に人が書き換えた行には帰宅を入れない（帰宅の取り消しの後に作り直さない）。終了の前の書き換えなら入れる',
     async run(h) {
       await prepare(h)
-      await tick(h, '10:05')
+      // 0073: 到着は 9:00（60分の枠の中で流す）
+      await tick(h, '09:05')
       // 1: 帰宅が入った後、15:40 に人が帰宅を取り消した
       await tick(h, '15:31')
       await rawUpdate(h, `update public.daycare_attendance set left_at = null, left_auto = false, updated_at = $2::timestamptz, edited_by = 1 where day = $1::date and resident_id = 1`, [D, `${D} 15:40:00+09`])
@@ -261,29 +267,31 @@ export const AUTO_CASES = [
     expect: {
       later: { day: D, arrived: 0, left: 1, snapshot: false, skipped: null },
       rows: [
-        [1, '09:30', null, true, false, false, null],
-        [3, '10:00', '16:00', true, true, false, null],
+        [1, '09:00', null, true, false, false, null],
+        [3, '09:00', '16:00', true, true, false, null],
       ],
     },
   },
   {
     id: 'AU5',
-    name: '取り戻すのは60分まで（反証 中3）: 旗を日中に開けた・止まっていた後でも、開始・終了から60分を過ぎた分は入れない（写しも作らない）。60分以内なら遅れて入れる',
+    name: '取り戻すのは60分まで（反証 中3）: 旗を日中に開けた・止まっていた後でも、到着（9:00・0073）・終了から60分を過ぎた分は入れない（写しも作らない）。60分以内なら遅れて入れる',
     async run(h) {
       await prepare(h)
       const late = await tick(h, '16:30')
       const rowsLate = (await att(h)).length
       const snapLate = (await h.pg(`select count(*)::int as n from public.daycare_days where day = $1::date`, [D]))[0].n
-      // 10:20 に初めて流れた: 9:30（50分前）と 10:00 の方は入れる。9:00（80分前）の方は入れない
-      const r = await tick(h, '10:20')
-      return { late: late.skipped, rowsLate, snapLate, r, rows: (await att(h)).map((x) => x[0]) }
+      // 0073: 到着は 9:00。10:20（80分後）に初めて流れても入れない。9:50（50分後）に初めて流れたら入れる
+      const r1020 = await tick(h, '10:20')
+      const r = await tick(h, '09:50')
+      return { late: late.skipped, rowsLate, snapLate, r1020: r1020.skipped, r, rows: (await att(h)).map((x) => x[0]) }
     },
     expect: {
       late: 'early',
       rowsLate: 0,
       snapLate: 0,
-      r: { day: D, arrived: 2, left: 0, snapshot: true, skipped: null },
-      rows: [1, 3],
+      r1020: 'early',
+      r: { day: D, arrived: 4, left: 0, snapshot: true, skipped: null },
+      rows: [1, 2, 3, 5],
     },
   },
   {
@@ -294,21 +302,21 @@ export const AUTO_CASES = [
       // 職員の開所で 1 の方だけの写しができた（その後に週間計画が変わった形）
       const only1 = await h.pg(`select coalesce(jsonb_agg(to_jsonb(p)), '[]'::jsonb) as j from private.daycare_auto_plan($1::date, $2::uuid) p where p.resident_id = 1`, [D, TENANT])
       await h.pg(`insert into public.daycare_days (day, plan_source, plan_rows, opened_by) values ($1::date, 'kv', $2::jsonb, 1)`, [D, JSON.stringify(only1[0].j)])
-      const kv = await tick(h, '10:05')
+      const kv = await tick(h, '09:05')
       const kvRows = (await att(h)).map((x) => x[0])
       // 予定なしの写し（別の日）
       const D2 = '2030-03-13'
       await h.pg(`insert into public.daycare_days (day, plan_source, plan_rows, opened_by) values ($1::date, 'none', '[]'::jsonb, 1)`, [D2])
       const none = await tick(h, '10:05', D2)
-      // 読めなかった写し（別の日）→ いまの週間計画で置き換えて記録する（外泊は D の前後だけなので、8 の方も入る。予定が2件の 4 と、
-      // 60分より前に始まった 2（9:00）は入れない）
+      // 読めなかった写し（別の日）→ いまの週間計画で置き換えて記録する（外泊は D の前後だけなので、8 の方も入る。予定が2件の 4 は入れない。
+      // 0073: 到着は 9:00 なので、開始の時刻を読めない 5 も入る＝1・2・3・5・8）
       const D3 = '2030-03-20'
       await h.pg(`insert into public.daycare_days (day, plan_source, plan_rows, opened_by) values ($1::date, 'unknown', '[]'::jsonb, 1)`, [D3])
-      const unk = await tick(h, '10:05', D3)
+      const unk = await tick(h, '09:05', D3)
       const unkSnap = (await h.pg(`select plan_source, opened_by from public.daycare_days where day = $1::date`, [D3]))[0]
       return { kv: kv.arrived, kvRows, none: none.skipped, unk: unk.arrived, unkSnap }
     },
-    expect: { kv: 1, kvRows: [1], none: 'noplan', unk: 3, unkSnap: { plan_source: 'kv', opened_by: '1' } },
+    expect: { kv: 1, kvRows: [1], none: 'noplan', unk: 5, unkSnap: { plan_source: 'kv', opened_by: '1' } },
   },
   {
     id: 'AU7',
@@ -360,6 +368,7 @@ export const AUTO_CASES = [
         [1, '09:45', '15:30', false, true, false, null],
         [2, '09:00', '14:50', true, false, false, null],
         [3, '10:00', '16:00', true, true, false, null],
+        [5, '09:00', '15:30', true, true, false, null],
         [12, null, null, false, false, false, null],
       ],
       del4: { arrived_auto: true, left_auto: true },
@@ -394,12 +403,11 @@ export const AUTO_CASES = [
     name: '休みとの順番: 自動の到着が先に入った方に端末が休みを追加すると 23505（1人1日1件）。行を休みに直すと時刻と印が消える。休みが先なら自動は入れない',
     async run(h) {
       await prepare(h)
-      await tick(h, '09:31')
+      // 3 の方は 9:00 の到着の前に休み → 9:31（60分の枠の中）に流しても入れない（確認の反証 軽4: 枠の中の時刻で確かめる・0073 で順番を前へ）
+      const first = code(await h.as({}, (q) => q(`insert into public.daycare_attendance (resident_id, day, absent, absent_reason, recorded_by, client_key) values (3, $1::date, true, 'later', 1, 'c-au10-3') returning id`, [D])))
+      const t3 = await tick(h, '09:31')
       const dup = code(await h.as({}, (q) => q(`insert into public.daycare_attendance (resident_id, day, absent, absent_reason, recorded_by, client_key) values (1, $1::date, true, 'later', 1, 'c-au10-1') returning id`, [D])))
       const fix = code(await h.as({}, (q) => q(`update public.daycare_attendance set absent = true, absent_reason = 'later', arrived_at = null, left_at = null, edited_by = 1 where day = $1::date and resident_id = 1 returning id`, [D])))
-      // 3 の方は 10:00 の開始の前に休み → 10:05（60分の枠の中）に流しても入れない（確認の反証 軽4: 枠の中の時刻で確かめる）
-      const first = code(await h.as({}, (q) => q(`insert into public.daycare_attendance (resident_id, day, absent, absent_reason, recorded_by, client_key) values (3, $1::date, true, 'later', 1, 'c-au10-3') returning id`, [D])))
-      const t3 = await tick(h, '10:05')
       const t = await tick(h, '12:01')
       return { dup, fix, first, t3: t3.arrived, t, rows: (await att(h)).filter((x) => x[0] === 1 || x[0] === 3) }
     },
@@ -407,7 +415,8 @@ export const AUTO_CASES = [
       dup: '23505',
       fix: 'ok',
       first: 'ok',
-      t3: 0,
+      // 9:31 に入れたのは 1・2・5 の3人（休みの 3 には入れない）
+      t3: 3,
       t: { day: D, arrived: 0, left: 1, snapshot: false, skipped: null },
       rows: [
         [1, null, null, false, false, true, 'later'],
@@ -420,7 +429,7 @@ export const AUTO_CASES = [
     name: '過去の日の守り（0042・0043）: 定時の処理（役割なし）は書ける。自動の到着の時刻を現場が過去の日に直すと 42501、事務所は直せて印が外れる',
     async run(h) {
       await prepare(h, PAST)
-      const t = await tick(h, '10:05', PAST)
+      const t = await tick(h, '09:05', PAST)
       const field = code(await h.as({ appRole: 'field' }, (q) => q(`update public.daycare_attendance set arrived_at = '09:40', edited_by = 1 where day = $1::date and resident_id = 1 returning id`, [PAST])))
       const fieldAbsent = code(
         await h.as({ appRole: 'field' }, (q) =>
@@ -432,13 +441,13 @@ export const AUTO_CASES = [
       return { arrived: t.arrived, field, fieldAbsent, office, rows }
     },
     expect: {
-      arrived: 2,
+      arrived: 4,
       field: '42501',
       fieldAbsent: '42501',
       office: 'ok',
       rows: [
         [1, '09:40', null, false, false, false, null],
-        [3, '10:00', null, true, false, false, null],
+        [3, '09:00', null, true, false, false, null],
       ],
     },
   },
@@ -447,23 +456,25 @@ export const AUTO_CASES = [
     name: '自動にしない方は到着・帰宅とも同じ判定（反証 軽5・軽6）: 到着の後に外出した方には帰宅を入れない。写しの後に今の週間計画で入院にした方には到着を入れない',
     async run(h) {
       await prepare(h)
-      // 9:00 の回で写しができる（この時は誰も入院ではない）
-      await tick(h, '09:01')
+      // 0073: 到着は 9:00 なので、写しを先に作っておく（この時は誰も入院ではない＝職員の開所の形）
+      const all = await h.pg(`select coalesce(jsonb_agg(to_jsonb(p)), '[]'::jsonb) as j from private.daycare_auto_plan($1::date, $2::uuid) p`, [D, TENANT])
+      await h.pg(`insert into public.daycare_days (day, plan_source, plan_rows, opened_by) values ($1::date, 'kv', $2::jsonb, 1)`, [D, JSON.stringify(all[0].j)])
       // その後に今の週間計画で 1 の方を入院にする（入居者マスタの写しはまだ）
       await putSchedule(h, scheduleFor(D).map((r) => (r.id === 's1' ? { ...r, hospitalized: true } : r)))
       const t0931 = await tick(h, '09:31')
       // 3 の方は到着の後、13:00 に受診で外出（帰着未定）
-      await tick(h, '10:01')
       await h.pg(`insert into public.outings (resident_id, kind, start_on, start_at) values (3, 'outing', $1::date, '13:00')`, [D])
       const t1601 = await tick(h, '16:01')
       return { t0931: t0931.arrived, t1601: t1601.left, rows: (await att(h)).map((x) => [x[0], x[1], x[2]]) }
     },
     expect: {
-      t0931: 0,
-      t1601: 0,
+      // 入院にした 1 を除く 2・3・5 に到着。16:01 の帰宅は 5（15:30）だけ（外出した 3 には入れない・2 の 12:00 は60分を過ぎた）
+      t0931: 3,
+      t1601: 1,
       rows: [
         [2, '09:00', null],
-        [3, '10:00', null],
+        [3, '09:00', null],
+        [5, '09:00', '15:30'],
       ],
     },
   },
@@ -481,6 +492,29 @@ export const AUTO_CASES = [
       return { before, after }
     },
     expect: { before: '2', after: { l: '15:30', left_auto: true, edited_by: null } },
+  },
+  {
+    id: 'AU16',
+    name: '0073: 自動の帰宅は旗 auto_enabled_daycare_leave が入の時だけ（切・行が無い時は到着だけ入れて帰宅は入れない）',
+    async run(h) {
+      await prepare(h, D, { leave: 'false' })
+      const a = await tick(h, '09:05')
+      const off = await tick(h, '15:31')
+      await h.pg(`delete from public.app_settings where key = 'auto_enabled_daycare_leave'`)
+      const missing = await tick(h, '16:01')
+      return { arrived: a.arrived, off: off.left, missing: missing.left, rows: (await att(h)).map((x) => [x[0], x[1], x[2]]) }
+    },
+    expect: {
+      arrived: 4,
+      off: 0,
+      missing: 0,
+      rows: [
+        [1, '09:00', null],
+        [2, '09:00', null],
+        [3, '09:00', null],
+        [5, '09:00', null],
+      ],
+    },
   },
   {
     id: 'AU12',

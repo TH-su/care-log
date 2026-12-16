@@ -17,7 +17,8 @@
 //   daycareVitalSlotsWithPending・vitalShownValues・activityShownCells）で紙面に重ねる（2026-11-09 反証 中2）。バイタルは紙だけ、
 //   送信中（state 'pending'）の値に限って重ねる（競合・拒否で止まった値は載せず、印刷の前の確かめに並べる＝確認の反証 中2）。訓練の送信待ちの追加は
 //   中身を読めないので紙は「記録なし」のままにし、見本の「送信待ちを含む」と印刷の前の確かめにだけ出す（2026-11-09 親の決定）
-// ・来ていない方（休み・入院中・まだ到着していない方）の紙は作れるが、本文は「本日はお休みでした」などの1文で、記録の欄を出さない
+// ・休みの方・到着前の入院中の方の紙は作れるが、本文は「本日はお休みでした」などの1文で、記録の欄を出さない。
+//   到着を押していない（予定のまま）方は来た方として刷る（2026-12-16 本人指示「連絡帳も到着を見ない」）
 // ・紙面には判定の記号（↑↓）を載せない。基準を外れたかは今の vitalNeedsRecheck（利用者ごとの基準が優先）で判定し、値は数値で出す
 // ・〔未測定〕の印（2026-11-10・0062）のある欄は、紙と見本に「未測定」と出す（「記録なし」と分ける）。値がある欄は値（印は無視）。
 //   どの回の印かは問わない（値が無く、どれかの回に印がある欄）。
@@ -297,6 +298,14 @@ export function attendedState(state: AttendanceState): boolean {
   return state === 'present' || state === 'left'
 }
 
+/**
+ * 連絡帳で「来た方」として記録の欄を刷るか（2026-12-16 本人指示「連絡帳も到着を見ない」）: 休みの方と、到着の前の入院中の方だけ外す。
+ * 休みの方は今日の画面で休みにするので、到着を押していない（予定のまま）方も来た方として刷る
+ */
+export function contactAttended(state: AttendanceState, hospitalized: boolean): boolean {
+  return state !== 'absent' && !(state === 'planned' && hospitalized)
+}
+
 /** 来ていない方の本文 */
 export function absentTextOf(state: AttendanceState, hospitalized: boolean): string {
   if (state === 'absent') return '本日はお休みでした。'
@@ -532,7 +541,7 @@ export function sheetTrainingShown(
 
 /** 1人の紙面を組む */
 export function buildContactSheet(p: ContactSheetInput): ContactSheet {
-  const attended = attendedState(p.state)
+  const attended = contactAttended(p.state, p.hospitalized)
   const notesUnread = p.notesOk === false
   const personal = notesUnread ? null : normalizeNoteText(p.note?.body ?? null)
   const base = {
@@ -701,9 +710,9 @@ export function prevAttendedDays(rows: readonly ArrivalLike[], residentIds: read
   return out
 }
 
-/** 印刷する方の既定（来た方＝在席・帰宅） */
-export function defaultPicked(rows: readonly { residentId: number; state: AttendanceState }[]): Set<number> {
-  return new Set(rows.filter((r) => attendedState(r.state)).map((r) => r.residentId))
+/** 印刷する方の既定（休み・到着前の入院中を除く全員＝contactAttended・2026-12-16 本人指示。それまでは在席・帰宅だけ） */
+export function defaultPicked(rows: readonly { residentId: number; state: AttendanceState; hospitalized?: boolean }[]): Set<number> {
+  return new Set(rows.filter((r) => contactAttended(r.state, r.hospitalized === true)).map((r) => r.residentId))
 }
 
 /** 連絡帳の画面のルート（業務日は ?day= で持つ。今日は付けない） */

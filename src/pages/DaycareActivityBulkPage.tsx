@@ -75,7 +75,7 @@ import {
   otherActivitiesOf,
 } from '../lib/daycareActivity'
 import type { ActivityAddOutcome, ActivityParticipation, DaycareActivity } from '../lib/daycareActivity'
-import { personPath, readPersonDay } from '../lib/daycarePerson'
+import { daycareAheadLimit, personPath, readDaycareDayAhead } from '../lib/daycarePerson'
 import {
   DAYCARE_BLANK_CELL_CLS,
   DAYCARE_CATEGORY_CLS,
@@ -167,7 +167,7 @@ export function DaycareActivityBulkPage({ staff = undefined, actorId = null }: D
   const [search] = useSearchParams()
   const navigate = useNavigate()
   const [today, setToday] = useState(todayIso())
-  const day = readPersonDay(search.get('day'), today)
+  const day = readDaycareDayAhead(search.get('day'), today)
   const [data, setData] = useState<BulkData | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [loading, setLoading] = useState(true)
@@ -367,7 +367,7 @@ export function DaycareActivityBulkPage({ staff = undefined, actorId = null }: D
   const targets = board === null ? [] : activityTargets(board.rows)
   const nameOf = (id: number) => residents.find((r) => r.id === id)?.name ?? `利用者ID ${id}`
   const missing = data?.activityMissing ?? false
-  const canWrite = gate !== null && gate.observed && gate.value === true && !missing && data !== null && data.activities !== null && day <= today
+  const canWrite = gate !== null && gate.observed && gate.value === true && !missing && data !== null && data.activities !== null
   const rowOf = (rid: number) => board?.rows.find((r) => r.residentId === rid)
 
   // その日のサーバーの行（`${rid}\t${label}` → 行）と、この端末の送信待ちの重ね（1人の画面の活動の欄の shown を全員分に広げたもの）
@@ -790,8 +790,8 @@ export function DaycareActivityBulkPage({ staff = undefined, actorId = null }: D
         </span>
         <button
           type="button"
-          onClick={() => goDay(addDays(day, 1) > today ? day : addDays(day, 1))}
-          disabled={day >= today}
+          onClick={() => goDay(addDays(day, 1) > daycareAheadLimit(today) ? day : addDays(day, 1))}
+          disabled={day >= daycareAheadLimit(today)}
           className="min-h-tap min-w-tap rounded border border-border-strong bg-surface px-3 text-lg text-ink disabled:text-ink3"
           aria-label="次の日へ"
         >

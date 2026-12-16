@@ -105,7 +105,8 @@ import {
   mealSourceLabel,
   personNav,
   personPath,
-  readPersonDay,
+  daycareAheadLimit,
+  readDaycareDayAhead,
   settleQueuedFluid,
   snackLabel,
 } from '../lib/daycarePerson'
@@ -213,7 +214,7 @@ export function DaycarePersonPage({ staff = undefined, actorId = null }: Daycare
   const residentId = Number(params.residentId)
   const validId = Number.isSafeInteger(residentId) && residentId > 0
   const [today, setToday] = useState(todayIso())
-  const day = readPersonDay(search.get('day'), today)
+  const day = readDaycareDayAhead(search.get('day'), today)
   const [data, setData] = useState<PersonData | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [loading, setLoading] = useState(true)
@@ -936,8 +937,8 @@ export function DaycarePersonPage({ staff = undefined, actorId = null }: Daycare
         </span>
         <button
           type="button"
-          onClick={() => goDay(addDays(day, 1) > today ? day : addDays(day, 1))}
-          disabled={day >= today}
+          onClick={() => goDay(addDays(day, 1) > daycareAheadLimit(today) ? day : addDays(day, 1))}
+          disabled={day >= daycareAheadLimit(today)}
           className="min-h-tap min-w-tap rounded border border-border-strong bg-surface px-3 text-lg text-ink disabled:text-ink3"
           aria-label="次の日へ"
         >
@@ -1012,7 +1013,6 @@ export function DaycarePersonPage({ staff = undefined, actorId = null }: Daycare
   const opsDisabled = !canWrite || ops.busy.has(residentId) || attPending
   /** 到着・帰宅の時刻を変える操作: 今日は誰でも・過去の日は事務所のログインだけ（0042 のトリガと同じ規則） */
   const timesOk = canChangeDaycareTimes(day, today, role)
-  const attended = row !== undefined && (row.state === 'present' || row.state === 'left')
   const hospitalizedPlanned = row !== undefined && row.hospitalized && row.state === 'planned'
   /**
    * 予定も記録も無い在籍中の方（今日の画面の〔予定にない方を追加〕から来た方）: ボタンの名前を〔予定外で到着〕と分ける
@@ -1025,6 +1025,8 @@ export function DaycarePersonPage({ staff = undefined, actorId = null }: Daycare
   const hospitalMeal = data.meals.some((m) => m.meal.resident_id === residentId && m.meal.status === 'hospital')
   /** 休みの方に入浴の記録（自動・人の入浴）が残っている＝「欠席」に直す要る */
   const absentBathLeft = row !== undefined && row.state === 'absent' && (bst.kind === 'auto' || bst.kind === 'done')
+  /** 入浴は到着を見ずに記録できる（2026-12-16 本人指示）。休み・到着前の入院中の方だけ出さない */
+  const bathOk = row !== undefined && row.state !== 'absent' && !hospitalizedPlanned
   const opsMsg = ops.rowMsg.get(residentId)
   const opBtn = 'min-h-tap min-w-tap rounded border border-border-strong bg-surface px-4 text-base text-ink disabled:text-ink3'
   const opPrimary =
@@ -1239,9 +1241,9 @@ export function DaycarePersonPage({ staff = undefined, actorId = null }: Daycare
           {absentBathLeft ? '（休みの方に入浴の記録が残っています）' : null}
         </p>
         {/* 入浴の操作（2026-10-24 に今日の画面の入浴の欄から移した。来た方は区分・中止、休みの方は残った入浴を「欠席」に直す） */}
-        {row !== undefined && (attended || absentBathLeft) ? (
+        {row !== undefined && (bathOk || absentBathLeft) ? (
           <div className="flex flex-wrap gap-gap" role="group" aria-label="入浴の記録">
-            {attended && bst.kind === 'todo' ? (
+            {bathOk && bst.kind === 'todo' ? (
               <button type="button" onClick={() => ops.onBathAsPlanned(row)} disabled={opsDisabled} className={opPrimary}>
                 予定どおり実施
               </button>
@@ -1251,7 +1253,7 @@ export function DaycarePersonPage({ staff = undefined, actorId = null }: Daycare
             </button>
           </div>
         ) : (
-          <p className="text-sm text-ink2">入浴は、到着の後に記録できます。</p>
+          <p className="text-sm text-ink2">休み・入院中の方の入浴は記録しません。</p>
         )}
       </section>
 

@@ -68,11 +68,14 @@ async function clock() {
 }
 
 /** 施設の旗を全部オンにする（施設 A は今ある行を書き換える・施設 B は行を足す＝段階③（0053）の施設ごとの一意で書ける） */
-async function flagsOn(t) {
+async function flagsOn(t, c) {
   for (const k of FLAGS) {
     const n = (await client.query(`update public.app_settings set value = 'true' where key = $1 and tenant_id = $2`, [k, t])).rowCount
     if (n === 0) await q(`insert into public.app_settings (key, value, tenant_id) values ($1, 'true', $2)`, [k, t])
   }
+  // 0073: デイの自動の到着は決まった時刻（既定 9:00）。今の時刻で流すため、施設の到着の時刻を予定の開始（今の5分前）に合わせる
+  await q(`insert into public.app_settings (key, value, tenant_id) values ('auto_daycare_arrive_time', $1, $2)
+           on conflict (tenant_id, key) do update set value = excluded.value`, [c.st, t])
   const n = (await client.query(`update public.app_settings set value = '' where key = 'daycare_closed_dates' and tenant_id = $1`, [t])).rowCount
   if (n === 0) await q(`insert into public.app_settings (key, value, tenant_id) values ('daycare_closed_dates', '', $1)`, [t])
 }
@@ -98,8 +101,8 @@ async function seedTwo({ flagsB = true } = {}) {
   const c = await clock()
   await seedTenant(A, c)
   await seedTenant(B, c)
-  await flagsOn(A)
-  if (flagsB) await flagsOn(B)
+  await flagsOn(A, c)
+  if (flagsB) await flagsOn(B, c)
   return c
 }
 
@@ -277,7 +280,7 @@ await inTx('よその施設がその日の写しを持っていても、開所�
 await inTx('施設が1つの時は、入口の結果が本体を直接呼んだ時と同じ', async () => {
   const c = await clock()
   await seedTenant(A, c)
-  await flagsOn(A)
+  await flagsOn(A, c)
   const snap = async () => ({
     med: await q(`select resident_id::int, slot, status, auto, client_key, tenant_id::text from public.med_admin where admin_on = $1::date order by 1`, [c.day]),
     bath: await q(`select resident_id::int, result, auto, client_key, tenant_id::text from public.bath_records where bath_on = $1::date order by 1`, [c.day]),

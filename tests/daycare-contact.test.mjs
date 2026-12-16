@@ -261,7 +261,9 @@ if (C === null) {
       const withNote = C.buildContactSheet(input({ state: 'absent', note: { body: 'お大事になさってください', nurse_note: null } }))
       assert.equal(withNote.staff.personal, 'お大事になさってください')
       assert.equal(C.buildContactSheet(input({ state: 'planned', hospitalized: true })).absentText, '入院中のため、本日はお休みでした。')
-      assert.equal(C.buildContactSheet(input({ state: 'planned' })).absentText, '本日のご利用の記録はありません。')
+      // 2026-12-16 本人指示（連絡帳も到着を見ない）: 到着を押していない方は来た方として刷る
+      assert.equal(C.buildContactSheet(input({ state: 'planned' })).attended, true)
+      assert.equal(C.buildContactSheet(input({ state: 'planned' })).absentText, null)
       // 帰宅した方は来た方
       assert.equal(C.buildContactSheet(input({ state: 'left' })).attended, true)
     })
@@ -305,7 +307,9 @@ if (C === null) {
         { residentId: 3, state: 'absent' },
         { residentId: 4, state: 'planned' },
       ]
-      assert.deepEqual([...C.defaultPicked(rows)].sort(), [1, 2])
+      // 2026-12-16 本人指示: 到着を押していない方も既定で選ぶ（休み・到着前の入院中は外す）
+      assert.deepEqual([...C.defaultPicked(rows)].sort(), [1, 2, 4])
+      assert.deepEqual([...C.defaultPicked([{ residentId: 5, state: 'planned', hospitalized: true }, { residentId: 6, state: 'present', hospitalized: true }])], [6])
       assert.equal(C.contactPath(DAY, DAY), '/record/daycare/contact')
       assert.equal(C.contactPath('2026-11-08', DAY), '/record/daycare/contact?day=2026-11-08')
       assert.equal(C.contactNoteOf([{ id: 1, resident_id: 2, day: DAY, body: 'x', nurse_note: null, printed_at: null, rev: 1 }], 2, DAY)?.id, 1)
@@ -1065,7 +1069,8 @@ describe('項目ごとの記載・各画面との連動（静的検査・2026-11
     assert.match(dlg, /saveDaycareContactField\(\{/)
     assert.match(dlg, /setMsg\(f, \{ tone: 'warn', text: conflictText\(cur\) \}\)/)
     assert.match(dlg, /getKindInputGate\('daycare'\)/)
-    assert.match(dlg, /canEditPastDaycareTimes\(role\)/)
+    // 2026-12-16 本人指示: 過去の日も役割を問わず書ける（サーバーも 0073）
+    assert.doesNotMatch(dlg, /canEditPastDaycareTimes|MSG_PAST_OFFICE/)
     assert.match(dlg, /const canSave = inputsOn && actorId !== null && dirtyFields\.length > 0/)
     assert.match(dlg, /useEffect\(\(\) => registerUnsaved\(\(\) => dirtyRef\.current\), \[\]\)/)
     assert.doesNotMatch(dlg + hook, /supabase|\.from\(/)

@@ -10,10 +10,11 @@
 //   4. 長さの上限（共通 200字・個別 200字・看護職 150字）は 23514
 //   5. よその施設の利用者・職員を指す行は 23503・よその施設の行は見えない・書けない・許可リストに無い人は何も見えない・anon は読めない
 //   6. 物理削除はできない（delete の権限なし）・冪等（もう一度流しても通り、最後の確かめが ok）
-//   7. 過去の日の守り（2026-11-09 反証 軽3）: 現場（field）のログインは今日だけ書ける・過去の日は 42501・事務所と役割の分からない
-//      接続は過去の日も書ける・未来の日は誰も書けない（22023）・トリガ関数は誰も実行できない
+//   7. 過去の日の守り（2026-11-09 反証 軽3・2026-12-16 本人指示で改めた＝0073）: 人ごとの行（daycare_contact_notes）は現場（field）の
+//      ログインも過去の日に書ける。共通の一文（daycare_day_notes）は現場は今日だけ・過去の日は 42501。未来の日は誰も書けない（22023）・
+//      トリガ関数は誰も実行できない
 //   8. 項目ごとの記載の4欄（0064・2026-11-18）: 各200字まで（201字は欄ごとの制約で 23514）・1つの欄だけ直すと他の欄は変わらない・
-//      現場のログインは過去の日の4欄を書けない（42501）・事務所は書ける
+//      現場のログインも過去の日の4欄を書ける（0073）・事務所も書ける
 // 日付: 1〜6 は過去の決まった日（2026-11-01〜03）を使い、役割の分からない接続（test.role 未設定＝my_role() が null）で書く
 //   （過去の日の守りは役割が null なら止めない＝どの日に流しても同じ結果）。7 の今日・未来の日は SQL の now() から作る
 // 1件ずつトランザクションを張り、最後に必ず rollback する（表に何も残さない）。個人情報は置かない（利用者01・職員01 と数値IDだけ）。
@@ -235,7 +236,7 @@ async function asRole(tenant, role, fn) {
     await client.query(`select set_config('test.role', '', true)`)
   }
 }
-await inTx('過去の日の守り: 現場は今日だけ・過去の日は事務所・未来の日は誰も書けない', async () => {
+await inTx('過去の日の守り: 人ごとの行は現場も過去の日に書ける・共通の一文は過去の日は事務所・未来の日は誰も書けない（0073）', async () => {
   await seedTwo()
   const today = (await q(`select ((now() at time zone 'Asia/Tokyo')::date)::text d`))[0].d
   const tomorrow = (await q(`select ((now() at time zone 'Asia/Tokyo')::date + 1)::text d`))[0].d
@@ -243,19 +244,19 @@ await inTx('過去の日の守り: 現場は今日だけ・過去の日は事務
   const fToday = await asRole(A, 'field', () => q(`insert into public.daycare_contact_notes (resident_id, day, body) values (1101, $1, '今日のひと言') returning id`, [today]))
   ok('現場のログインは今日の行を書ける', Array.isArray(fToday) && fToday.length === 1, fToday)
   const fPast = await asRole(A, 'field', () => q(`insert into public.daycare_contact_notes (resident_id, day, body) values (1102, $1, '過去のひと言')`, [past]))
-  ok('現場のログインは過去の日の行を書けない（42501）', fPast.error === '42501', fPast)
+  ok('現場のログインも過去の日の行を書ける（0073）', Array.isArray(fPast), fPast)
   const fPastDay = await asRole(A, 'field', () => q(`insert into public.daycare_day_notes (day, body) values ($1, '過去の一文')`, [past]))
   ok('現場のログインは過去の日の共通の一文も書けない（42501）', fPastDay.error === '42501', fPastDay)
-  const oPast = await asRole(A, 'office', () => q(`insert into public.daycare_contact_notes (resident_id, day, body) values (1102, $1, '過去のひと言') returning id`, [past]))
+  const oPast = await asRole(A, 'office', () => q(`insert into public.daycare_contact_notes (resident_id, day, body) values (1102, '2026-11-03', '過去のひと言') returning id`))
   ok('事務所のログインは過去の日の行を書ける', Array.isArray(oPast) && oPast.length === 1, oPast)
   const fUpd = await asRole(A, 'field', () => q(`update public.daycare_contact_notes set nurse_note = '直し' where id = $1 returning id`, [oPast[0].id]))
-  ok('現場のログインは過去の日の行を直せない（印刷した時刻も同じ・42501）', fUpd.error === '42501', fUpd)
+  ok('現場のログインも過去の日の行を直せる（0073）', Array.isArray(fUpd) && fUpd.length === 1, fUpd)
   const fPrinted = await asRole(A, 'field', () => q(`update public.daycare_contact_notes set printed_at = now() where id = $1 returning id`, [oPast[0].id]))
-  ok('現場のログインは過去の日の印刷した時刻も書けない（画面は失敗を黙って印刷を止めない）', fPrinted.error === '42501', fPrinted)
+  ok('現場のログインも過去の日の印刷した時刻を書ける（0073）', Array.isArray(fPrinted) && fPrinted.length === 1, fPrinted)
   const aPast = await asRole(A, 'admin', () => q(`update public.daycare_contact_notes set nurse_note = '管理者の直し' where id = $1 returning id`, [oPast[0].id]))
   ok('管理者のログインは過去の日の行を直せる', Array.isArray(aPast) && aPast.length === 1, aPast)
   const fMove = await asRole(A, 'field', () => q(`update public.daycare_contact_notes set day = $2 where id = $1 returning id`, [fToday[0].id, past]))
-  ok('現場のログインは今日の行を過去の日へ移せない（42501）', fMove.error === '42501', fMove)
+  ok('現場のログインも今日の行を過去の日へ移せる（人ごとの行は過去の日の守りが無い・0073）', Array.isArray(fMove) && fMove.length === 1, fMove)
   const futOffice = await asRole(A, 'office', () => q(`insert into public.daycare_day_notes (day, body) values ($1, '明日の一文')`, [tomorrow]))
   ok('未来の日は事務所でも書けない（22023）', futOffice.error === '22023', futOffice)
   const futServer = await tryq(`insert into public.daycare_contact_notes (resident_id, day, body, tenant_id) values (1101, $1, '明日', $2)`, [tomorrow, A])
@@ -293,10 +294,10 @@ await inTx('項目ごとの記載の4欄: 200字まで・1つの欄だけ直せ�
   ok('現場のログインは今日の4欄を書ける', Array.isArray(fToday) && fToday.length === 1, fToday)
   for (const f of SECTIONS) {
     const fUpd = await asRole(A, 'field', () => q(`update public.daycare_contact_notes set ${f} = '直し' where id = $1 returning id`, [ins[0].id]))
-    ok(`現場のログインは過去の日の ${f} を直せない（42501）`, fUpd.error === '42501', fUpd)
+    ok(`現場のログインも過去の日の ${f} を直せる（0073）`, Array.isArray(fUpd) && fUpd.length === 1, fUpd)
   }
   const fIns = await asRole(A, 'field', () => q(`insert into public.daycare_contact_notes (resident_id, day, behavior_note) values (1102, '2026-11-03', '過去の様子')`))
-  ok('現場のログインは過去の日に4欄の行を足せない（42501）', fIns.error === '42501', fIns)
+  ok('現場のログインも過去の日に4欄の行を足せる（0073）', Array.isArray(fIns), fIns)
   const oUpd = await asRole(A, 'office', () => q(`update public.daycare_contact_notes set behavior_note = '事務所の直し' where id = $1 returning id`, [ins[0].id]))
   ok('事務所のログインは過去の日の4欄を直せる', Array.isArray(oUpd) && oUpd.length === 1, oUpd)
 })
