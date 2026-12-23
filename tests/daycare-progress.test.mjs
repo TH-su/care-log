@@ -406,7 +406,8 @@ describe('静的検査（計画B）', () => {
     assert.doesNotMatch(today, /progressMarkText/)
     assert.match(list, /<p className="flex flex-wrap gap-1">\s*\{marks\.map\(\(mk\) => \(/)
     // カードのボタンは今までどおり2つ（〔休み〕〔取消〕）だけ
-    assert.equal((list.match(/<button/g) ?? []).length, 2)
+    // 2026-12-23 段1b（固定し直し・意図は同じ）: 「確かめること」の旗が入っている今日だけ、休みの方のボタンが〔取消〕から〔来た〕に代わる（1枚に出るのは今までどおり1つ）ので、書いてある数は3つ
+    assert.equal((list.match(/<button/g) ?? []).length, 3)
   })
   it('印の説明は一覧の下（〔＋ 予定にない方を追加〕の横）に1行。上の段には足さない', () => {
     // 2026-11-09 反証 軽2・軽3（固定し直し・意図は同じ）: 済は「実線」（地を塗らない）・「細い点線＝読めない」を足した

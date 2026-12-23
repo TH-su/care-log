@@ -71,7 +71,7 @@ import { loadDaycareDayParts } from '../lib/daycareDayLoad'
 import type { DaycareDayReaders } from '../lib/daycareDayLoad'
 import { RecorderBar } from '../components/RecorderBar'
 import { ErrorBlock, LoadingBlock, ResidentPickerModal, useToast } from '../components/ui'
-import { hasTimes, useDaycareAttendanceOps } from '../components/DaycareAttendanceOps'
+import { hasTimes, hmShort, useDaycareAttendanceOps } from '../components/DaycareAttendanceOps'
 import { HAIBEN_DAYCARE_HREF, writeDaycareHandoffFor } from '../lib/daycareHandoff'
 import {
   daycareDayMemo,
@@ -81,6 +81,7 @@ import {
   memoWithAttendance,
   memoWithBath,
   memoWithoutAttendance,
+  memoWithoutBath,
   rememberDaycareDay,
   updateDaycareDayMemo,
 } from '../lib/daycareDayMemo'
@@ -93,10 +94,15 @@ import {
   daycareBathStatus,
   daycareBulkRows,
   daycareVitalKey,
+  isRestApproved,
   nowHm,
   vitalNeedsRecheck,
 } from '../lib/daycare'
 import type { KeyedVital } from '../lib/daycare'
+import { attendanceCheckNeeded, daycareLeavePlan, daycareTodos } from '../lib/daycareTodo'
+import type { DaycareRecordPresence, DaycareTodoContext } from '../lib/daycareTodo'
+import { useDaycareDayState } from '../hooks/useDaycareDayState'
+import { DaycareChangesButton, DaycareChangesUnreadNote, DaycareTodoPanel } from '../components/DaycareTodoPanel'
 import {
   DAYCARE_CATEGORY_CLS,
   PROGRESS_MARK_CLS,
@@ -307,7 +313,7 @@ export function DaycareNav({
 }
 
 /** 予定の帯（3値・名簿に無い方・照合できない予定・写し） */
-function PlanBanners({ data, notInRoster, unconfirmed, today }: { data: DayData; notInRoster: number; unconfirmed: number; today: string }) {
+function PlanBanners({ data, source, notInRoster, unconfirmed, today }: { data: DayData; source: DaycarePlanSource; notInRoster: number; unconfirmed: number; today: string }) {
   const out: ReactNode[] = []
   if (data.missing) {
     out.push(
@@ -321,7 +327,7 @@ function PlanBanners({ data, notInRoster, unconfirmed, today }: { data: DayData;
         <span aria-hidden="true">▲ </span>予定を確かめられません（週間計画の写しが読めません）。「予定なし」ではありません。来所した方は〔予定にない方を追加〕でカードを足し、そのカードを押した1人の画面の〔予定外で到着〕で記録できます。
       </p>,
     )
-  } else if (data.planSource === 'none') {
+  } else if (source === 'none') {
     out.push(
       <p key="none" role="status" className="rounded-lg border border-border bg-surface2 p-3 text-base text-ink">
         本日のデイの予定はありません（週間計画で確かめました）。
@@ -365,6 +371,8 @@ export interface DaycarePageProps {
 export function DaycarePage({ staff = undefined, actorId = null }: DaycarePageProps = {}) {
   const { toast, show } = useToast()
   const [today, setToday] = useState(todayIso())
+  /** いまの時刻（1分ごと。段1b の「確かめること」・帰りの抜けの出始めを、開いたままの画面でも進める） */
+  const [clock, setClock] = useState(nowHm())
   // 月の実績の日ごとの表・1人の画面の〔デイの一覧へ〕から開いた日（?day=・2026-11-10 計画E）。開いた時の1回だけ読み、下で URL から外す
   // （再読み込みは今までどおり今日を開く＝過去の日を開いたまま次の日の記録を始めない）。形が違う・未来の日は今日。?day= が無ければ今までどおり今日。
   // 判断は純関数 initialDayFromUrl（daycareMonth.ts）
@@ -428,7 +436,10 @@ export function DaycarePage({ staff = undefined, actorId = null }: DaycarePagePr
 
   // ── 時計（60秒ごと・画面に戻った時に今日を取り直す） ──
   useEffect(() => {
-    const tick = () => setToday(todayIso())
+    const tick = () => {
+      setToday(todayIso())
+      setClock(nowHm())
+    }
     const t = window.setInterval(tick, 60_000)
     const vis = () => {
       if (document.visibilityState === 'visible') tick()
@@ -593,6 +604,10 @@ export function DaycarePage({ staff = undefined, actorId = null }: DaycarePagePr
     void loadNoteCount(day, false)
   }, [day, reloadKey, loadNoteCount])
 
+  // ── 段1b: デイ利用表の当日の変更・承認待ち・出欠を確かめた印（1日の読み込みとは別に持つ＝読めなくても画面を止めない） ──
+  const dayState = useDaycareDayState(day, reloadKey)
+  const dayChanges = dayState.state?.changes ?? null
+
   // ── 他の端末の変更（Realtime）と送信待ちの減り（送れた）で読み直す ──
   const reloadTimer = useRef<number | null>(null)
   const scheduleReload = useCallback(() => {
@@ -685,8 +700,8 @@ export function DaycarePage({ staff = undefined, actorId = null }: DaycarePagePr
     () =>
       data === null
         ? null
-        : buildDaycareBoard({ planRows: data.planRows, source: data.planSource, residents, attendance: data.attendance, extraIds }),
-    [data, residents, extraIds],
+        : buildDaycareBoard({ planRows: data.planRows, source: data.planSource, residents, attendance: data.attendance, extraIds, changes: dayChanges }),
+    [data, residents, extraIds, dayChanges],
   )
   // 排泄ケアアプリへの受け渡し（su_daycare_handoff_v1・§9.7）: 今日の一覧を作るたびに書き直す（開いた時・休みとその取り消し・
   // 〔元に戻す〕の後＝出欠が変わると一覧が作り直される）。過去の日は書かない。控えで開いた今日の一覧からは書いてよい
@@ -762,10 +777,16 @@ export function DaycarePage({ staff = undefined, actorId = null }: DaycarePagePr
       updateDaycareDayMemo((m) => memoWithBath(m, r))
       setData((prev) => (prev === null || prev.day !== r.bath_on ? prev : { ...prev, baths: [...prev.baths.filter((b) => b.resident_id !== r.resident_id), r] }))
     },
+    dropBath: (r) => {
+      updateDaycareDayMemo((m) => memoWithoutBath(m, r))
+      setData((prev) => (prev === null || prev.day !== r.bath_on ? prev : { ...prev, baths: prev.baths.filter((b) => b.id !== r.id) }))
+    },
     scheduleReload,
     ensureOpened,
     show,
     resetKey: reloadKey,
+    todoOn: dayState.state?.on === true,
+    arriveAt: dayState.state?.arrive,
   })
 
   const addExtra = (id: number | null) => {
@@ -905,7 +926,7 @@ export function DaycarePage({ staff = undefined, actorId = null }: DaycarePagePr
   const vitalsWaiting = board.rows.filter((r) => r.state === 'present' && !vitalsTileDone(vitalsDone(r.residentId), countBlankOf(r.residentId))).length
   // 入浴を確かめていない方（代表者の決定 2026-10-23 の 3: 自動の行は「済」で数えない。12:30 を過ぎても行が無い方と、
   // 休みの方に自動の行が残っている方だけ＝daycare.ts の bathCountsUnchecked）
-  const bathClock = { pastDay: data.day < today, nowHm: nowHm() }
+  const bathClock = { pastDay: data.day < today, nowHm: clock }
   const bathUnchecked = board.rows.filter((r) => bathCountsUnchecked(daycareBathStatus(bathOf(r.residentId), r.bathingPlanned), r.state, bathClock)).length
 
   // 進み具合の印（2026-11-09 計画B・daycareProgress.ts）。カードの段4に使う（切り替えの未入力の数は計画B2 で一括の画面と同じ数え方にした＝下の navPending）。
@@ -923,7 +944,8 @@ export function DaycarePage({ staff = undefined, actorId = null }: DaycarePagePr
         id,
         daycareProgressMarks({
           state: r.state,
-          hospitalized: r.hospitalized,
+          // 休みを承認済みの方（段1b）は、入院中の方と同じく来るまで対象外の印
+          hospitalized: r.hospitalized || isRestApproved(r),
           // 2026-11-10 確認の反証 軽5（仮置き）: VS の済も件数の帯と同じ vitalsTileDone（値が1つでもあるか、5欄が値か〔未測定〕で埋まった）。
           // 要確認（基準外）は値のある時だけ
           vitals: data.vitalsOk ? { done: vitalsTileDone(vDone, countBlankOf(id)), abnormal: vDone && vitalsAbnormal(id) } : null,
@@ -975,6 +997,28 @@ export function DaycarePage({ staff = undefined, actorId = null }: DaycarePagePr
         })
       : undefined
 
+  // 段1b「確かめること」（daycareTodo.ts の表1枚で決める・1人に1つ）
+  /** デイの記録が1つでもあるか（来所だけの方を見分ける）。昼食・水分（取り込みで入る）と自動の入浴は根拠にしない */
+  const recordsOf = (id: number): DaycareRecordPresence => {
+    const bath = bathOf(id)
+    const some =
+      vitalsDone(id) ||
+      (activityRead !== null && activityCellsFilled(activityShownCells(activityRead, activityPending, id, data.day))) ||
+      (trainingRead !== null && trainingFilled(trainingRead, trainingPending, id, data.day)) ||
+      (bath !== null && !bath.auto && bath.result !== 'cancel')
+    if (some) return 'some'
+    return data.vitalsOk && data.bathsOk && activityRead !== null && trainingRead !== null ? 'none' : 'unknown'
+  }
+  const st = dayState.state !== null && dayState.state.on ? dayState.state : null
+  const todoCtx: DaycareTodoContext = { pastDay: data.day < today, nowHm: clock, arrive: st?.arrive ?? '09:00', bathOf, recordsOf }
+  // 押した記録がまだ送信待ちの方は出さない（もう直してある。届くと一覧の記録が変わる）
+  const todoRows =
+    st === null || data.day !== day || isFuture
+      ? []
+      : board.rows.filter((r) => !hasPendingDaycareAttendance(r.residentId, data.day, r.attendance?.id ?? null))
+  const todos = daycareTodos(todoRows, todoCtx)
+  const leavePlan = daycareLeavePlan(todoRows, todos, todoCtx)
+
   // value=null＝読めない（バイタル・入浴を読めなかった日は数を「—」にし、▲ の注意の形にしない＝確認の反証 軽2）
   const tiles: { label: string; value: number | null; tone?: 'warn' }[] = [
     { label: '予定', value: c.planned },
@@ -1021,13 +1065,40 @@ export function DaycarePage({ staff = undefined, actorId = null }: DaycarePagePr
         navPending,
       )}
       {limits.failed ? <VitalLimitsFailedNote className="" onRetry={() => void limits.refresh()} /> : null}
-      <PlanBanners data={data} notInRoster={board.notInRoster} unconfirmed={board.unconfirmed} today={today} />
+      <PlanBanners data={data} source={board.source} notInRoster={board.notInRoster} unconfirmed={board.unconfirmed} today={today} />
       {/* その日に読めなかった項目があれば1行で知らせる（読めない項目の名前だけ・印は細い点線＝親の決定 2026-11-09）。カードがある時だけ */}
       {unreadNotice !== null && board.rows.length > 0 ? (
         <p role="status" className="rounded-lg border border-warn bg-warn-bg p-3 text-base text-ink">
           <span aria-hidden="true">▲ </span>
           {unreadNotice}
         </p>
+      ) : null}
+
+      {/* 段1b: 当日の変更を読めない（承認済みの休み・追加の方が、一覧に入っていないかもしれない） */}
+      {dayState.unread && data.day === day ? <DaycareChangesUnreadNote onRetry={() => void dayState.refresh()} /> : null}
+      {/* 段1b「確かめること」（承認が遅れた休み・追加・時間の変更、来所だけの方、出欠の確かめ、帰りの抜け）。何も無い日は出さない */}
+      {st !== null && data.day === day ? (
+        <DaycareTodoPanel
+          day={day}
+          pastDay={day < today}
+          canFixTimes={canEditPastDaycareTimes(role)}
+          state={st}
+          failed={dayState.failed}
+          rows={board.rows}
+          todos={todos}
+          leave={leavePlan}
+          checkNeeded={board.rows.length > 0 && attendanceCheckNeeded(st, todoCtx)}
+          offline={data.memoAt !== null}
+          canWrite={canWrite}
+          actorId={actorId}
+          nameOf={nameOf}
+          busy={ops.busy}
+          msgs={ops.rowMsg}
+          onTodo={ops.onTodo}
+          leaveAll={ops.leaveAll}
+          onChecked={dayState.setCheck}
+          show={show}
+        />
       ) : null}
 
       {board.rows.length === 0 ? (
@@ -1075,8 +1146,19 @@ export function DaycarePage({ staff = undefined, actorId = null }: DaycarePagePr
                       </span>
                     </Link>
                   </div>
-                  {/* 休み（リンクの外の別のボタン。休みの方は〔取消〕だけ・理由は1人の画面で選ぶ） */}
-                  {absent ? (
+                  {/* 休み（リンクの外の別のボタン。休みの方は〔取消〕だけ・理由は1人の画面で選ぶ）。
+                      段1b の旗が入っていれば、今日の休みの方は〔来た〕の1回で戻す（到着の時刻を選ぶ・予定に戻すだけの時は1人の画面） */}
+                  {absent && st !== null && day === today ? (
+                    <button
+                      type="button"
+                      onClick={() => void ops.onCame(row)}
+                      disabled={disabled}
+                      aria-label={`${name}さんが来た（今の時刻で到着を記録する）`}
+                      className={`relative z-[1] shrink-0 ${REST_BTN}`}
+                    >
+                      来た
+                    </button>
+                  ) : absent ? (
                     <button
                       type="button"
                       onClick={() => ops.askCancelAbsent(row)}
@@ -1185,6 +1267,18 @@ export function DaycarePage({ staff = undefined, actorId = null }: DaycarePagePr
         >
           月の実績
         </Link>
+        {/* 段1b: 当日の変更の一覧（読むだけ）と、出欠を確かめた印。上の段には足さない（30名が1画面に入る高さを保つ） */}
+        {st !== null ? <DaycareChangesButton state={st} nameOf={nameOf} /> : null}
+        {st !== null && st.check !== null ? (
+          <p className="text-base text-ink">
+            <span aria-hidden="true">✓ </span>出欠を確かめた <span className="font-num">{hmShort(new Date(st.check.at).toTimeString().slice(0, 5))}</span>
+            {st.check.by !== null ? `　${(staff ?? []).find((s) => s.id === st.check?.by)?.name ?? `職員ID ${st.check.by}`}` : ''}
+          </p>
+        ) : null}
+        {/* 過ぎた日に、誰も確かめていなかった事を残して見せる（事務所のログインは上の帯で押せる） */}
+        {st !== null && day < today && attendanceCheckNeeded(st, todoCtx) && !canEditPastDaycareTimes(role) ? (
+          <p className="text-base text-ink">出欠を確かめた記録がありません。</p>
+        ) : null}
         {/* 印の説明（一覧の下に1行。上の段には足さない＝2026-11-09 計画B） */}
         {board.rows.length > 0 ? (
           <p className="text-sm text-ink2">印: VS バイタル・食 昼食・活 活動・訓 訓練・浴 入浴（実線＝済・点線＝未・枠なし＝対象外・太枠＝要確認・細い点線＝読めない）・⚑ 申し送り（数）</p>

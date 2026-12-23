@@ -43,6 +43,7 @@ import {
 import type { CellConflict, CellEditInput, DaycareMealRow, MealCellField, MealTarget } from '../lib/db'
 import { useToast } from '../components/ui'
 import { buildDaycareBoard, nowHm } from '../lib/daycare'
+import type { DaycareDayChange } from '../lib/daycareChanges'
 import { DAYCARE_BLANK_CELL_CLS, lunchBlankFields, lunchShownWith } from '../lib/daycareProgress'
 import {
   LUNCH_SELECT_OPTIONS,
@@ -129,6 +130,8 @@ export interface DaycareLunchColumnsInput {
   reloadKey: number
   /** その日の材料（画面が読んだもの。読めていない間は null） */
   materials: DaycareLunchMaterials | null
+  /** デイ利用表の当日の変更（段1b・画面が読んだもの） */
+  changes: readonly DaycareDayChange[] | null
   /** 送信待ちが増減した回数（画面の queueSubscribe の数。知らせの出し直しに使う） */
   queueTick: number
 }
@@ -165,6 +168,7 @@ export function useDaycareLunchColumns({
   gate,
   reloadKey,
   materials,
+  changes,
   queueTick,
 }: DaycareLunchColumnsInput): DaycareLunchColumns {
   const [data, setData] = useState<MealsData | null>(null)
@@ -285,8 +289,8 @@ export function useDaycareLunchColumns({
   // その日の材料は画面が読んだもの（同じ日の時だけ使う）
   const mat = materials !== null && materials.day === day ? materials : null
   const board = useMemo(
-    () => (mat === null ? null : buildDaycareBoard({ planRows: mat.planRows, source: mat.planSource, residents, attendance: mat.attendance })),
-    [mat, residents],
+    () => (mat === null ? null : buildDaycareBoard({ planRows: mat.planRows, source: mat.planSource, residents, attendance: mat.attendance, changes })),
+    [mat, residents, changes],
   )
   const came = useMemo(() => (board === null ? [] : mealBulkRows(board.rows)), [board])
   const cameKey = came.map((r) => r.residentId).join(',')

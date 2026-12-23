@@ -1,0 +1,429 @@
+// デイ 段1b（2026-12-23・本人指示）: デイ利用表の当日の変更を一覧に重ねる・「確かめること」の判定・帰りの抜け・出欠の確かめ。
+// 実行: npm test
+//
+// 1. 重ね方（src/lib/daycareChanges.ts・buildDaycareBoard）: 休み・追加・時間の変更・2件の予定・照合できない方・元の行を書き換えない
+// 2. 判定の表（src/lib/daycareTodo.ts）: 承認後の予定 × 今の状態 × 自動の記録か × 時刻 で、1人に1つだけ
+// 3. 帰りの抜け（予定の時刻で入れられる方・先に確かめる方・1人ずつの方）
+// 4. db.ts（偽の Supabase・通信しない）: 関数が無い DB・旗が切・形が崩れた一覧・圏外・出欠を確かめた印・到着の自動の印を外す
+// 個人情報は置かない（数値IDだけ）。
+
+import { readFileSync } from 'node:fs'
+import { describe, it } from 'node:test'
+import assert from 'node:assert/strict'
+import { registerLoadFailure } from './ts-load.mjs'
+
+let CH = null
+let DC = null
+let TD = null
+let PR = null
+let CT = null
+let DB = null
+let loadError = null
+try {
+  const { registerHooks } = await import('node:module')
+  if (typeof registerHooks !== 'function') throw new Error('no registerHooks')
+  registerHooks({
+    resolve(specifier, context, next) {
+      if (/^\.{1,2}\//.test(specifier) && !/\.[a-zA-Z0-9]+$/.test(specifier)) {
+        try {
+          return next(`${specifier}.ts`, context)
+        } catch {
+          // .ts が無いものは元の指定へ戻す
+        }
+      }
+      return next(specifier, context)
+    },
+  })
+  const store = new Map()
+  globalThis.localStorage = {
+    getItem: (k) => (store.has(k) ? store.get(k) : null),
+    setItem: (k, v) => void store.set(k, String(v)),
+    removeItem: (k) => void store.delete(k),
+  }
+  CH = await import('../src/lib/daycareChanges.ts')
+  DC = await import('../src/lib/daycare.ts')
+  TD = await import('../src/lib/daycareTodo.ts')
+  PR = await import('../src/lib/daycareProgress.ts')
+  CT = await import('../src/lib/daycareContact.ts')
+  DB = await import('../src/lib/db.ts?daycaretodo')
+} catch (e) {
+  loadError = e
+  TD = null
+}
+
+const D = '2026-12-23'
+const plan = (id, over = {}) => ({
+  sched_id: `s${id}`,
+  event_id: `e${id}`,
+  resident_id: id,
+  match: 'mid',
+  dup: false,
+  external: false,
+  hospitalized: false,
+  start_time: '09:00',
+  end_time: '16:00',
+  bathing: true,
+  bath_resident_id: id,
+  plan_rev: 1,
+  updated_at: null,
+  ...over,
+})
+const change = (id, kind, over = {}) => ({
+  sched_id: `s${id}`,
+  resident_id: id,
+  match: 'mid',
+  dup: false,
+  hospitalized: false,
+  kind,
+  start_time: kind === 'absent' ? null : '10:30',
+  end_time: kind === 'absent' ? null : '15:00',
+  bathing: false,
+  moved: kind !== 'absent',
+  away: false,
+  ...over,
+})
+const att = (id, over = {}) => ({
+  id: 100 + id,
+  resident_id: id,
+  day: D,
+  arrived_at: null,
+  left_at: null,
+  absent: false,
+  absent_reason: null,
+  note: null,
+  recorded_by: null,
+  rev: 1,
+  arrived_auto: false,
+  left_auto: false,
+  ...over,
+})
+const autoArrived = (id, over = {}) => att(id, { arrived_at: '09:00', arrived_auto: true, ...over })
+const autoRest = (id, over = {}) => att(id, { absent: true, absent_reason: 'later', ...over })
+const people = [1, 2, 3, 4].map((id) => ({ id, name: `見本${id}`, kana: `みほん${id}` }))
+const boardOf = (planRows, attendance, changes, over = {}) =>
+  DC.buildDaycareBoard({ planRows, source: planRows.length > 0 ? 'kv' : 'none', residents: people, attendance, changes, ...over })
+const rowOf = (planRows, attendance, changes) => boardOf(planRows, attendance, changes).rows.find((r) => r.residentId === 1)
+
+if (TD === null) registerLoadFailure('デイ 段1b', loadError)
+else {
+  describe('段1b 重ね方', () => {
+    it('休み: 行は残し、記録が無い間は休みと同じに扱う（一括の画面・未到着の数・連絡帳の既定から外す）', () => {
+      const b = boardOf([plan(1), plan(2)], [], [change(1, 'absent')])
+      assert.equal(b.rows.length, 2)
+      assert.equal(DC.isRestApproved(b.rows[0]), true)
+      assert.deepEqual([b.counts.planned, b.counts.waiting, b.counts.absent], [2, 1, 1])
+      assert.deepEqual(DC.daycareBulkRows(b.rows).map((r) => r.residentId), [2])
+      assert.deepEqual([...CT.defaultPicked(b.rows)], [2])
+      assert.equal(PR.daycareStateTone(b.rows[0]).word, '休みの予定')
+      assert.equal(PR.daycareCameShort(b.rows[0]).word, '休み')
+    })
+    it('休みの承認があっても、来た記録がある方は一括の画面に出す（記録が正）', () => {
+      const b = boardOf([plan(1)], [att(1, { arrived_at: '09:10', recorded_by: 5 })], [change(1, 'absent')])
+      assert.equal(DC.isRestApproved(b.rows[0]), false)
+      assert.deepEqual(DC.daycareBulkRows(b.rows).map((r) => r.residentId), [1])
+      assert.equal(b.counts.absent, 0)
+    })
+    it('時間の変更: 予定は変更後の1件（同じ曜日に2件ある方も1件）。入浴の予定と2件の印は残す', () => {
+      const r = rowOf([plan(1, { bathing: false }), plan(1, { event_id: 'x', start_time: '13:00', end_time: '16:00' })], [], [change(1, 'time')])
+      assert.deepEqual(r.plans, [{ start: '10:30', end: '15:00', bathing: true }])
+      assert.equal(r.bathingPlanned, true)
+      const d = rowOf([plan(1, { dup: true })], [], [change(1, 'time', { dup: true })])
+      assert.equal(d.dup, true)
+      assert.equal(d.change, null, '同じ方の記録が2つある時は、誰の変更か決めない')
+      assert.equal(PR.daycareStateTone(rowOf([plan(1)], [], [change(1, 'time')])).word, '変更 10:30〜')
+    })
+    it('追加: 予定の行が無い方だけ足す。写しに既にある方を2件にしない。12:30 の自動の入浴の相手にはしない', () => {
+      const b = boardOf([plan(2)], [], [change(1, 'extra', { bathing: true })])
+      const r = b.rows.find((x) => x.residentId === 1)
+      assert.deepEqual([r.planned, r.extra, r.bathingPlanned, r.autoBath], [true, false, true, false])
+      assert.equal(PR.daycareStateTone(r).word, '追加 10:30〜')
+      const twice = boardOf([plan(1, { start_time: '10:30', end_time: '15:00' })], [], [change(1, 'extra')])
+      assert.equal(twice.rows[0].plans.length, 1)
+    })
+    it('追加だけの日（曜日の予定が0件）も一覧に出す。照合できない方は人数だけ', () => {
+      const b = boardOf([], [], [change(1, 'extra'), change(9, 'extra', { resident_id: null, match: 'mismatch' })])
+      assert.equal(b.source, 'kv')
+      assert.deepEqual(b.rows.map((r) => r.residentId), [1])
+      assert.equal(b.unconfirmed, 1)
+      assert.equal(boardOf([], [], []).source, 'none')
+    })
+    it('12:30 より後に来る方は、12:30 の自動の入浴の相手にしない（移行 0077 と同じ）。入浴の予定は残す', () => {
+      const late = rowOf([plan(1)], [], [change(1, 'time', { start_time: '13:30' })])
+      assert.deepEqual([late.autoBath, late.bathingPlanned], [false, true])
+      assert.equal(rowOf([plan(1)], [], [change(1, 'time', { start_time: '12:30' })]).autoBath, true)
+      assert.equal(rowOf([plan(1)], [], []).autoBath, true)
+      // 承認済みの休みの方にも 12:30 の自動は入らない（0075）＝〔休みにする〕の直後の〔元に戻す〕で「全身浴」を作らない（反証2回目 中2）
+      const rest = rowOf([plan(1)], [], [change(1, 'absent')])
+      assert.deepEqual([rest.autoBath, rest.bathingPlanned], [false, true])
+    })
+    it('同じ番号の記録が2つある時に、別の方の変更を重ねない・追加の方を落とさない', () => {
+      const b = boardOf([plan(2, { sched_id: 's1' })], [], [change(1, 'extra'), change(1, 'time')])
+      assert.deepEqual(b.rows.map((r) => [r.residentId, r.plans[0].start]).sort(), [[1, '10:30'], [2, '09:00']])
+    })
+    it('変更が無い・分からない（null）時は、今までと同じ一覧。元の行は書き換えない', () => {
+      const rows = [plan(1), plan(2)]
+      const before = JSON.stringify(rows)
+      const strip = (b) => JSON.stringify(b)
+      assert.equal(strip(boardOf(rows, [], null)), strip(boardOf(rows, [], [])))
+      boardOf(rows, [], [change(1, 'time')])
+      boardOf(rows, [], [change(1, 'time')])
+      assert.equal(JSON.stringify(rows), before)
+    })
+  })
+
+  describe('段1b 確かめること（1人に1つ）', () => {
+    const ctx = (over = {}) => ({ pastDay: false, nowHm: '10:00', arrive: '09:00', bathOf: () => null, recordsOf: () => 'some', ...over })
+    const kindOf = (attendance, changes, over) => {
+      const t = TD.daycareTodoOf(rowOf([plan(1)], attendance, changes), ctx(over))
+      return t === null ? null : [t.kind, t.actions.join('/')]
+    }
+    it('承認済みの休み × 今の状態', () => {
+      const ab = [change(1, 'absent')]
+      assert.deepEqual(kindOf([autoArrived(1)], ab), ['absentPresent', 'rest/here'])
+      assert.deepEqual(kindOf([autoArrived(1, { left_at: '16:00', left_auto: true })], ab), ['absentPresent', 'rest/here'])
+      assert.deepEqual(kindOf([autoArrived(1, { left_at: '16:00', left_auto: false, edited: true })], ab), ['absentPresent', 'rest/here'], '帰りを人が入れた後に承認が届いても、到着は誰も確かめていない')
+      assert.equal(kindOf([att(1, { arrived_at: '09:00', arrived_auto: false, edited: true })], ab), null, '〔来ています〕を押した方')
+      assert.equal(kindOf([att(1, { arrived_at: '09:10', recorded_by: 5 })], ab), null, '人が押した到着は、来た事が分かっている')
+      assert.equal(kindOf([autoRest(1)], ab), null, '自動の休みが入っていれば済んでいる')
+      assert.equal(kindOf([], ab, { nowHm: '09:09' }), null, '自動が入るのを待つ')
+      assert.deepEqual(kindOf([], ab, { nowHm: '09:10' }), ['absentMissing', 'rest/came'])
+      assert.deepEqual(kindOf([att(1)], ab), ['absentMissing', 'rest/came'], '到着を消した空の行も記録なし')
+      assert.deepEqual(kindOf([], ab, { pastDay: true, nowHm: '08:00' }), ['absentMissing', 'rest/came'])
+      assert.equal(kindOf([], [change(1, 'absent', { away: true })]), null, '入院中・外泊中の方は出さない')
+    })
+    it('追加・時間の変更 × 今の状態', () => {
+      const tm = [change(1, 'time')]
+      assert.deepEqual(kindOf([autoRest(1)], tm), ['restButComing', 'unrest/keepRest'], '来る時刻の前は、到着を入れさせない')
+      assert.deepEqual(kindOf([autoRest(1)], tm, { nowHm: '10:30' }), ['restButComing', 'arriveAt/came/keepRest'], '来なかった方のために、休みのままも選べる')
+      assert.equal(kindOf([autoRest(1, { recorded_by: 5 })], tm), null, '職員が押した休みは残す')
+      assert.equal(kindOf([autoRest(1, { edited: true })], tm, { nowHm: '11:00' }), null, '自動の到着を職員が〔休み〕にした行・〔休みのままにする〕を押した行も残す')
+      assert.deepEqual(kindOf([autoArrived(1)], tm), ['arriveTime', 'unarrive/keepTime'], '来る時刻の前は、10:30 の到着を入れさせない（来なかった時に来所と帰りが残る）')
+      assert.deepEqual(kindOf([autoArrived(1)], tm, { nowHm: '10:30' }), ['arriveTime', 'arriveAt/keepTime'])
+      assert.deepEqual(kindOf([autoArrived(1, { left_at: '16:00', edited: true })], tm, { nowHm: '16:10' }), ['arriveTime', 'arriveAt/keepTime'], '帰りを入れた後に承認が届いた時も')
+      assert.deepEqual(kindOf([autoArrived(1)], tm, { pastDay: true, nowHm: '08:00' }), ['arriveTime', 'arriveAt/keepTime'])
+      assert.equal(kindOf([autoArrived(1, { arrived_at: '10:30' })], tm), null)
+      assert.equal(kindOf([autoArrived(1)], [change(1, 'time', { moved: false, start_time: '09:00' })]), null, '帰る時刻だけの変更は、帰る前は出さない')
+      assert.equal(kindOf([], tm, { nowHm: '11:30' }), null)
+      assert.deepEqual(kindOf([], tm, { nowHm: '11:31' }), ['noArrival', 'arriveAt/rest'])
+      assert.equal(kindOf([], [change(1, 'extra', { away: true })], { nowHm: '14:00' }), null)
+    })
+    it('帰る時刻の変更が、前の予定の時刻で帰りを入れた後に届いた時（人がその方の時刻を直した帰りには出さない）', () => {
+      const early = [change(1, 'time', { moved: false, start_time: '09:00', end_time: '14:00' })]
+      const at = { nowHm: '16:10' }
+      const left = (o) => autoArrived(1, { arrived_auto: false, left_at: '16:00', left_auto: true, ...o })
+      assert.deepEqual(kindOf([left()], early, at), ['leaveTime', 'leaveAt/keepLeave'])
+      // 反証2回目 重1: 15:00 の帰りを入れた後、15:10 に「17:00 まで」が承認 → まだ来ていない 17:00 の帰りは入れさせない（取り消すだけ）
+      const longer = [change(1, 'time', { moved: false, start_time: '09:00', end_time: '17:00' })]
+      assert.deepEqual(kindOf([left()], longer, at), ['leaveTime', 'unleave/keepLeave'])
+      assert.deepEqual(kindOf([left()], longer, { nowHm: '17:00' }), ['leaveTime', 'leaveAt/keepLeave'])
+      assert.deepEqual(kindOf([left()], longer, { nowHm: '09:00', pastDay: true }), ['leaveTime', 'leaveAt/keepLeave'])
+      assert.equal(kindOf([left({ left_auto: false })], early, at), null, '〔16:00 のままにする〕・帰宅を1人ずつ押した方')
+      assert.equal(kindOf([left({ left_at: '14:00' })], early, at), null)
+      assert.equal(kindOf([left({ arrived_at: '14:30' })], early, at), null, '到着より前の時刻は勧めない')
+      const t = TD.daycareTodoOf(rowOf([plan(1)], [left()], early), ctx(at))
+      assert.deepEqual([t.start, t.end], ['09:00', '14:00'])
+    })
+    it('前の予定の帰りまで入った後に、もっと後から来る変更が承認された時: 先に帰りを取り消す（到着だけは直せない・反証3回目 中3）', () => {
+      const late = [change(1, 'time', { start_time: '14:00', end_time: '17:00' })]
+      const gone = (o) => autoArrived(1, { left_at: '12:00', left_auto: true, ...o })
+      assert.deepEqual(kindOf([gone()], late, { nowHm: '12:35' }), ['leaveTime', 'unleave/keepLeave'])
+      assert.deepEqual(kindOf([gone()], late, { nowHm: '14:05' }), ['arriveTime', 'unleave/keepTime'])
+      assert.deepEqual(kindOf([gone()], late, { nowHm: '17:05' }), ['arriveTime', 'unleave/keepTime'])
+      assert.deepEqual(kindOf([gone({ left_auto: false })], late, { nowHm: '14:05' }), ['arriveTime', 'unleave/keepTime'])
+      assert.deepEqual(kindOf([gone({ left_at: null, left_auto: false })], late, { nowHm: '14:05' }), ['arriveTime', 'arriveAt/keepTime'], '取り消した後')
+    })
+    it('12:30 より後に来る方に、来る前の 12:30 の入浴が入ったまま: 予定に戻すまで出す（人が入れた入浴・12:30 までに来た方には出さない）', () => {
+      const late = [change(1, 'time', { start_time: '14:00', end_time: '17:00' })]
+      const bath = (o) => ({ nowHm: '12:40', bathOf: () => ({ result: 'full', cancel_reason: null, auto: true, ...o }) })
+      assert.deepEqual(kindOf([], late, bath()), ['bathEarly', 'bathBack'], '到着を取り消した後・まだ来ていない')
+      assert.deepEqual(kindOf([att(1, { arrived_at: '14:00', edited: true })], late, { ...bath(), nowHm: '14:10' }), ['bathEarly', 'bathBack'])
+      assert.equal(kindOf([att(1, { arrived_at: '09:00', edited: true })], late, { ...bath(), nowHm: '14:10' }), null, '〔9:00 のままにする〕の方')
+      assert.equal(kindOf([], late, bath({ auto: false })), null)
+      assert.equal(kindOf([], late, bath({ result: 'cancel', cancel_reason: 'refuse' })), null)
+      assert.equal(kindOf([], [change(1, 'time', { start_time: '12:30' })], bath()), null)
+      assert.equal(kindOf([], [], bath()), null, '変更の無い方は今までどおり')
+    })
+    it('変更の無い方は、到着が無くても出さない（今までの「未到着」のまま）', () => {
+      assert.equal(kindOf([], [], { nowHm: '15:00' }), null)
+      assert.equal(kindOf([], [], { pastDay: true }), null)
+    })
+    it('来所だけの方: 13時から・自動の到着のままの方だけ・読めない項目がある時は出さない', () => {
+      const none = { recordsOf: () => 'none' }
+      assert.equal(kindOf([autoArrived(1)], [], { ...none, nowHm: '12:59' }), null)
+      assert.deepEqual(kindOf([autoArrived(1)], [], { ...none, nowHm: '13:00' }), ['onlyArrival', 'rest/here'])
+      assert.deepEqual(kindOf([autoArrived(1)], [], { ...none, pastDay: true }), ['onlyArrival', 'rest/here'])
+      assert.equal(kindOf([autoArrived(1)], [], { recordsOf: () => 'unknown', nowHm: '14:00' }), null)
+      assert.equal(kindOf([att(1, { arrived_at: '09:05', recorded_by: 5 })], [], { ...none, nowHm: '14:00' }), null)
+      assert.deepEqual(kindOf([autoArrived(1, { left_at: '16:00' })], [], { ...none, nowHm: '17:00' }), ['onlyArrival', 'rest/here'], '帰りをまとめて入れた後も出す')
+    })
+    it('来所だけの方が半分より多い時は、まだ記録を入れ始めていないだけとみて出さない（ほかの種類は出す）', () => {
+      const b = boardOf([plan(1), plan(2), plan(3), plan(4)], [1, 2, 3, 4].map((i) => autoArrived(i)), [change(4, 'absent')])
+      const kinds = (n) => TD.daycareTodos(b.rows, ctx({ nowHm: '14:00', recordsOf: (id) => (id <= n ? 'none' : 'some') })).map((t) => t.kind)
+      assert.deepEqual(kinds(3), ['absentPresent'])
+      assert.deepEqual(kinds(2), ['absentPresent', 'onlyArrival', 'onlyArrival'])
+    })
+    it('来ているのに入浴が「入浴していない（欠席）」。出欠の直しがある方は、そちらを先に出す', () => {
+      const bath = { bathOf: () => ({ result: 'cancel', cancel_reason: 'absent' }) }
+      assert.deepEqual(kindOf([att(1, { arrived_at: '10:00', recorded_by: 5 })], [], bath), ['bathCancelled', 'bathBack'])
+      assert.deepEqual(kindOf([autoArrived(1)], [change(1, 'absent')], bath), ['absentPresent', 'rest/here'])
+      assert.equal(kindOf([autoRest(1)], [change(1, 'absent')], bath), null)
+      assert.equal(kindOf([att(1, { arrived_at: '10:00', recorded_by: 5 })], [], { bathOf: () => ({ result: 'cancel', cancel_reason: 'refusal' }) }), null)
+    })
+    it('並びは急ぐ順。同じ種類は一覧の並び', () => {
+      const b = boardOf([plan(1), plan(2), plan(3)], [autoArrived(1), autoArrived(2), autoArrived(3)], [change(2, 'absent'), change(3, 'absent')])
+      const t = TD.daycareTodos(b.rows, ctx({ nowHm: '14:00', recordsOf: (id) => (id === 1 ? 'none' : 'some') }))
+      assert.deepEqual(t.map((x) => [x.residentId, x.kind]), [[2, 'absentPresent'], [3, 'absentPresent'], [1, 'onlyArrival']])
+    })
+  })
+
+  describe('段1b 帰りの抜け', () => {
+    const leave = (attendance, changes, over = {}, plans = [plan(1), plan(2), plan(3)]) => {
+      const c = { pastDay: false, nowHm: '16:00', arrive: '09:00', bathOf: () => null, recordsOf: () => 'some', ...over }
+      const b = boardOf(plans, attendance, changes)
+      return TD.daycareLeavePlan(b.rows, TD.daycareTodos(b.rows, c), c)
+    }
+    it('予定の終わりを過ぎた在席の方だけ。変更後の終わりの時刻で入れる', () => {
+      const a = [autoArrived(1), autoArrived(2, { left_at: '15:50' }), autoRest(3)]
+      assert.deepEqual(leave(a, []), { due: [{ residentId: 1, end: '16:00' }], hold: [], manual: [], noRecord: [] })
+      assert.deepEqual(leave(a, [], { nowHm: '15:59' }).due, [])
+      assert.deepEqual(leave([autoArrived(1, { arrived_at: '10:30' })], [change(1, 'time')], { nowHm: '15:00' }).due, [{ residentId: 1, end: '15:00' }])
+      assert.equal(leave([autoArrived(1)], [], { pastDay: true, nowHm: '08:00' }).due.length, 1)
+    })
+    it('出欠を先に確かめる方と、予定の時刻では入れられない方を分ける', () => {
+      assert.deepEqual(leave([autoArrived(1)], [change(1, 'absent')]).hold, [1])
+      assert.deepEqual(leave([autoArrived(1), autoArrived(2)], [], { recordsOf: (id) => (id === 1 ? 'none' : 'some') }), { due: [{ residentId: 2, end: '16:00' }], hold: [1], manual: [], noRecord: [] })
+      assert.deepEqual(leave([att(1, { arrived_at: '16:30', recorded_by: 5 })], [], { nowHm: '17:00' }).manual, [1])
+      assert.deepEqual(leave([autoArrived(1)], [], {}, [plan(1, { end_time: null }), plan(2)]).manual, [1])
+      assert.deepEqual(leave([autoArrived(1)], [], { nowHm: '15:00' }, [plan(1, { end_time: null }), plan(2)]).manual, [], 'その日のいちばん遅い終わりまで待つ')
+      assert.deepEqual(leave([autoArrived(1)], [], {}, [plan(1, { dup: true })]).manual, [1])
+    })
+    it('来所だけの知らせを出さない日（記録の無い方が半分より多い）は、入れる前の窓に名前を出す。人が確かめた到着の方は出さない', () => {
+      const a = [autoArrived(1), autoArrived(2), att(3, { arrived_at: '09:05', recorded_by: 5 })]
+      const p = leave(a, [], { recordsOf: () => 'none' })
+      assert.deepEqual([p.due.length, p.hold, p.noRecord], [3, [], [1, 2]])
+      assert.deepEqual(leave(a, []).noRecord, [])
+    })
+  })
+
+  describe('段1b 出欠の確かめ・時刻の足し算', () => {
+    it('今日は自動の到着の10分後から・過ぎた日はその日の変更の控えがある日・まだ誰も押していない時だけ', () => {
+      const on = { on: true, arrive: '09:00', changes: [], pending: [], check: null }
+      const c = { pastDay: false, nowHm: '09:10', arrive: '09:00' }
+      assert.equal(TD.attendanceCheckNeeded(on, c), true)
+      assert.equal(TD.attendanceCheckNeeded(on, { ...c, nowHm: '09:09' }), false)
+      assert.equal(TD.attendanceCheckNeeded(on, { ...c, pastDay: true }), true, '翌日に、誰も確かめていなかったと分かる')
+      assert.equal(TD.attendanceCheckNeeded({ ...on, changes: null }, { ...c, pastDay: true }), false, '使い始める前の日は数えない')
+      assert.equal(TD.attendanceCheckNeeded({ ...on, check: { at: 'x', by: 1 } }, c), false)
+      assert.equal(TD.attendanceCheckNeeded(CH.DAYCARE_STATE_OFF, c), false)
+    })
+    it('日をまたがない', () => {
+      assert.equal(TD.addMinutesHm('09:55', 10), '10:05')
+      assert.equal(TD.addMinutesHm('23:55', 60), '23:59')
+    })
+  })
+
+  describe('段1b db.ts', () => {
+    /** rpc と daycare_attendance の更新だけの偽物。answer は rpc の答え・sent は送った中身 */
+    const fake = (answer) => {
+      const log = { rpc: [], sent: [] }
+      const row = { id: 7, resident_id: 1, day: D, arrived_at: '09:00', left_at: null, absent: false, absent_reason: null, note: null, recorded_by: null, rev: 2 }
+      const chain = (res) => {
+        const b = { then: (f, g) => Promise.resolve(res()).then(f, g) }
+        for (const k of ['select', 'eq', 'is', 'in', 'limit', 'order', 'maybeSingle', 'single']) b[k] = () => b
+        b.update = (p) => {
+          log.sent.push(p)
+          return b
+        }
+        return b
+      }
+      return {
+        log,
+        client: {
+          auth: { getSession: async () => ({ data: { session: { user: { id: 'u' } } }, error: null }), onAuthStateChange: () => ({ data: { subscription: { unsubscribe() {} } } }) },
+          from: (t) => chain(() => (t === 'app_settings' ? { data: { value: 'true' }, error: null, status: 200 } : { data: { ...row, rev: 3 }, error: null, status: 200 })),
+          rpc: async (fn, args) => {
+            log.rpc.push([fn, args])
+            return answer(fn, args)
+          },
+        },
+      }
+    }
+    const ok = (data) => ({ data, error: null, status: 200 })
+    it('関数が無い DB・旗が切の時は、今までどおり（何も重ねない）', async () => {
+      DB.__testHooks.setClient(fake(() => ({ data: null, error: { code: 'PGRST202', message: 'not found' }, status: 404 })).client)
+      assert.deepEqual(await DB.fetchDaycareDayState(D), CH.DAYCARE_STATE_OFF)
+      DB.__testHooks.setClient(fake(() => ok({ ok: true, on: false })).client)
+      assert.deepEqual(await DB.fetchDaycareDayState(D), CH.DAYCARE_STATE_OFF)
+    })
+    it('旗が入: 形をそろえて返す。1件でも読めない形があれば、その一覧は「分からない」（null）', async () => {
+      const c = { sched_id: 's1', resident_id: 1, match: 'mid', dup: false, hospitalized: false, kind: 'time', start_time: '10:30', end_time: '15:00', bathing: true, moved: true, away: false }
+      const s = fake(() => ok({ ok: true, on: true, arrive: '09:00', changes: [{ ...c, base_n: 1 }], pending: [{ sched_id: 's2', resident_id: null, kind: 'absent' }], check: { at: '2026-12-23T00:12:00Z', by: 4 } }))
+      DB.__testHooks.setClient(s.client)
+      const st = await DB.fetchDaycareDayState(D)
+      assert.deepEqual(st.changes, [c])
+      assert.deepEqual(st.pending, [{ sched_id: 's2', resident_id: null, kind: 'absent', start_time: null, end_time: null }])
+      assert.deepEqual(st.check, { at: '2026-12-23T00:12:00Z', by: 4 })
+      assert.deepEqual(s.log.rpc, [['daycare_day_state', { p_day: D }]])
+      DB.__testHooks.setClient(fake(() => ok({ ok: true, on: true, arrive: null, changes: [c, { sched_id: 's3', kind: '?' }], pending: null, check: null })).client)
+      const broken = await DB.fetchDaycareDayState(D)
+      assert.deepEqual([broken.changes, broken.pending, broken.check, broken.arrive], [null, null, null, '09:00'])
+    })
+    it('通信できない時は例外（画面は前に読めた内容を残して知らせる）', async () => {
+      DB.__testHooks.setClient(fake(() => ({ data: null, error: { message: 'offline' }, status: 0 })).client)
+      await assert.rejects(() => DB.fetchDaycareDayState(D))
+      await assert.rejects(() => DB.checkDaycareAttendance(D, 4), /電波が届かない/)
+    })
+    it('出欠を確かめた印: 押した人を送り、サーバーに残った人と時刻を返す（2人目には最初の人が返る）', async () => {
+      const s = fake(() => ok({ ok: true, at: '2026-12-23T00:12:00Z', by: 3 }))
+      DB.__testHooks.setClient(s.client)
+      assert.deepEqual(await DB.checkDaycareAttendance(D, 4), { at: '2026-12-23T00:12:00Z', by: 3 })
+      assert.deepEqual(s.log.rpc.at(-1), ['daycare_attendance_check', { p_day: D, p_staff: 4 }])
+    })
+    it('〔休みのままにする〕: 直した職員だけを送る。〔帰りのままにする〕: 帰りの印だけを外す。まとめて入れた帰りは印つき', async () => {
+      const s = fake(() => ok(null))
+      DB.__testHooks.setClient(s.client)
+      await DB.keepDaycareRest(autoRest(1, { id: 7, rev: 2 }), { editedBy: 4 })
+      assert.deepEqual(s.log.sent.at(-1), { absent: true, edited_by: 4 })
+      await assert.rejects(() => DB.keepDaycareRest(autoArrived(1), { editedBy: 4 }))
+      await DB.updateDaycareAttendance(autoArrived(1, { id: 7, rev: 2, left_at: '16:00', left_auto: true }), { left_auto: false }, { editedBy: 4 })
+      assert.deepEqual(s.log.sent.at(-1), { left_at: '16:00', left_auto: false, edited_by: 4 }, '確かめた時刻も同じ値で送る（反証3回目 重2）')
+      await DB.updateDaycareAttendance(autoArrived(1, { id: 7, rev: 2 }), { left_at: '16:00', left_auto: true }, { editedBy: 4 })
+      assert.deepEqual(s.log.sent.at(-1), { left_at: '16:00', left_auto: true, edited_by: 4 })
+    })
+    it('取り消してよい到着は、定時の処理が入れたままの物だけ', async () => {
+      const s = fake(() => ok(null))
+      DB.__testHooks.setClient(s.client)
+      assert.equal(await DB.softDeleteDaycareAttendance(autoArrived(1, { id: 7, rev: 2 }), { editedBy: 4 }), true)
+      assert.equal(typeof s.log.sent.at(-1).deleted_at, 'string')
+      const n = s.log.sent.length
+      for (const o of [{ arrived_auto: false }, { recorded_by: 5 }, { left_at: '15:00' }]) {
+        await assert.rejects(() => DB.softDeleteDaycareAttendance(autoArrived(1, { id: 7, rev: 2, ...o }), { editedBy: 4 }))
+      }
+      assert.equal(s.log.sent.length, n)
+    })
+    it('〔来ています〕〔9:00 のままにする〕: 到着の自動の印を外す（確かめた時刻も同じ値で送る）。もう外れている行には何も送らない', async () => {
+      const s = fake(() => ok(null))
+      DB.__testHooks.setClient(s.client)
+      const cur = autoArrived(1, { id: 7, rev: 2 })
+      await DB.updateDaycareAttendance(cur, { arrived_auto: false }, { editedBy: 4 })
+      assert.equal(s.log.sent.length, 1)
+      assert.equal(s.log.sent[0].arrived_auto, false)
+      assert.equal(s.log.sent[0].arrived_at, cur.arrived_at, '印だけだと、他の端末の直しを「届いた」と取り違える（反証3回目 重2）')
+      await DB.updateDaycareAttendance({ ...cur, arrived_auto: false }, { arrived_auto: false }, { editedBy: 4 })
+      assert.equal(s.log.sent.length, 1)
+    })
+  })
+
+  describe('画面の文', () => {
+    it('「確かめること」と帰りの窓に「自動」の文字を出さない（代表者の指示 2026-10-01・時刻と状態だけを出す）', () => {
+      const src = readFileSync(new URL('../src/components/DaycareTodoPanel.tsx', import.meta.url), 'utf8')
+      const words = src
+        .replace(/\/\*[\s\S]*?\*\//g, '')
+        .split('\n')
+        .filter((l) => !/^\s*\/\//.test(l))
+        .join('\n')
+      assert.ok(words.length > 2000)
+      assert.doesNotMatch(words, /自動/)
+    })
+  })
+}

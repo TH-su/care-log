@@ -69,6 +69,8 @@ import {
 import { fetchAllResidents, fetchResidentTargets } from '../lib/cachedReads'
 import type { CellConflict, CellEditInput, VitalCellField, VitalTarget } from '../lib/db'
 import { RecorderBar } from '../components/RecorderBar'
+import { useDaycareDayState } from '../hooks/useDaycareDayState'
+import { DaycareChangesUnreadNote } from '../components/DaycareTodoPanel'
 import { DaycareBlankTag, DaycareRowBlankMark, DaycareUnfilledCount } from '../components/DaycareUnfilledCount'
 import { ConfirmDialog, ErrorBlock, LoadingBlock } from '../components/ui'
 import { useDaycareNoteMarksDay } from '../components/DaycareNoteMarkDay'
@@ -474,13 +476,33 @@ export function DaycareVitalsMealsPage({ staff = undefined, actorId = null }: Da
 
   // 昼食と水分の列（それまでの食事一括の処理のまま＝DaycareLunchColumns.tsx。業務日・入力解禁・名簿・〔最新に更新〕はこの画面のもの）。
   // その日の写し・予定・出欠（materials）と送信待ちの増減（queueTick）もこの画面が読んだものを渡す（同じ物を2回読まない＝反証 軽4）
-  const lunch = useDaycareLunchColumns({ day, today, actorId, residents, gate, reloadKey, materials: data, queueTick })
+  // デイ利用表の当日の変更（休み・追加・時間の変更）を重ねる（段1b・今日の画面と同じ部品）
+  const dayState = useDaycareDayState(day, reloadKey)
+  const dayChanges = dayState.state?.changes ?? null
+  const lunch = useDaycareLunchColumns({ day, today, actorId, residents, gate, reloadKey, materials: data, changes: dayChanges, queueTick })
   lunchReloadRef.current = lunch.reload
 
   const board = useMemo(
-    () => (data === null ? null : buildDaycareBoard({ planRows: data.planRows, source: data.planSource, residents, attendance: data.attendance })),
-    [data, residents],
+    () => (data === null ? null : buildDaycareBoard({ planRows: data.planRows, source: data.planSource, residents, attendance: data.attendance, changes: dayChanges })),
+    [data, residents, dayChanges],
   )
+  // 前回値は、1日の読み込みが予定と出欠から読む。当日の追加で後から一覧に入った方の分だけ、ここで足して読む（段1b）
+  const [addedRecent, setAddedRecent] = useState<KeyedVital[]>([])
+  const addedKey = (dayChanges ?? [])
+    .flatMap((c) => (c.kind === 'extra' && c.resident_id !== null ? [c.resident_id] : []))
+    .sort((a, b) => a - b)
+    .join(',')
+  useEffect(() => {
+    setAddedRecent([])
+    if (addedKey === '') return
+    let alive = true
+    fetchRecentVitals(addedKey.split(',').map(Number), addDays(day, -14), day)
+      .then((rows) => alive && setAddedRecent(rows))
+      .catch(() => undefined) // 読めない時は前回値を出さないだけ（1日の読み込みと同じ扱い）
+    return () => {
+      alive = false
+    }
+  }, [day, addedKey, reloadKey])
   const shownRows: DaycareBoardRow[] = useMemo(() => {
     if (board === null) return []
     // 予定の方＝一括の4画面と同じ関数（daycareBulkRows・食事一括・活動一括・機能訓練とそろえる）
@@ -1370,6 +1392,7 @@ export function DaycareVitalsMealsPage({ staff = undefined, actorId = null }: Da
           {gate.forbidden ? FORBIDDEN_REASON : gate.outdated ? OUTDATED_REASON : gate.observed ? `${kindBlockedMessage('daycare')}。記録の閲覧はできます。` : MSG_GATE_UNKNOWN}
         </p>
       ) : null}
+      {dayState.unread ? <DaycareChangesUnreadNote onRetry={() => void dayState.refresh()} /> : null}
       {data?.missing ? (
         <p role="alert" className="rounded-lg border border-danger bg-danger-bg p-3 text-base text-ink">
           <span aria-hidden="true">▲ </span>デイの記録はまだ使えません（サーバー側の設定待ち）。管理者に連絡してください。
@@ -1407,7 +1430,7 @@ export function DaycareVitalsMealsPage({ staff = undefined, actorId = null }: Da
   /** 入れている欄に〔未測定〕の印がある（値の無い欄だけ。値があれば印は無視する） */
   const activeMarked =
     active !== null && activeSlot !== null && showsUnmeasured(valueOf(activeSlot, active.field).v, umRowOf(activeSlot, active.field) !== null)
-  const prevOf = (id: number) => previousVitalOf(data.recent, id, data.day)
+  const prevOf = (id: number) => previousVitalOf(addedRecent.length === 0 ? data.recent : [...data.recent, ...addedRecent], id, data.day)
   /**
    * その方の申し送りの文（2026-11-10 計画D の反証 中1）: 全部の回から項目ごとに最新のサーバーの値（1人の画面と同じ純関数 latestVitalValues・同じ文）。
    * 付けた直後に1人の画面で「記録と違う」が出ないように、行の下の比べ方・テンキーの文とも同じ

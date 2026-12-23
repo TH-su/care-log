@@ -637,6 +637,7 @@ if (DC === null) {
           : false
     const handle = (q) => {
       if (opts.offline?.()) return { data: null, error: { message: 'offline' }, status: 0 }
+      if (q.action === 'select' && opts.breakSelect?.(q)) return { data: null, error: { message: 'offline' }, status: 0 }
       // 0047 を当てる前の DB の再現: 自動の印の列を求める読み取りは 42703（列が無い）
       if (opts.noAutoCols && q.action === 'select' && q.table === 'daycare_attendance' && typeof q.cols === 'string' && /arrived_auto/.test(q.cols)) {
         return { data: null, error: { code: '42703', message: 'column daycare_attendance.arrived_auto does not exist' }, status: 400 }
@@ -692,7 +693,9 @@ if (DC === null) {
         Object.assign(r, q.payload, { rev: r.rev + 1 })
         return { data: { ...r }, error: null, status: 200 }
       }
-      const hits = rows.filter((x) => match(q, x))
+      // 本物と同じく、頼まれた列だけを返す（全部の列を返すと、読む列の書き落としに気づけない＝段1b の反証2回目 中1）
+      const only = q.table === 'daycare_attendance' && typeof q.cols === 'string' ? q.cols.split(',').map((c) => c.trim()) : null
+      const hits = rows.filter((x) => match(q, x)).map((x) => (only === null ? x : Object.fromEntries(only.map((c) => [c, x[c] ?? null]))))
       const out = q.limit === 1 ? { data: hits[0] ? { ...hits[0] } : null, error: null, status: 200 } : { data: hits.map((x) => ({ ...x })), error: null, status: 200 }
       if (db.afterSelect !== null && q.table === 'bath_records') {
         const f = db.afterSelect
@@ -1082,6 +1085,25 @@ if (DC === null) {
       assert.equal('arrived_auto' in sent[1], false, 'false は送らない（DB のトリガが外す）')
       await reset()
     })
+    it('段1b: 送り直しの途中で電波が切れて先の行を読めない時は、「送れていない記録」にせず次の送信で判定し直す', async () => {
+      for (const nth of [1, 2]) {
+        let off = true
+        let broken = 0
+        const s = fakeServer({ offline: () => off, breakSelect: (q) => q.table === 'daycare_attendance' && broken > 0 && --broken === 0 })
+        DB.__testHooks.setClient(s.client)
+        await DB.insertDaycareAttendance({ resident_id: 1, day: T, arrived_at: null, left_at: null, absent: true, absent_reason: 'later', note: null, recorded_by: 2 })
+        s.db.daycare_attendance.push({ id: 72, resident_id: 1, day: T, arrived_at: '09:00:00', left_at: null, absent: false, absent_reason: null, note: null, recorded_by: null, rev: 1, arrived_auto: true, left_auto: false, client_key: null, deleted_at: null })
+        off = false
+        broken = nth // 1回目の読み取り（届いているか）・2回目（先の行が自動か）が切れる
+        await DB.flushQueue(true)
+        assert.equal(DB.listStoppedOps().length, 0, `${nth}回目の読み取りが切れても止めない`)
+        assert.equal(DB.queuePending(), 1)
+        await DB.flushQueue(true)
+        assert.equal(DB.queuePending(), 0)
+        assert.deepEqual([s.db.daycare_attendance.length, s.db.daycare_attendance[0].absent, s.db.daycare_attendance[0].recorded_by], [1, true, 2])
+        await reset()
+      }
+    })
     it('反証 重1: 圏外で押した〔休み〕の追加が、後から載った自動の到着とぶつかったら、人の記録で上書きする（人の行には負けて止まる）', async () => {
       let off = true
       const s = fakeServer({ offline: () => off })
@@ -1153,6 +1175,48 @@ if (DC === null) {
       for (const k of ['auto:dcabs:', 'auto:bathabs:']) {
         assert.ok(sql.includes(`'${k}' || pg_catalog.to_char(v_day, 'YYYY-MM-DD') || ':' || `), k)
         assert.ok(ts.includes('`' + k + '${day}:${residentId}`'), k)
+      }
+    })
+    it('段1b 反証2回目 中1: 自動の印を送った書き換え（〔来ています〕・帰りをまとめて）が、届いていて応答だけ切れた時は「未送信」に残さない', async () => {
+      for (const [patch, landed] of [
+        [{ arrived_auto: false }, { arrived_auto: false }],
+        [{ left_at: '16:00', left_auto: true }, { left_at: '16:00:00', left_auto: true }],
+      ]) {
+        let off = false
+        const s = fakeServer({ offline: () => off })
+        DB.__testHooks.setClient(s.client)
+        s.db.daycare_attendance.push({ id: 83, resident_id: 1, day: T, arrived_at: '09:00:00', left_at: null, absent: false, absent_reason: null, note: null, recorded_by: null, rev: 3, arrived_auto: true, left_auto: false, deleted_at: null, edited_by: null, client_key: 'auto:dcatt:x:3' })
+        const cur = (await DB.fetchDaycareAttendance(T))[0]
+        off = true
+        assert.equal(await DB.updateDaycareAttendance(cur, patch, { editedBy: 2 }), 'queued')
+        Object.assign(s.db.daycare_attendance[0], landed, { rev: 4, edited_by: 2 }) // サーバーには載っていた
+        off = false
+        await DB.flushQueue(true)
+        assert.deepEqual([DB.queuePending(), DB.listStoppedOps().length, s.db.daycare_attendance[0].rev], [0, 0, 4], JSON.stringify(patch))
+        await reset()
+      }
+    })
+    it('段1b 反証3回目 重2: 圏外で〔来ています〕〔〇時のままにする〕を押した間に、他の端末が休み・別の時刻に直した時は、捨てずに「未送信」に残す', async () => {
+      const rest = { absent: true, absent_reason: 'later', arrived_at: null, left_at: null, arrived_auto: false, left_auto: false }
+      for (const [before, patch, other] of [
+        [{}, { arrived_auto: false }, rest],
+        [{}, { arrived_auto: false }, { arrived_at: '10:30:00', arrived_auto: false }],
+        [{ left_at: '15:00:00', left_auto: true }, { left_auto: false }, { left_at: '15:40:00', left_auto: false }],
+      ]) {
+        let off = false
+        const s = fakeServer({ offline: () => off })
+        DB.__testHooks.setClient(s.client)
+        s.db.daycare_attendance.push({ id: 84, resident_id: 1, day: T, arrived_at: '09:00:00', left_at: null, absent: false, absent_reason: null, note: null, recorded_by: null, rev: 3, arrived_auto: true, left_auto: false, deleted_at: null, edited_by: null, client_key: 'auto:dcatt:x:4', ...before })
+        const cur = (await DB.fetchDaycareAttendance(T))[0]
+        off = true
+        assert.equal(await DB.updateDaycareAttendance(cur, patch, { editedBy: 2 }), 'queued')
+        Object.assign(s.db.daycare_attendance[0], other, { rev: 4, edited_by: 5 }) // 別の端末の人
+        const now = JSON.stringify(s.db.daycare_attendance[0])
+        off = false
+        await DB.flushQueue(true)
+        assert.equal(DB.listStoppedOps().filter((o) => o.table === 'daycare_attendance').length, 1, JSON.stringify([patch, other]))
+        assert.equal(JSON.stringify(s.db.daycare_attendance[0]), now, '別の端末の直しは上書きしない')
+        await reset()
       }
     })
     it('反証 中2: 圏外で押した〔帰宅〕の書き換えが、自動の帰宅で版が1つ進んだ行に届かない時は、いまの版に乗せ替えて送る（人が変えていれば止まる）', async () => {
@@ -1244,7 +1308,11 @@ if (DC === null) {
       assert.equal(rest.absent_reason, 'later')
       assert.equal(await DB.softDeleteDaycareAttendance(rest, { editedBy: 2 }), true)
       assert.notEqual(s.db.daycare_attendance.find((r) => r.id === rest.id).deleted_at, null)
-      await assert.rejects(() => DB.softDeleteDaycareAttendance(att({ id: 9 }), { editedBy: 2 }), /時刻のある記録は取り消せません/)
+      // 2026-12-23 段1b（固定し直し）: 定時の処理が入れたままの到着（この att() の既定）だけは取り消せる（来る時刻が後ろへ変わった方の
+      // 〔到着を取り消す〕。時刻だけを消して行を残すと、変わった後の時刻の到着が入らない）。人が入れた・直した時刻と、帰りの入った行は今までどおり消さない
+      for (const over of [{ recorded_by: 2, arrived_auto: false }, { arrived_auto: false }, { left_at: '15:30', left_auto: true }, { arrived_at: null, left_at: '15:30' }]) {
+        await assert.rejects(() => DB.softDeleteDaycareAttendance(att({ id: 9, ...over }), { editedBy: 2 }), /時刻のある記録は取り消せません/)
+      }
       await reset()
     })
   })
@@ -1413,7 +1481,9 @@ if (DC === null) {
       assert.match(t, /const REST_BTN =\s*'inline-flex min-h-tap min-w-tap items-center justify-center rounded border-2 border-border-strong/)
       assert.match(t, /const DANGER_CELL_BTN =\s*'inline-flex min-h-tap min-w-tap/)
       // カードに残すボタンは2つだけ（到着・帰宅・時刻・理由・入浴はカードに出さない）
-      assert.equal((list.slice(0, list.indexOf('</ul>')).match(/<button/g) ?? []).length, 2)
+      // 2026-12-23 段1b（固定し直し・意図は同じ）: 「確かめること」の旗が入っている今日だけ、休みの方のボタンが〔取消〕から〔来た〕に代わる（1枚に出るのは今までどおり1つ）ので、書いてある数は3つ
+      assert.equal((list.slice(0, list.indexOf('</ul>')).match(/<button/g) ?? []).length, 3)
+      assert.match(list, /\{absent && st !== null && day === today \? \(\s*<button\s+type="button"\s+onClick=\{\(\) => void ops\.onCame\(row\)\}/)
       assert.doesNotMatch(list, /onArrive|onLeave|openTime|askAbsent|openBath|onBathAsPlanned/)
       // 入浴・昼食・バイタルは押せない表示だけ（▲ と枠で注意を示す＝色だけに頼らない）。2026-11-09 計画B（固定し直し・意図は同じ）:
       // 文字の段から進み具合の印（VS・食・活・訓・浴。形と文字でも分ける・押せない span）に（daycare-progress.test.mjs）

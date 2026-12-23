@@ -138,7 +138,7 @@ if (DP === null) {
       // 2026-11-09 計画B3（固定し直し・意図は同じ）: 入力解禁は画面が読み、フックに渡す
       assert.match(screen, /getKindInputGate\('daycare'\)/)
       // 2026-11-09 計画B3 の反証の直し（固定し直し・意図は同じ）（軽4）: その日の材料（写し・予定・出欠）と送信待ちの増減も画面から渡す
-      assert.match(screen, /useDaycareLunchColumns\(\{ day, today, actorId, residents, gate, reloadKey, materials: data, queueTick \}\)/)
+      assert.match(screen, /useDaycareLunchColumns\(\{ day, today, actorId, residents, gate, reloadKey, materials: data, changes: dayChanges, queueTick \}\)/)
       assert.match(page, /const canWrite = gate !== null && gate\.observed && gate\.value === true && !missing && day <= today/)
       assert.match(page, /if \(actorId === null\) return MSG_NO_RECORDER/)
       assert.match(page, /disabled=\{!canWrite\}/)

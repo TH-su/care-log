@@ -31,6 +31,8 @@ import type {
   Vital,
 } from './types.ts'
 import { DAYCARE_ABSENT_REASON_VALUES } from './types.ts'
+import { applyDayChanges, changesByResident } from './daycareChanges.ts'
+import type { DaycareDayChange, DaycareRowChange } from './daycareChanges.ts'
 import { spo2LevelFor } from './vitalAlerts.ts'
 import type { ResidentTargets } from './vitalAlerts.ts'
 import { diaBpLevelBy, pulseLevelBy, sysBpLevelBy, tempLevelBy, vitalThresholds } from './vitalThresholds.ts'
@@ -252,6 +254,8 @@ export interface DaycareBoardRow {
    * 休みで作った入浴の行を自動と同じ区分に戻すのは、この相手で 12:30 より前の時だけ（それ以外は行を取り消す＝反証 中4）
    */
   autoBath?: boolean
+  /** デイ利用表で承認済みの当日の変更（段1b・daycareChanges.ts。無い方・分からない時は null か無し） */
+  change?: DaycareRowChange | null
 }
 
 export interface DaycareBoardCounts {
@@ -309,7 +313,12 @@ export function buildDaycareBoard(p: {
   residents: readonly (Pick<Resident, 'id'> & Partial<Pick<Resident, 'name' | 'kana'>>)[]
   attendance: readonly DaycareAttendance[]
   extraIds?: readonly number[]
+  /** デイ利用表の承認済みの当日の変更（段1b）。渡さない・null の時は、曜日の予定のまま（月の実績など） */
+  changes?: readonly DaycareDayChange[] | null
 }): DaycareBoard {
+  const changes = p.changes ?? []
+  const planRows = applyDayChanges(p.planRows, changes)
+  const changeOf = changesByResident(changes)
   const sortKey = new Map<number, string | null>()
   for (const r of p.residents) sortKey.set(r.id, kanaSortKey(r))
   const byResident = new Map<number, DaycareBoardRow>()
@@ -339,7 +348,7 @@ export function buildDaycareBoard(p: {
     }
     return row
   }
-  for (const r of p.planRows) {
+  for (const r of planRows) {
     if (r.sched_id === null) continue
     if (r.match === 'external' || r.match === 'absent_roster') {
       notInRoster.add(r.sched_id)
@@ -366,11 +375,14 @@ export function buildDaycareBoard(p: {
   // 12:30 の自動の入浴が行を作る相手（cron と同じ規則・氏名を見ない）は、照合できない予定（氏名の食い違い）でも
   // 入浴の予定ありとする＝その方を予定外で足して欠席にした時も、入浴を「中止・欠席」にする（反証レビュー重大1）
   const autoBath = new Set<number>()
-  for (const r of p.planRows) if (r.sched_id !== null && typeof r.bath_resident_id === 'number') autoBath.add(r.bath_resident_id)
+  for (const r of planRows) if (r.sched_id !== null && typeof r.bath_resident_id === 'number') autoBath.add(r.bath_resident_id)
   const rows = [...byResident.values()]
   for (const r of rows) {
     r.autoBath = autoBath.has(r.residentId)
     if (r.autoBath) r.bathingPlanned = true
+    r.change = changeOf.get(r.residentId) ?? null
+    // 承認済みの休みの方（移行 0075）と、時間の変更で 12:30 より後に来る方（移行 0077）には、12:30 の自動の入浴は入らない＝入浴は職員が記録する
+    if (noAutoBath(r.change)) r.autoBath = false
   }
   for (const r of rows) r.plans.sort((a, b) => timeKey(a.start).localeCompare(timeKey(b.start)))
   rows.sort((a, b) => {
@@ -393,18 +405,28 @@ export function buildDaycareBoard(p: {
     if (r.planned) counts.planned += 1
     if (r.state === 'present') counts.present += 1
     else if (r.state === 'left') counts.left += 1
-    else if (r.state === 'absent') counts.absent += 1
+    else if (r.state === 'absent' || isRestApproved(r)) counts.absent += 1
     else if (r.planned) counts.waiting += 1
   }
-  return { source: p.source, rows, notInRoster: notInRoster.size, unconfirmed: unconfirmed.size, counts }
+  // 曜日の予定が無い日（none）でも、追加の方がいれば予定のある日として出す
+  const source = p.source === 'none' && rows.some((r) => r.planned) ? 'kv' : p.source
+  return { source, rows, notInRoster: notInRoster.size, unconfirmed: unconfirmed.size, counts }
+}
+
+/** デイ利用表で休みを承認済みで、来た記録（在席・帰宅）も休みの記録もまだ無い方（段1b）。一覧・件数・印では休みと同じに扱う */
+export function isRestApproved(row: Pick<DaycareBoardRow, 'state' | 'change'>): boolean {
+  return row.state === 'planned' && row.change?.kind === 'absent'
 }
 
 /**
  * 一括の画面（バイタル一括・食事一括・活動一括・機能訓練）に出す方（2026-10-24 代表者の決定 §9.4 の4）: 予定の方のうち、
- * 休み・入院中を除く全員（到着の前の方も入る）と、予定外で来た方（在席・帰宅）。並びは一覧のまま（五十音）
+ * 休み・入院中を除く全員（到着の前の方も入る）と、予定外で来た方（在席・帰宅）。並びは一覧のまま（五十音）。
+ * 休みの承認がある方は、来た記録（在席・帰宅）が付くまで出さない（段1b）
  */
-export function daycareBulkRows<T extends Pick<DaycareBoardRow, 'residentId' | 'state' | 'planned' | 'hospitalized'>>(rows: readonly T[]): T[] {
-  return rows.filter((r) => r.state === 'present' || r.state === 'left' || (r.state === 'planned' && r.planned && !r.hospitalized))
+export function daycareBulkRows<T extends Pick<DaycareBoardRow, 'residentId' | 'state' | 'planned' | 'hospitalized' | 'change'>>(rows: readonly T[]): T[] {
+  return rows.filter(
+    (r) => r.state === 'present' || r.state === 'left' || (r.state === 'planned' && r.planned && !r.hospitalized && !isRestApproved(r)),
+  )
 }
 
 /**
@@ -412,7 +434,7 @@ export function daycareBulkRows<T extends Pick<DaycareBoardRow, 'residentId' | '
  * キーはこの結果から作る。名簿に居ない方・source_id の空の方は除く。同じ source_id は1回だけ
  */
 export function daycareBulkSourceIds(
-  rows: readonly Pick<DaycareBoardRow, 'residentId' | 'state' | 'planned' | 'hospitalized'>[],
+  rows: readonly Pick<DaycareBoardRow, 'residentId' | 'state' | 'planned' | 'hospitalized' | 'change'>[],
   residents: readonly Pick<Resident, 'id' | 'source_id'>[],
 ): string[] {
   const sid = new Map<number, string>()
@@ -641,6 +663,16 @@ export function absentBathAction(existing: BathRecord | null, bathingPlanned: bo
 
 /** 12:30 の自動の入浴（0015・0016 の care_auto_bath）の時刻（日本時間 'HH:MM'） */
 export const DAYCARE_AUTO_BATH_AT = '12:30'
+
+/** その日の変更で、来るのが 12:30 の自動の入浴より後になった方か */
+export function comesAfterAutoBath(c: DaycareBoardRow['change']): boolean {
+  return c?.kind === 'time' && c.start !== null && c.start > DAYCARE_AUTO_BATH_AT
+}
+
+/** その日の変更で、12:30 の自動の入浴が入らない方か（承認済みの休み・12:30 より後に来る方。変更の無い方・旗が切の時は false） */
+export function noAutoBath(c: DaycareBoardRow['change']): boolean {
+  return c?.kind === 'absent' || comesAfterAutoBath(c)
+}
 
 export type DaycareBathStatus =
   /** 入浴の予定も記録も無い */

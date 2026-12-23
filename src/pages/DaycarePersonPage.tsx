@@ -55,6 +55,9 @@ import {
 } from '../lib/db'
 import type { CellConflict, CellEditInput, DaycareMealRow, MealCellField, MealTarget, MyRole } from '../lib/db'
 import { RecorderBar } from '../components/RecorderBar'
+import { useDaycareDayState } from '../hooks/useDaycareDayState'
+import { DaycareChangesUnreadNote, DaycareTodoRows } from '../components/DaycareTodoPanel'
+import { daycareTodoOf } from '../lib/daycareTodo'
 import { DaycareActivitySection } from '../components/DaycareActivitySection'
 import { DaycareTrainingCard } from '../components/DaycareTrainingCard'
 import { DaycareVitalsTrend } from '../components/DaycareVitalsTrend'
@@ -69,6 +72,7 @@ import {
   memoWithFluid,
   memoWithMeal,
   memoWithoutAttendance,
+  memoWithoutBath,
   memoVitalsOk,
   memoWithoutFluid,
   rememberDaycareDay,
@@ -85,9 +89,11 @@ import {
   LEVEL_WORD,
   buildDaycareBoard,
   canChangeDaycareTimes,
+  canEditPastDaycareTimes,
   daycareBathLabel,
   daycareBathStatus,
   fmtPlanTimes,
+  isRestApproved,
   nowHm,
   vitalLevel,
 } from '../lib/daycare'
@@ -195,6 +201,9 @@ function stateText(row: DaycareBoardRow | undefined): string {
   if (row.state === 'left') return `帰宅${hm(a?.left_at)}`
   if (row.state === 'present') return `在席${hm(a?.arrived_at)}`
   if (row.hospitalized) return '入院中'
+  if (isRestApproved(row)) return '休みの予定'
+  if (row.change?.kind === 'extra') return '当日の追加'
+  if (row.change?.kind === 'time') return '時間の変更'
   return row.extra ? '予定外' : '予定'
 }
 
@@ -214,6 +223,8 @@ export function DaycarePersonPage({ staff = undefined, actorId = null }: Daycare
   const residentId = Number(params.residentId)
   const validId = Number.isSafeInteger(residentId) && residentId > 0
   const [today, setToday] = useState(todayIso())
+  /** いまの時刻（1分ごと・段1b の「確かめること」の出始めに使う） */
+  const [clock, setClock] = useState(nowHm())
   const day = readDaycareDayAhead(search.get('day'), today)
   const [data, setData] = useState<PersonData | null>(null)
   const [error, setError] = useState<string | null>(null)
@@ -258,7 +269,10 @@ export function DaycarePersonPage({ staff = undefined, actorId = null }: Daycare
   // 時計（60秒ごと・画面に戻った時に今日を取り直す＝今日の画面と同じ）。到着・休みをこの画面で押すので、前の日のまま眠っていた端末を
   // 起こした直後に前の日へ書かないように、画面に戻った時にもすぐ取り直す（反証 軽4）
   useEffect(() => {
-    const tick = () => setToday(todayIso())
+    const tick = () => {
+      setToday(todayIso())
+      setClock(nowHm())
+    }
     const t = window.setInterval(tick, 60_000)
     const vis = () => {
       if (document.visibilityState === 'visible') tick()
@@ -489,12 +503,15 @@ export function DaycarePersonPage({ staff = undefined, actorId = null }: Daycare
   const resident = useMemo(() => residents.find((r) => r.id === residentId) ?? null, [residents, residentId])
   // 今日の画面の〔予定にない方を追加〕から来た方（予定も記録も無い在籍中の方）は、予定外として足す（〔予定外で到着〕を出す）
   const extraSelf = resident !== null && resident.active
+  // デイ利用表の当日の変更（休み・追加・時間の変更）を重ねる（段1b・今日の画面と同じ部品）
+  const dayState = useDaycareDayState(day, reloadKey)
+  const dayChanges = dayState.state?.changes ?? null
   const board = useMemo(
     () =>
       data === null
         ? null
-        : buildDaycareBoard({ planRows: data.planRows, source: data.planSource, residents, attendance: data.attendance, extraIds: extraSelf ? [residentId] : [] }),
-    [data, residents, extraSelf, residentId],
+        : buildDaycareBoard({ planRows: data.planRows, source: data.planSource, residents, attendance: data.attendance, extraIds: extraSelf ? [residentId] : [], changes: dayChanges }),
+    [data, residents, extraSelf, residentId, dayChanges],
   )
   const row = board?.rows.find((r) => r.residentId === residentId)
   const nav = board === null ? { prev: null, next: null } : personNav(board.rows, residentId)
@@ -572,10 +589,16 @@ export function DaycarePersonPage({ staff = undefined, actorId = null }: Daycare
       updateDaycareDayMemo((m) => memoWithBath(m, r))
       setData((prev) => (prev === null || prev.day !== r.bath_on ? prev : { ...prev, baths: [...prev.baths.filter((b) => b.resident_id !== r.resident_id), r] }))
     },
+    dropBath: (r) => {
+      updateDaycareDayMemo((m) => memoWithoutBath(m, r))
+      setData((prev) => (prev === null || prev.day !== r.bath_on ? prev : { ...prev, baths: prev.baths.filter((b) => b.id !== r.id) }))
+    },
     scheduleReload,
     ensureOpened,
     show,
     resetKey: `${residentId}:${reloadKey}`,
+    todoOn: dayState.state?.on === true,
+    arriveAt: dayState.state?.arrive,
   })
 
   // ── 昼食・おやつ ──
@@ -1028,6 +1051,11 @@ export function DaycarePersonPage({ staff = undefined, actorId = null }: Daycare
   /** 入浴は到着を見ずに記録できる（2026-12-16 本人指示）。休み・到着前の入院中の方だけ出さない */
   const bathOk = row !== undefined && row.state !== 'absent' && !hospitalizedPlanned
   const opsMsg = ops.rowMsg.get(residentId)
+  // 段1b「確かめること」（今日の画面の帯と同じ判定）。「来所だけ」は、この方の記録がこの画面に全部出ているので出さない
+  const todo =
+    dayState.state?.on === true && row !== undefined && !attPending && day <= today && (day === today || canEditPastDaycareTimes(role))
+      ? daycareTodoOf(row, { pastDay: day < today, nowHm: clock, arrive: dayState.state.arrive, bathOf: () => bath, recordsOf: () => 'unknown' })
+      : null
   const opBtn = 'min-h-tap min-w-tap rounded border border-border-strong bg-surface px-4 text-base text-ink disabled:text-ink3'
   const opPrimary =
     'min-h-tap min-w-tap rounded border border-primary bg-primary px-4 text-base font-bold text-primary-ink disabled:border-border disabled:bg-surface2 disabled:text-ink3'
@@ -1104,6 +1132,20 @@ export function DaycarePersonPage({ staff = undefined, actorId = null }: Daycare
           <p className="text-base text-ink2">この日の予定・記録はありません（在籍中の方ではないため、ここからは記録できません）。</p>
         ) : (
           <>
+            {dayState.unread ? <DaycareChangesUnreadNote onRetry={() => void dayState.refresh()} /> : null}
+            <DaycareTodoRows
+              // 日・人を替えたら、済んだ行を持ち越さない
+              key={`${day}:${residentId}`}
+              todos={todo === null ? [] : [todo]}
+              rowOf={() => row}
+              pastDay={day < today}
+              busy={ops.busy}
+              disabled={opsDisabled}
+              msgs={ops.rowMsg}
+              onTodo={ops.onTodo}
+            >
+              {(rows) => (rows.length > 0 ? <div className="divide-y divide-border rounded border border-warn bg-warn-bg">{rows}</div> : null)}
+            </DaycareTodoRows>
             {row.state === 'absent' ? null : hospitalizedPlanned ? (
               <p className="text-base text-ink2">週間計画で入院中です。</p>
             ) : extraNoRecord && hospitalMeal ? (

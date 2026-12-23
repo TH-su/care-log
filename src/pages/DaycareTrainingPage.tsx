@@ -47,6 +47,8 @@ import {
 } from '../lib/db'
 import type { MyRole } from '../lib/db'
 import { RecorderBar } from '../components/RecorderBar'
+import { useDaycareDayState } from '../hooks/useDaycareDayState'
+import { DaycareChangesUnreadNote } from '../components/DaycareTodoPanel'
 import { DaycareBlankTag, DaycareRowBlankMark, DaycareRowBlankSr, DaycareUnfilledCount } from '../components/DaycareUnfilledCount'
 import { DaycareHomeVisitSection } from '../components/DaycareHomeVisitSection'
 import { DaycareReviewDueSection } from '../components/DaycareReviewDueSection'
@@ -346,9 +348,12 @@ export function DaycareTrainingPage({ staff = undefined, actorId = null }: Dayca
   // 枠の高さの上限（画面の高さ − 上と下の部品）を実測して書き戻す（見出しの行を枠の上に残す・2026-10-28）
   useTableFit(tableBox)
 
+  // デイ利用表の当日の変更（休み・追加・時間の変更）を重ねる（段1b・今日の画面と同じ部品）
+  const dayState = useDaycareDayState(day, reloadKey)
+  const dayChanges = dayState.state?.changes ?? null
   const board = useMemo(
-    () => (data === null ? null : buildDaycareBoard({ planRows: data.planRows, source: data.planSource, residents, attendance: data.attendance })),
-    [data, residents],
+    () => (data === null ? null : buildDaycareBoard({ planRows: data.planRows, source: data.planSource, residents, attendance: data.attendance, changes: dayChanges })),
+    [data, residents, dayChanges],
   )
   const targets = board === null ? [] : trainingTargets(board.rows)
   // 計画書の写しで、計画の無い方に札を添える（2026-10-24 §9.4 の5: 並びは一覧の五十音のまま・上下に分けない）。写しが無い・読めない時は札を出さない
@@ -803,6 +808,7 @@ export function DaycareTrainingPage({ staff = undefined, actorId = null }: Dayca
           {MSG_PAST}
         </p>
       ) : null}
+      {dayState.unread ? <DaycareChangesUnreadNote onRetry={() => void dayState.refresh()} /> : null}
     </div>
   )
 

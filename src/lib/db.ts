@@ -99,6 +99,8 @@ import { normalizeMedSlots, validateMedAdminInput } from './med'
 // デイ（せせらぎ）の記録 段階1（2026-10-22・0041）。純ロジックは daycare.ts
 import { DAYCARE_VITAL_FIELDS, absentBathAction, daycareArrivalKeys, hmOf, isAutoOnlyAttendance, isDaycareVitalKey, validateAttendance } from './daycare'
 import type { DaycareVitalField, KeyedVital } from './daycare'
+import { DAYCARE_STATE_OFF } from './daycareChanges'
+import type { DaycareChangeKind, DaycareDayChange, DaycareDayState, DaycarePendingChange } from './daycareChanges'
 import type { DaycareVitalUnmeasured } from './daycareProgress'
 import { daycareAheadLimit } from './daycarePerson'
 import { activityLabelError, normalizeActivityLabel, participationOf } from './daycareActivity'
@@ -249,10 +251,10 @@ const BATH_COLS = 'id,resident_id,bath_on,result,cancel_reason,note,recorded_by,
 /** デイの到着・帰宅・欠席（0041_daycare_stage1.sql）。監査列・client_key は端末へ持ち出さない */
 const DAYCARE_ATTENDANCE_COLS = 'id,resident_id,day,arrived_at,left_at,absent,absent_reason,note,recorded_by,rev'
 /**
- * 今日の画面の読み取り（fetchDaycareAttendance）だけが足して読む、自動の印の列（0047）。送信待ち・書き換え・くらべる経路は
+ * 今日の画面の読み取り（fetchDaycareAttendance）だけが足して読む、自動の印の列（0047）と edited_by（段1b・直したかどうかだけにして持つ）。送信待ち・書き換え・くらべる経路は
  * 上の列のまま（0047 を当てる前の DB でも書き込みを止めない）。列が無い DB では上の列で読み直し、印は「無い」とする
  */
-const DAYCARE_ATTENDANCE_AUTO_COLS = `${DAYCARE_ATTENDANCE_COLS},arrived_auto,left_auto`
+const DAYCARE_ATTENDANCE_AUTO_COLS = `${DAYCARE_ATTENDANCE_COLS},arrived_auto,left_auto,edited_by`
 /** デイの活動・レク（0044・段階2b） */
 const DAYCARE_ACTIVITY_COLS = 'id,resident_id,day,label,participation,note,recorded_by,rev'
 /** デイの個別機能訓練の実施記録とその日の配置（0046・段階3） */
@@ -3665,8 +3667,9 @@ async function sendQueuedOp(sb: SupabaseClient, op: QueueOp): Promise<SendResult
           if (!ok) return 'retry' // 積めなければ外さない
           return 'sent'
         }
-        const landed = await findByKey(sb, op.table, ck, 'id,rev', true)
-        if (landed !== null) return 'sent'
+        const landed = await findByKeyResult(sb, op.table, ck, 'id,rev')
+        if (landed === 'error') return 'retry' // 届いているかを読めない間は、食い違いと決めない
+        if (landed !== 'none') return 'sent'
         // 先に載っていたのが自動の記録（0015 の cron・auto=true）なら、その行をこの手動の記録で上書きする（チーフ指摘5）。
         // 圏外で「中止」を記録している間に 12:30 の自動の「全身浴」が先に載った、などの時に職員の記録を優先するため。
         // 手動の記録どうし（auto=false）は従来どおり conflict。送信待ちの中身は書き換えない（送る時の解決だけ）
@@ -3741,8 +3744,10 @@ async function sendQueuedUpdate(sb: SupabaseClient, op: RowQueueOp, cols: string
  * みなす＝2026-10-10 本人回答）。違えば従来どおり競合（黙って外さない）。読めなければ次の送信で確かめ直す
  */
 async function verifyLandedUpdate(sb: SupabaseClient, op: RowQueueOp, cols: string): Promise<SendResult> {
-  // 取り消された行も読む（.is('deleted_at', null) を付けない＝届いていた取り消しを「行が無い」と取り違えない）
-  const res = await bounded(sb.from(op.table).select(`${cols},deleted_at`).eq('id', op.rowId as number).limit(1).maybeSingle())
+  // 取り消された行も読む（.is('deleted_at', null) を付けない＝届いていた取り消しを「行が無い」と取り違えない）。
+  // デイの自動の印（0047）は共通の列に無いので、送った時だけ足して読む（読まないと、届いているのに「未送信」に残る＝段1b の反証）
+  const marks = op.table === 'daycare_attendance' ? ['arrived_auto', 'left_auto'].filter((k) => k in op.payload) : []
+  const res = await bounded(sb.from(op.table).select([cols, ...marks, 'deleted_at'].join(',')).eq('id', op.rowId as number).limit(1).maybeSingle())
   if (res.error !== null) {
     if (isAuthFail(res)) {
       fireAuthExpired()
@@ -4007,11 +4012,13 @@ async function findByKeyResult(
   table: QueueTable,
   key: Record<string, unknown>,
   cols: string,
+  liveOnly = false,
 ): Promise<{ id: number; rev: number; row: unknown } | 'none' | 'error'> {
   let q = sb.from(table).select(cols).limit(1)
+  if (liveOnly) q = q.is('deleted_at', null)
   for (const [k, v] of Object.entries(key)) q = q.eq(k, v as never)
   const res = await bounded(q.maybeSingle())
-  if (res.error !== null) return 'error'
+  if (res.error !== null) return isMissingColumn(res) ? 'none' : 'error'
   if (res.data === null) return 'none'
   const r = asRecord(res.data)
   const id = idNum(r?.id)
@@ -4152,8 +4159,10 @@ async function overrideAutoRow(
     return null
   }
   // デイの到着・帰宅は印の列まで読む（0047 の無い DB では列が無く読めない＝上書きせず従来どおり止める）
-  const found = await findByKey(sb, table, key, table === 'daycare_attendance' ? DAYCARE_ATTENDANCE_AUTO_COLS : 'id,rev,auto')
-  if (found === null) return null
+  const found = await findByKeyResult(sb, table, key, table === 'daycare_attendance' ? DAYCARE_ATTENDANCE_AUTO_COLS : 'id,rev,auto', true)
+  // 読めなかった時は「先の行は自動ではない」と決めず、次の送信で判定し直す（途中で電波が切れると「送れていない記録」に残っていた）
+  if (found === 'error') return 'retry'
+  if (found === 'none') return null
   const autoAtt = table === 'daycare_attendance' ? normalizeDaycareAttendance(found.row) : null
   const isAutoRow = table === 'daycare_attendance' ? isAutoOnlyAttendance(autoAtt) : asRecord(found.row)?.auto === true
   if (!isAutoRow) {
@@ -8301,6 +8310,7 @@ const DAYCARE_MSG = {
   missing: 'デイの記録はまだ使えません（サーバー側の設定待ち）。管理者に連絡してください。',
   future: '未来の日には記録できません。日付を今日以前にしてください。',
   openToday: '予定の写しは今日の分だけ作れます。',
+  checkOffline: '電波が届かないため、出欠を確かめた印を残せませんでした。電波が戻ってから、もう一度押してください。',
   // 月の実績（計画E・2026-11-10）: 上限に届いた＝その月を読み切れていない。欠けたまま数を出さない
   monthTooMany: 'この月のデイの記録を読み切れませんでした（件数が上限を超えています）。数を出していません。管理者に連絡してください。',
   badMonth: '月の指定を読み取れませんでした。',
@@ -8337,6 +8347,7 @@ function normalizeDaycareAttendance(row: unknown): DaycareAttendance | null {
     // 自動の印（0047）。時刻の無い側の印は持たない（DB のトリガと同じ）。列を読まない経路・列が無い DB では false
     arrived_auto: arrived_at !== null && r.arrived_auto === true,
     left_auto: left_at !== null && r.left_auto === true,
+    edited: idNum(r.edited_by) !== null,
   }
 }
 
@@ -8484,6 +8495,94 @@ export async function openDaycareDay(dayIso: string, staffId: number | null): Pr
   const row = normalizeDaycareDay(res.data)
   if (row === null) throw new DbError('server', MSG.broken)
   return row
+}
+
+// ── 段1b: デイ利用表の当日の変更・承認待ち・出欠を確かめた印（0076） ──
+
+const DAYCARE_CHANGE_KINDS: readonly DaycareChangeKind[] = ['absent', 'extra', 'time']
+
+function normalizeDaycareChange(x: unknown): DaycareDayChange | null {
+  const r = asRecord(x)
+  const sched_id = str(r?.sched_id)
+  const kind = oneOf<DaycareChangeKind>(r?.kind, DAYCARE_CHANGE_KINDS)
+  if (!r || sched_id === null || kind === null) return null
+  return {
+    sched_id,
+    resident_id: idNum(r.resident_id),
+    match: oneOf<DaycarePlanMatch>(r.match, DAYCARE_PLAN_MATCHES),
+    dup: r.dup === true,
+    hospitalized: r.hospitalized === true,
+    kind,
+    start_time: hmOf(str(r.start_time)),
+    end_time: hmOf(str(r.end_time)),
+    bathing: r.bathing === true,
+    moved: r.moved === true,
+    away: r.away === true,
+  }
+}
+
+function normalizeDaycarePending(x: unknown): DaycarePendingChange | null {
+  const r = asRecord(x)
+  const sched_id = str(r?.sched_id)
+  const kind = oneOf<DaycareChangeKind>(r?.kind, DAYCARE_CHANGE_KINDS)
+  if (!r || sched_id === null || kind === null) return null
+  return { sched_id, resident_id: idNum(r.resident_id), kind, start_time: hmOf(str(r.start_time)), end_time: hmOf(str(r.end_time)) }
+}
+
+/** 一覧の値。1件でも読めない形があれば null（欠けた一覧を「これで全部」と出さない） */
+function wholeList<T>(v: unknown, one: (x: unknown) => T | null): T[] | null {
+  if (!Array.isArray(v)) return null
+  const out = v.map(one)
+  return out.some((x) => x === null) ? null : (out as T[])
+}
+
+/** 当日の変更・承認待ち・出欠を確かめた印。関数が無い DB（0076 の前）と旗が切の時は、今までどおり（何も重ねない・何も出さない） */
+export async function fetchDaycareDayState(dayIso: string): Promise<DaycareDayState> {
+  assertDay(dayIso)
+  const sb = await getClient()
+  const res = (await sb.rpc('daycare_day_state', { p_day: dayIso })) as Res<unknown>
+  if (res.error !== null) {
+    if (isMissingRpc(res)) return DAYCARE_STATE_OFF
+    throw readError(res)
+  }
+  const r = asRecord(res.data)
+  if (!r || r.ok !== true) throw new DbError('server', MSG.broken)
+  if (r.on !== true) return DAYCARE_STATE_OFF
+  const check = asRecord(r.check)
+  const at = str(check?.at)
+  return {
+    on: true,
+    arrive: hmOf(str(r.arrive)) ?? DAYCARE_STATE_OFF.arrive,
+    changes: wholeList(r.changes, normalizeDaycareChange),
+    pending: wholeList(r.pending, normalizeDaycarePending),
+    check: at === null ? null : { at, by: idNum(check?.by) },
+  }
+}
+
+/** 出欠を確かめた印を残す（最初に押した人と時刻が残る）。送信待ちには積まない（後から届くと、確かめた時刻が変わるため） */
+export async function checkDaycareAttendance(dayIso: string, staffId: number): Promise<{ at: string; by: number | null }> {
+  assertDay(dayIso)
+  await assertKindWritable('daycare')
+  const sb = await getClient()
+  let res: Res<unknown>
+  try {
+    res = (await sb.rpc('daycare_attendance_check', { p_day: dayIso, p_staff: staffId })) as Res<unknown>
+  } catch {
+    throw new DbError('network', DAYCARE_MSG.checkOffline)
+  }
+  if (res.error !== null) {
+    if (isMissingRpc(res)) throw new DbError('server', DAYCARE_MSG.missing)
+    if (isAuthFail(res)) {
+      fireAuthExpired()
+      throw new DbError('auth', MSG.authWrite)
+    }
+    if (isTransient(res)) throw new DbError('network', DAYCARE_MSG.checkOffline)
+    throw rejectError('保存でき', errCode(res), res.status)
+  }
+  const r = asRecord(res.data)
+  const at = str(r?.at)
+  if (at === null) throw new DbError('server', MSG.broken)
+  return { at, by: idNum(r?.by) }
 }
 
 /**
@@ -8715,20 +8814,33 @@ export async function updateDaycareAttendance(
     if (note !== current.note) sent.note = note
   }
   // 自動の印（0047）を戻すのは、休みの直後の〔元に戻す〕だけ（時刻と一緒に戻す）。時刻の無い側には付けない。
-  // 外す方は送らない（人が時刻を直すと DB のトリガが外す）
+  // 印だけを外すのは、時刻はそのままで人が確かめた時（段1b の〔来ています〕〔9:00 のままにする〕など）。時刻を直した時は DB のトリガが外す
   if (patch.arrived_auto === true && merged.arrived_at !== null && current.arrived_auto !== true) sent.arrived_auto = true
+  // 印だけを外す時は、確かめた時刻も同じ値のまま一緒に送る（値は変わらない）。印だけだと、他の端末が休み・別の時刻に直した行
+  // （そこでも印は外れている）を「自分の書込が届いていた」と取り違えて、知らせずに捨ててしまう（段1b の反証3回目 重2）
+  if (patch.arrived_auto === false && current.arrived_auto === true && Object.keys(sent).length === 0) Object.assign(sent, { arrived_at: merged.arrived_at, arrived_auto: false })
+  if (patch.left_auto === false && current.left_auto === true && Object.keys(sent).length === 0) Object.assign(sent, { left_at: merged.left_at, left_auto: false })
   if (patch.left_auto === true && merged.left_at !== null && current.left_auto !== true) sent.left_auto = true
   if (Object.keys(sent).length === 0) return current
   return updateRow('daycare_attendance', current.id, current.rev, sent, normalizeDaycareAttendance, opts)
 }
 
+/** 自動で入れた休みを、職員が確かめて「休みのまま」にする（段1b）。中身は変えず、直した職員だけを残す */
+export async function keepDaycareRest(current: DaycareAttendance, opts?: WriteOpts): Promise<DaycareAttendance | Conflict | Queued> {
+  if (!current.absent) throw new DbError('server', '休みの記録ではありません。')
+  return updateRow('daycare_attendance', current.id, current.rev, { absent: true }, normalizeDaycareAttendance, opts)
+}
+
 /**
- * 到着・欠席の行の取り消し（0047・休みの直後の〔元に戻す〕だけが使う）。押す前に行が無かった方の休みの行を消し、押す前と同じ
+ * 到着・欠席の行の取り消し（0047・休みの直後の〔元に戻す〕と、段1b の〔休みを取り消す〕〔到着を取り消す〕）。押す前に行が無かった方の休みの行を消し、押す前と同じ
  * 「行が無い」形に戻す（定時の処理は取り消し済みの行を数えないので、その後も自動で到着を入れる＝代表者の決定 4）。
- * 時刻のある行は消さない（到着・帰宅の取り消しは時刻を消す修正で行う＝0042・0043 の守りと同じ考え）
+ * 時刻のある行は消さない（到着・帰宅の取り消しは時刻を消す修正で行う＝0042・0043 の守りと同じ考え）。消してよいのは、定時の処理が
+ * 入れたままの到着だけ（来る時刻が後ろへ変わった方。時刻だけを消して行を残すと、変わった後の時刻の到着が入らない）
  */
 export async function softDeleteDaycareAttendance(current: DaycareAttendance, opts?: WriteOpts): Promise<true | Conflict | Queued> {
-  if (current.arrived_at !== null || current.left_at !== null) throw new DbError('server', '時刻のある記録は取り消せません。時刻を直してください。')
+  if (current.left_at !== null || (current.arrived_at !== null && !isAutoOnlyAttendance(current))) {
+    throw new DbError('server', '時刻のある記録は取り消せません。時刻を直してください。')
+  }
   return softDelete('daycare_attendance', current.id, current.rev, opts)
 }
 
@@ -9915,7 +10027,7 @@ export async function fetchRecentVitals(residentIds: readonly number[], fromIso:
 }
 
 /** その人・その日の入浴記録（生きている行・無ければ null）。読めない時は例外 */
-async function findBathOf(residentId: number, dayIso: string): Promise<BathRecord | null> {
+export async function findBathOf(residentId: number, dayIso: string): Promise<BathRecord | null> {
   const sb = await getClient()
   const res = (await sb
     .from('bath_records')

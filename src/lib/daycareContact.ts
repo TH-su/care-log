@@ -28,8 +28,8 @@
 
 import { BATH_CANCEL_REASON_LABEL, BATH_RESULT_LABEL, MEAL_STATUS_LABEL } from './types.ts'
 import type { BathRecord, FluidIntake, Meal } from './types.ts'
-import { DAYCARE_VITAL_FIELDS, daycareBathStatus, vitalNeedsRecheck } from './daycare.ts'
-import type { AttendanceState, DaycareVitalField, KeyedVital } from './daycare.ts'
+import { DAYCARE_VITAL_FIELDS, daycareBathStatus, isRestApproved, vitalNeedsRecheck } from './daycare.ts'
+import type { AttendanceState, DaycareBoardRow, DaycareVitalField, KeyedVital } from './daycare.ts'
 import { DAYCARE_ACTIVITY_CHIPS, activityText, participationOf } from './daycareActivity.ts'
 import type { DaycareActivity } from './daycareActivity.ts'
 import { TRAINING_CANCEL_REASON_LABEL, sessionOf } from './daycareTraining.ts'
@@ -734,10 +734,13 @@ export function prevAttendedDays(
 
 /** 印刷する方の既定（休み・到着前の入院中を除く全員＝contactAttended・2026-12-16 本人指示。それまでは在席・帰宅だけ） */
 // 予定の無い方（予定外で到着を押して〔元に戻す〕した方）は、到着が無ければ選ばない（反証 低4・一括の画面の daycareBulkRows と同じ）
-export function defaultPicked(rows: readonly { residentId: number; state: AttendanceState; hospitalized?: boolean; planned?: boolean }[]): Set<number> {
+// デイ利用表で休みを承認済みの方（段1b）も、来た記録が付くまで選ばない
+export function defaultPicked(
+  rows: readonly ({ residentId: number; state: AttendanceState; hospitalized?: boolean; planned?: boolean } & Pick<DaycareBoardRow, 'change'>)[],
+): Set<number> {
   return new Set(
     rows
-      .filter((r) => contactAttended(r.state, r.hospitalized === true) && !(r.state === 'planned' && r.planned === false))
+      .filter((r) => contactAttended(r.state, r.hospitalized === true) && !(r.state === 'planned' && r.planned === false) && !isRestApproved(r))
       .map((r) => r.residentId),
   )
 }
