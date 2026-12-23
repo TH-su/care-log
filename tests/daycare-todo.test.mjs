@@ -223,6 +223,26 @@ else {
       const t = TD.daycareTodoOf(rowOf([plan(1)], [left()], early), ctx(at))
       assert.deepEqual([t.start, t.end], ['09:00', '14:00'])
     })
+    it('前の予定の帰りまで入った後に、もっと後から来る変更が承認された時: 先に帰りを取り消す（到着だけは直せない・反証3回目 中3）', () => {
+      const late = [change(1, 'time', { start_time: '14:00', end_time: '17:00' })]
+      const gone = (o) => autoArrived(1, { left_at: '12:00', left_auto: true, ...o })
+      assert.deepEqual(kindOf([gone()], late, { nowHm: '12:35' }), ['leaveTime', 'unleave/keepLeave'])
+      assert.deepEqual(kindOf([gone()], late, { nowHm: '14:05' }), ['arriveTime', 'unleave/keepTime'])
+      assert.deepEqual(kindOf([gone()], late, { nowHm: '17:05' }), ['arriveTime', 'unleave/keepTime'])
+      assert.deepEqual(kindOf([gone({ left_auto: false })], late, { nowHm: '14:05' }), ['arriveTime', 'unleave/keepTime'])
+      assert.deepEqual(kindOf([gone({ left_at: null, left_auto: false })], late, { nowHm: '14:05' }), ['arriveTime', 'arriveAt/keepTime'], '取り消した後')
+    })
+    it('12:30 より後に来る方に、来る前の 12:30 の入浴が入ったまま: 予定に戻すまで出す（人が入れた入浴・12:30 までに来た方には出さない）', () => {
+      const late = [change(1, 'time', { start_time: '14:00', end_time: '17:00' })]
+      const bath = (o) => ({ nowHm: '12:40', bathOf: () => ({ result: 'full', cancel_reason: null, auto: true, ...o }) })
+      assert.deepEqual(kindOf([], late, bath()), ['bathEarly', 'bathBack'], '到着を取り消した後・まだ来ていない')
+      assert.deepEqual(kindOf([att(1, { arrived_at: '14:00', edited: true })], late, { ...bath(), nowHm: '14:10' }), ['bathEarly', 'bathBack'])
+      assert.equal(kindOf([att(1, { arrived_at: '09:00', edited: true })], late, { ...bath(), nowHm: '14:10' }), null, '〔9:00 のままにする〕の方')
+      assert.equal(kindOf([], late, bath({ auto: false })), null)
+      assert.equal(kindOf([], late, bath({ result: 'cancel', cancel_reason: 'refuse' })), null)
+      assert.equal(kindOf([], [change(1, 'time', { start_time: '12:30' })], bath()), null)
+      assert.equal(kindOf([], [], bath()), null, '変更の無い方は今までどおり')
+    })
     it('変更の無い方は、到着が無くても出さない（今までの「未到着」のまま）', () => {
       assert.equal(kindOf([], [], { nowHm: '15:00' }), null)
       assert.equal(kindOf([], [], { pastDay: true }), null)
@@ -366,7 +386,7 @@ else {
       assert.deepEqual(s.log.sent.at(-1), { absent: true, edited_by: 4 })
       await assert.rejects(() => DB.keepDaycareRest(autoArrived(1), { editedBy: 4 }))
       await DB.updateDaycareAttendance(autoArrived(1, { id: 7, rev: 2, left_at: '16:00', left_auto: true }), { left_auto: false }, { editedBy: 4 })
-      assert.deepEqual(s.log.sent.at(-1), { left_auto: false, edited_by: 4 })
+      assert.deepEqual(s.log.sent.at(-1), { left_at: '16:00', left_auto: false, edited_by: 4 }, '確かめた時刻も同じ値で送る（反証3回目 重2）')
       await DB.updateDaycareAttendance(autoArrived(1, { id: 7, rev: 2 }), { left_at: '16:00', left_auto: true }, { editedBy: 4 })
       assert.deepEqual(s.log.sent.at(-1), { left_at: '16:00', left_auto: true, edited_by: 4 })
     })
@@ -381,14 +401,14 @@ else {
       }
       assert.equal(s.log.sent.length, n)
     })
-    it('〔来ています〕〔9:00 のままにする〕: 到着の自動の印だけを外す（時刻は送らない）。もう外れている行には何も送らない', async () => {
+    it('〔来ています〕〔9:00 のままにする〕: 到着の自動の印を外す（確かめた時刻も同じ値で送る）。もう外れている行には何も送らない', async () => {
       const s = fake(() => ok(null))
       DB.__testHooks.setClient(s.client)
       const cur = autoArrived(1, { id: 7, rev: 2 })
       await DB.updateDaycareAttendance(cur, { arrived_auto: false }, { editedBy: 4 })
       assert.equal(s.log.sent.length, 1)
       assert.equal(s.log.sent[0].arrived_auto, false)
-      assert.equal('arrived_at' in s.log.sent[0], false)
+      assert.equal(s.log.sent[0].arrived_at, cur.arrived_at, '印だけだと、他の端末の直しを「届いた」と取り違える（反証3回目 重2）')
       await DB.updateDaycareAttendance({ ...cur, arrived_auto: false }, { arrived_auto: false }, { editedBy: 4 })
       assert.equal(s.log.sent.length, 1)
     })

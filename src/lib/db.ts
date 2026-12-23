@@ -8816,8 +8816,10 @@ export async function updateDaycareAttendance(
   // 自動の印（0047）を戻すのは、休みの直後の〔元に戻す〕だけ（時刻と一緒に戻す）。時刻の無い側には付けない。
   // 印だけを外すのは、時刻はそのままで人が確かめた時（段1b の〔来ています〕〔9:00 のままにする〕など）。時刻を直した時は DB のトリガが外す
   if (patch.arrived_auto === true && merged.arrived_at !== null && current.arrived_auto !== true) sent.arrived_auto = true
-  if (patch.arrived_auto === false && current.arrived_auto === true && Object.keys(sent).length === 0) sent.arrived_auto = false
-  if (patch.left_auto === false && current.left_auto === true && Object.keys(sent).length === 0) sent.left_auto = false
+  // 印だけを外す時は、確かめた時刻も同じ値のまま一緒に送る（値は変わらない）。印だけだと、他の端末が休み・別の時刻に直した行
+  // （そこでも印は外れている）を「自分の書込が届いていた」と取り違えて、知らせずに捨ててしまう（段1b の反証3回目 重2）
+  if (patch.arrived_auto === false && current.arrived_auto === true && Object.keys(sent).length === 0) Object.assign(sent, { arrived_at: merged.arrived_at, arrived_auto: false })
+  if (patch.left_auto === false && current.left_auto === true && Object.keys(sent).length === 0) Object.assign(sent, { left_at: merged.left_at, left_auto: false })
   if (patch.left_auto === true && merged.left_at !== null && current.left_auto !== true) sent.left_auto = true
   if (Object.keys(sent).length === 0) return current
   return updateRow('daycare_attendance', current.id, current.rev, sent, normalizeDaycareAttendance, opts)

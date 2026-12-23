@@ -693,7 +693,9 @@ if (DC === null) {
         Object.assign(r, q.payload, { rev: r.rev + 1 })
         return { data: { ...r }, error: null, status: 200 }
       }
-      const hits = rows.filter((x) => match(q, x))
+      // 本物と同じく、頼まれた列だけを返す（全部の列を返すと、読む列の書き落としに気づけない＝段1b の反証2回目 中1）
+      const only = q.table === 'daycare_attendance' && typeof q.cols === 'string' ? q.cols.split(',').map((c) => c.trim()) : null
+      const hits = rows.filter((x) => match(q, x)).map((x) => (only === null ? x : Object.fromEntries(only.map((c) => [c, x[c] ?? null]))))
       const out = q.limit === 1 ? { data: hits[0] ? { ...hits[0] } : null, error: null, status: 200 } : { data: hits.map((x) => ({ ...x })), error: null, status: 200 }
       if (db.afterSelect !== null && q.table === 'bath_records') {
         const f = db.afterSelect
@@ -1191,6 +1193,29 @@ if (DC === null) {
         off = false
         await DB.flushQueue(true)
         assert.deepEqual([DB.queuePending(), DB.listStoppedOps().length, s.db.daycare_attendance[0].rev], [0, 0, 4], JSON.stringify(patch))
+        await reset()
+      }
+    })
+    it('段1b 反証3回目 重2: 圏外で〔来ています〕〔〇時のままにする〕を押した間に、他の端末が休み・別の時刻に直した時は、捨てずに「未送信」に残す', async () => {
+      const rest = { absent: true, absent_reason: 'later', arrived_at: null, left_at: null, arrived_auto: false, left_auto: false }
+      for (const [before, patch, other] of [
+        [{}, { arrived_auto: false }, rest],
+        [{}, { arrived_auto: false }, { arrived_at: '10:30:00', arrived_auto: false }],
+        [{ left_at: '15:00:00', left_auto: true }, { left_auto: false }, { left_at: '15:40:00', left_auto: false }],
+      ]) {
+        let off = false
+        const s = fakeServer({ offline: () => off })
+        DB.__testHooks.setClient(s.client)
+        s.db.daycare_attendance.push({ id: 84, resident_id: 1, day: T, arrived_at: '09:00:00', left_at: null, absent: false, absent_reason: null, note: null, recorded_by: null, rev: 3, arrived_auto: true, left_auto: false, deleted_at: null, edited_by: null, client_key: 'auto:dcatt:x:4', ...before })
+        const cur = (await DB.fetchDaycareAttendance(T))[0]
+        off = true
+        assert.equal(await DB.updateDaycareAttendance(cur, patch, { editedBy: 2 }), 'queued')
+        Object.assign(s.db.daycare_attendance[0], other, { rev: 4, edited_by: 5 }) // 別の端末の人
+        const now = JSON.stringify(s.db.daycare_attendance[0])
+        off = false
+        await DB.flushQueue(true)
+        assert.equal(DB.listStoppedOps().filter((o) => o.table === 'daycare_attendance').length, 1, JSON.stringify([patch, other]))
+        assert.equal(JSON.stringify(s.db.daycare_attendance[0]), now, '別の端末の直しは上書きしない')
         await reset()
       }
     })
