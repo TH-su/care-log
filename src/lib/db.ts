@@ -4094,10 +4094,18 @@ async function medKeyTaken(
   return (await findByKey(sb, 'med_admin', { resident_id: residentId, admin_on: day, slot })) !== null
 }
 
+/** 承認済みの休みの方に定時の処理が入れる行（移行 0075 の休み・入浴の「中止（休み）」）の冪等キー。移行の側と同じ形にそろえる */
+function autoRestKey(table: QueueTable, residentId: number, day: string): string | null {
+  if (table === 'daycare_attendance') return `auto:dcabs:${day}:${residentId}`
+  return table === 'bath_records' ? `auto:bathabs:${day}:${residentId}` : null
+}
+
 /**
  * 送信待ちの手動の追加（入浴・与薬の時間帯の記録・デイの到着・帰宅・休み）が自然キーで衝突した時、衝突した生きている行が
  * 自動の記録（auto=true。デイの到着・帰宅は 0047 の定時の処理が入れた人の手の入っていない行＝isAutoOnlyAttendance）なら、
  * その行を読んだ rev で、送信待ちの中身（区分・理由・備考 / 状態・備考・記入者）と auto=false に update する。
+ * デイ利用表で承認済みの休みの方に定時の処理が入れた休みと入浴の「中止（休み）」（0075）も、人がまだ触っていなければ同じに上書きする
+ * （自動の印の列では見分けられない形なので、定時の処理の冪等キーと rev=1 で見分ける＝autoRestKey）。
  * 戻り値: 上書きできた 'sent'／通信・ログインの失敗や読んだ後に行が変わった 'retry'（次の送信で判定し直す）／
  *         受け付けられなかった 'rejected'／自動の記録ではない・行が無い・対象外の表 null（呼び側は従来どおり判定する）。
  * 送信待ちの op は書き換えない（上書きの中身は op.payload から毎回組み立てる）
@@ -4111,9 +4119,11 @@ async function overrideAutoRow(
   if (residentId === null) return null
   let key: Record<string, unknown>
   let patch: Record<string, unknown>
+  let restKey: string | null = null
   if (table === 'bath_records') {
     const day = dateStr(payload.bath_on)
     if (day === null) return null
+    restKey = autoRestKey(table, residentId, day)
     key = { resident_id: residentId, bath_on: day }
     patch = { result: payload.result, cancel_reason: payload.cancel_reason ?? null, note: payload.note ?? null }
   } else if (table === 'med_admin') {
@@ -4127,6 +4137,7 @@ async function overrideAutoRow(
     // 自動の印は外して送る（同じ時刻を押した時はトリガが外さないため）
     const day = dateStr(payload.day)
     if (day === null) return null
+    restKey = autoRestKey(table, residentId, day)
     key = { resident_id: residentId, day }
     patch = {
       arrived_at: payload.arrived_at ?? null,
@@ -4145,7 +4156,13 @@ async function overrideAutoRow(
   if (found === null) return null
   const autoAtt = table === 'daycare_attendance' ? normalizeDaycareAttendance(found.row) : null
   const isAutoRow = table === 'daycare_attendance' ? isAutoOnlyAttendance(autoAtt) : asRecord(found.row)?.auto === true
-  if (!isAutoRow) return null
+  if (!isAutoRow) {
+    // 定時の処理が入れた休み・入浴の「中止（休み）」のままか（0075）。人が理由を選んだ・直した行は rev が進むので上書きしない
+    if (restKey === null || found.rev !== 1) return null
+    const rest = await findByKeyResult(sb, table, { client_key: restKey }, 'id,rev')
+    if (rest === 'error') return 'retry'
+    if (rest === 'none' || rest.id !== found.id || rest.rev !== found.rev) return null
+  }
   // 送信待ちの手の〔到着〕（帰宅の時刻を持たない）が、自動の到着と自動の帰宅まで入った行に届いた時は、自動の帰宅を残す
   // （手の到着と自動の帰宅は普通にある形。帰宅が到着より前になる時だけ帰宅を外す＝確認の反証 軽2）
   if (autoAtt !== null && payload.absent !== true && (payload.left_at ?? null) === null && autoAtt.left_at !== null) {

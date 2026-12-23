@@ -163,6 +163,25 @@ await inTx('定時の処理の入口は施設ごとに回り、施設を越え�
   ok('回した後は carelog.tenant が呼ぶ前（空）に戻る', ((await q(`select coalesce(current_setting('carelog.tenant', true), '') as v`))[0].v) === '')
 })
 
+// 1b. 0075: 承認済みの休み（週間計画の dcrDay）は、その施設の利用者だけに効く
+await inTx('0075: 施設 A の承認済みの休みは施設 A の方だけに効き、休みと入浴の中止の行は施設 A の印で入る（施設 B は今までどおり）', async () => {
+  const c = await seedTwo()
+  // 施設 A の1人目を休みにする。施設 B の1人目の記録の番号を、施設 A の1人目と同じにしておく（番号が重なっても混ざらない）
+  await q(`update public.kv_entries set data = jsonb_set(data, '{residents,0,dcrDay}', $2::jsonb) where tenant_id = $1 and key = 'care_schedule_v2'`,
+    [A, JSON.stringify([{ d: c.day, k: 'absent' }])])
+  await q(`update public.kv_entries set data = jsonb_set(data, '{residents,0,id}', '"s101"') where tenant_id = $1 and key = 'care_schedule_v2'`, [B])
+  const dc = (await q(`select private.daycare_auto_attendance() as r`))[0].r
+  const att = await rowsBy('daycare_attendance', 'day', c.day)
+  const off = await q(`select resident_id::int as rid, tenant_id::text as t from public.daycare_attendance where day = $1::date and absent`, [c.day])
+  ok('到着は A 2人・B 2人（休みの1人は数えない）・行は5件', dc.arrived === 4 && ridsOf(att, A).length === 3 && ridsOf(att, B).length === 2 && noCross(att), { dc, att })
+  ok('休みは施設 A の1人だけ・施設 A の印', off.length === 1 && off[0].rid === 101 && off[0].t === A, off)
+  const bath = (await q(`select private.care_auto_bath() as n`))[0].n
+  const rows = await q(`select resident_id::int as rid, tenant_id::text as t, result, auto from public.bath_records where bath_on = $1::date order by 1`, [c.day])
+  ok('入浴: 休みの1人は中止（施設 A の印・自動の印なし）・ほかの4人は全身浴',
+    bath === 4 && rows.length === 5 && rows[0].rid === 101 && rows[0].t === A && rows[0].result === 'cancel' && rows[0].auto === false
+      && rows.slice(1).every((r) => r.result === 'full' && r.auto === true), { bath, rows })
+})
+
 // 2. 施設 B の旗が無い時: 施設 B は何もしない・施設 A は今までどおり
 await inTx('施設 B の旗が無い時は、施設 B は何もしない側に倒れ、施設 A は今までどおり書く（旗は施設ごと）', async () => {
   const c = await seedTwo({ flagsB: false })
