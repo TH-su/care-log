@@ -989,22 +989,24 @@ export const AUTO_CASES = [
   },
   {
     id: 'AU28',
-    name: '0075: 同じ利用者No の記録が2つある時（データの誤り）、休みの印が入浴の予定の無い側だけにあっても 12:30 の入浴を入れない',
+    name: '0075: 同じ利用者No の記録が2つある時（データの誤り）、休みの印が入浴の予定の無い側だけにあっても 12:30 の入浴を入れない。外部利用者の記録の休みは、同じ利用者No の在籍の方に効かない',
     async run(h) {
       await prepare(h, D, { bath: 'true' })
-      const two = (off) =>
+      const two = (off, ext = false) =>
         withDcr(
           scheduleFor(D)
             .filter((r) => r.id === 's12a' || r.id === 's12b')
-            .map((r) => ({ ...r, events: r.events.map((e) => ({ ...e, bathing: r.id === 's12a' })) })),
-          off ? { s12b: [{ d: D, k: 'absent' }] } : {},
+            .map((r) => ({ ...r, events: r.events.map((e) => ({ ...e, bathing: r.id === 's12a' })), ...(ext && r.id === 's12b' ? { external: true } : {}) })),
+          off ? { s12b: [{ d: D, k: 'absent' }, { d: '2030-03-13', k: 'absent' }] } : {},
         )
       await putSchedule(h, two(true))
       const off = await bathTick(h)
       await putSchedule(h, two(false), 8)
-      return { off, on: await bathTick(h) }
+      const on = await bathTick(h)
+      await putSchedule(h, two(true, true), 9)
+      return { off, on, ext: await bathTick(h, '2030-03-13') }
     },
-    expect: { off: 0, on: 1 },
+    expect: { off: 0, on: 1, ext: 1 },
   },
   {
     id: 'AU12',
