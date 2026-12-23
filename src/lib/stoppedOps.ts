@@ -18,6 +18,7 @@ import {
   MED_STATUS_LABEL,
   OUTING_KIND_LABEL,
 } from './types'
+import { daycareChangedSince } from './daycare'
 import { ACTIVITY_PARTICIPATION_LABEL } from './daycareActivity'
 import { STAFFING_ROLE_LABEL, TRAINING_CANCEL_REASON_LABEL, TRAINING_RESULT_LABEL } from './daycareTraining'
 import { EXPLAINED_TO_LABEL, HOME_VISIT_PURPOSE_LABEL } from './daycareHomeVisit'
@@ -53,6 +54,11 @@ export const STOPPED_TABLE_LABEL: Record<string, string> = {
 /** 取り消し（deleted_at を付ける修正）か */
 export function isStoppedDelete(op: Pick<StoppedOpLike, 'kind' | 'payload'>): boolean {
   return op.kind === 'update' && Object.prototype.hasOwnProperty.call(op.payload, 'deleted_at') && op.payload.deleted_at !== null
+}
+
+/** 〔いまの記録とくらべる〕の後、〔この端末の内容で直す〕を出しても直せない件か（取り下げだけを出す） */
+export function stoppedOpCannotFix(op: Pick<StoppedOpLike, 'table' | 'kind' | 'payload'>, row: Record<string, unknown> | null | undefined): boolean {
+  return op.table === 'daycare_attendance' && op.kind === 'update' && row !== null && row !== undefined && daycareChangedSince(op.payload, row)
 }
 
 /** 「与薬の追加」「入浴（デイ）の取り消し」などの見出し */
@@ -274,6 +280,9 @@ export function stoppedOpLines(
   if (row === undefined && isStoppedDelete(op)) out.push({ label: '操作', value: 'この記録を取り消す' })
   if (row !== undefined && row !== null && typeof row.deleted_at === 'string' && row.deleted_at !== '') {
     out.push({ label: '状態', value: '取り消されています' })
+  } else if (stoppedOpCannotFix(op, row)) {
+    // 送ろうとした欄（時刻）だけを並べると両方とも「未入力」で、休みに変わったことが分からない
+    out.push({ label: '状態', value: '休みになっています' })
   }
   const fields = FIELDS[op.table] ?? {}
   let hidden = 0

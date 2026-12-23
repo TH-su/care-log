@@ -97,7 +97,7 @@ import { matchBathPlan, monthDays, monthRange, validateBathInput } from './bath'
 import type { BathPlanEntry, BathPlanRow } from './bath'
 import { normalizeMedSlots, validateMedAdminInput } from './med'
 // デイ（せせらぎ）の記録 段階1（2026-10-22・0041）。純ロジックは daycare.ts
-import { DAYCARE_VITAL_FIELDS, absentBathAction, daycareArrivalKeys, hmOf, isAutoOnlyAttendance, isDaycareVitalKey, validateAttendance } from './daycare'
+import { DAYCARE_VITAL_FIELDS, absentBathAction, daycareArrivalKeys, daycareChangedSince, hmOf, isAutoOnlyAttendance, isDaycareVitalKey, validateAttendance } from './daycare'
 import type { DaycareVitalField, KeyedVital } from './daycare'
 import { DAYCARE_STATE_OFF } from './daycareChanges'
 import type { DaycareChangeKind, DaycareDayChange, DaycareDayState, DaycarePendingChange } from './daycareChanges'
@@ -3767,17 +3767,6 @@ async function verifyLandedUpdate(sb: SupabaseClient, op: RowQueueOp, cols: stri
   }
   lastLandedRev = rev
   return 'sent'
-}
-
-/**
- * デイの出欠: 送った列だけを見ると同じでも、行がその後に取り消された・休みに変わっている時は「届いていた」としない（段1b の反証4回目 重1）。
- * 取り消した行にも休みの印や時刻が残り、休みの行は時刻が空なので、〔休みのままにする〕〔帰りを取り消す〕が知らせずに捨てられていた。
- * 届いた後に他の端末が変えた時も区別できないので、残して知らせる側へ倒す
- */
-function daycareChangedSince(payload: Record<string, unknown>, row: Record<string, unknown>): boolean {
-  if (!('deleted_at' in payload) && row.deleted_at !== null && row.deleted_at !== undefined) return true
-  // 時刻だけを直す書き込みは、休みでない行にしか出さない（休みの付け外しは absent を必ず一緒に送る）
-  return !('absent' in payload) && ('arrived_at' in payload || 'left_at' in payload) && row.absent === true
 }
 
 /**

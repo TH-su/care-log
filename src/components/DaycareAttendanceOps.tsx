@@ -537,7 +537,7 @@ export function useDaycareAttendanceOps(o: DaycareOpsOptions): {
       return
     }
     // 承認済みの休みの方・12:30 より後に来る方（段1b）は、12:30 の入浴が入らない方なので、直した自動の行も戻さずに取り消す
-    // （押す前の到着を人が入れた・確かめた方は、来ているので 12:30 の入浴が入る方＝元の区分に戻す）。
+    // （入浴は「未」に戻る。休業日の訪問の入浴は、来る時刻と関係が無いので戻す）。
     // 戻し方は、休みの処理が実際にした事（recordAbsentBath の結果）で決める（端末の一覧の値は古いことがある＝確認の反証 軽3）:
     // 自動の行を直した → 元の区分に戻す／行を新しく作った → 押した時に 12:30 の自動の相手で 12:30 より前なら自動と同じ区分、
     // それ以外は行を取り消す（入浴したことにしない）。人の入浴の行は確認を挟んで別に直すので、ここでは触らない
@@ -547,7 +547,7 @@ export function useDaycareAttendanceOps(o: DaycareOpsOptions): {
         bath.autoResult === 'full' || bath.autoResult === 'visit' ? bath.autoResult : resultForBathed(day, closedDates) === 'visit' ? 'visit' : 'full'
       try {
         const b =
-          noAutoBath(row.change, before)
+          noAutoBath(row.change, back)
             ? await softDeleteBath(bath.record.id, bath.record.rev, { editedBy: actorId })
             : bath.inserted === true && !beforeAutoBath
             ? await softDeleteBath(bath.record.id, bath.record.rev, { editedBy: actorId })
@@ -663,7 +663,8 @@ export function useDaycareAttendanceOps(o: DaycareOpsOptions): {
     // 圏外では読み直しが数秒かかる（その間に画面を閉じると、押した分が残らない）ので、2秒で一覧の値に切り替える。
     // 一覧の値が古くても、取り消しは版を照合するので、他の端末の直しを消さない
     const b = await Promise.race([findBathOf(id, day), new Promise<never>((_, no) => window.setTimeout(no, BATH_READ_MS))]).catch(() => bathOf(id))
-    if (b === null || b.result === 'cancel') return 'none'
+    // 訪問介護での入浴（休業日の自動の記録など）は、デイに来る時刻と関係が無いので触らない
+    if (b === null || b.result === 'cancel' || b.result === 'visit') return 'none'
     if (!b.auto) return 'manual'
     if (hasPendingBath(id, day, b.id)) {
       setMsg(id, { tone: 'info', text: MSG_ROW_PENDING })

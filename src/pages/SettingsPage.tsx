@@ -53,6 +53,7 @@ import { addDays, fmtDayLabel, todayIso } from '../lib/format'
 import { buildLabel, CLIENT_BUILD } from '../lib/appVersion'
 import {
   isStoppedDelete,
+  stoppedOpCannotFix,
   stoppedOpLines,
   stoppedOpNeedsCompare,
   stoppedOpReason,
@@ -356,6 +357,8 @@ function StoppedOpsList({
             // 取り消しを送ろうとした記録が、いまはもう取り消されている＝目的は果たされている
             const alreadyDeleted =
               isStoppedDelete(op) && target !== undefined && target !== null && typeof target.deleted_at === 'string' && target.deleted_at !== ''
+            // ほかの端末で取り消された・休みに変わったデイの出欠は、この端末の内容では直せない（押しても変わらないボタンを出さない）
+            const cannotFix = stoppedOpCannotFix(op, target)
             const msg = msgs[op.qid]
             return (
               <li key={op.qid} className="rounded border border-border bg-surface p-3">
@@ -389,6 +392,11 @@ function StoppedOpsList({
                     </div>
                   ) : null}
                 </dl>
+                {cannotFix ? (
+                  <p className="mt-2 text-base text-ink">
+                    この端末の内容では直せません。デイの画面で今の記録を確かめてから、取り下げてください。
+                  </p>
+                ) : null}
                 <div className="mt-2 flex flex-wrap gap-gap">
                   {needsCompare && !hasTarget ? (
                     <button
@@ -401,14 +409,16 @@ function StoppedOpsList({
                     </button>
                   ) : null}
                   {needsCompare && hasTarget && target !== null && target !== undefined && !alreadyDeleted ? (
-                    <button
-                      type="button"
-                      disabled={isBusy}
-                      onClick={() => void resend(op, target)}
-                      className={`${btn} border-primary font-bold text-primary`}
-                    >
-                      この端末の内容で直す
-                    </button>
+                    cannotFix ? null : (
+                      <button
+                        type="button"
+                        disabled={isBusy}
+                        onClick={() => void resend(op, target)}
+                        className={`${btn} border-primary font-bold text-primary`}
+                      >
+                        この端末の内容で直す
+                      </button>
+                    )
                   ) : null}
                   {/* 送り直してよいのは、くらべる必要が無い件（拒否・自然キーの無い追加）と、自然キーで止まった追加の
                       相手が取り消されていた時だけ。修正・表示名で行が見つからない時は送れない（版を渡せない）ので取り下げだけ */}
