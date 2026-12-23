@@ -813,12 +813,22 @@ export function useDaycareAttendanceOps(o: DaycareOpsOptions): {
 
   /** 帰る時刻が後ろへ変わった方の、入れてしまった帰りを取り消す（在席に戻す。帰る時刻を過ぎると「帰り 未」に数える） */
   const onUnleave = async (row: DaycareBoardRow) => {
-    const a = row.attendance
-    if (!precheck(row) || a === null) return
-    setRowBusy(row.residentId, true)
-    const back = await undo(a, { left_at: null })
-    setRowBusy(row.residentId, false)
-    if (back) show(`${nameOf(row.residentId)}さんの帰り（${hmShort(a.left_at)}）を取り消しました（帰ったら帰りを記録します）`)
+    const prev = row.attendance
+    if (!precheck(row) || prev === null) return
+    const id = row.residentId
+    setRowBusy(id, true)
+    const res = await writeAttendance(row, { left_at: null })
+    setRowBusy(id, false)
+    if (res === 'failed') return
+    show(
+      `${nameOf(id)}さんの帰り（${hmShort(prev.left_at)}）を取り消しました（帰ったら帰りを記録します）`,
+      res === null
+        ? undefined
+        : () =>
+            void updateDaycareAttendance(res, { left_at: prev.left_at, left_auto: prev.left_auto === true }, { editedBy: actorId })
+              .then((r) => afterWrite(id, r))
+              .catch((e) => setMsg(id, { tone: 'danger', text: errText(e, true) })),
+    )
     scheduleReload()
   }
 

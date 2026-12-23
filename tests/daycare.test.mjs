@@ -693,7 +693,9 @@ if (DC === null) {
         Object.assign(r, q.payload, { rev: r.rev + 1 })
         return { data: { ...r }, error: null, status: 200 }
       }
-      const hits = rows.filter((x) => match(q, x))
+      // 本物と同じく、頼まれた列だけを返す（全部の列を返すと、読む列の書き落としに気づけない＝段1b の反証2回目 中1）
+      const only = q.table === 'daycare_attendance' && typeof q.cols === 'string' ? q.cols.split(',').map((c) => c.trim()) : null
+      const hits = rows.filter((x) => match(q, x)).map((x) => (only === null ? x : Object.fromEntries(only.map((c) => [c, x[c] ?? null]))))
       const out = q.limit === 1 ? { data: hits[0] ? { ...hits[0] } : null, error: null, status: 200 } : { data: hits.map((x) => ({ ...x })), error: null, status: 200 }
       if (db.afterSelect !== null && q.table === 'bath_records') {
         const f = db.afterSelect
