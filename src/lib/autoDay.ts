@@ -1,7 +1,7 @@
 // 開いたまま日付をまたいだ画面を、今日へ進める（2026-12-23）。
 // バイタルのシート・食事のシート・外出の開始日は、前の日のまま残り、翌朝の値を前の日の欄へ入れるおそれがあった
 // （一括入力・入浴・服薬には前からある動き。こちらは日が横に並ぶ表なので、触っている最中に列がずれないよう、しばらく触っていない時だけ進める）。
-import { useEffect, useRef } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { todayIso } from './format'
 
 /** 日付を見直す間隔 */
@@ -26,10 +26,27 @@ export function autoDayAction(p: {
   return 'switch'
 }
 
+/** 文字を打つ欄に焦点があるか（表のセルの打ちかけは、確定するまでセルの中だけにある＝画面の控えには出ない） */
+function isTyping(): boolean {
+  const el = document.activeElement
+  return el instanceof HTMLElement && (el.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName))
+}
+
+export interface AutoDayState {
+  /** 日付が変わったのに、前の日を出したままにしている（〔今日を開く〕の帯を出す） */
+  held: boolean
+  /** 自動で今日へ進めた（知らせの帯を出す） */
+  moved: boolean
+  /** 進めた知らせを閉じる */
+  dismiss: () => void
+}
+
 /** 表示中の日 shown を、日付が変わったら setDay で今日へ進める。isQuiet は「進めて失う・取り違える入力が無いか」 */
-export function useAutoDay(shown: string, setDay: (day: string) => void, isQuiet: () => boolean): void {
+export function useAutoDay(shown: string, setDay: (day: string) => void, isQuiet: () => boolean): AutoDayState {
   const autoDayRef = useRef(todayIso())
   const touchedRef = useRef(Date.now())
+  const [heldDay, setHeldDay] = useState<string | null>(null)
+  const [movedDay, setMovedDay] = useState<string | null>(null)
   const ref = useRef({ shown, setDay, isQuiet })
   ref.current = { shown, setDay, isQuiet }
   // 人が今日へ戻した時は、そこからまた見張る
@@ -45,12 +62,17 @@ export function useAutoDay(shown: string, setDay: (day: string) => void, isQuiet
         shown: cur.shown,
         autoDay: autoDayRef.current,
         today,
-        quiet: cur.isQuiet(),
+        quiet: !isTyping() && cur.isQuiet(),
         online: navigator.onLine !== false,
         idleMs: Date.now() - touchedRef.current,
       })
-      if (act !== 'switch') return
+      if (act !== 'switch') {
+        setHeldDay(cur.shown === autoDayRef.current && cur.shown < today ? cur.shown : null)
+        return
+      }
       autoDayRef.current = today
+      setHeldDay(null)
+      setMovedDay(today)
       cur.setDay(today)
     }
     const onVisible = () => {
@@ -69,6 +91,11 @@ export function useAutoDay(shown: string, setDay: (day: string) => void, isQuiet
       document.removeEventListener('visibilitychange', onVisible)
     }
   }, [])
+  return {
+    held: heldDay !== null && heldDay === shown && shown < todayIso(),
+    moved: movedDay !== null && movedDay === shown,
+    dismiss: () => setMovedDay(null),
+  }
 }
 
 /** 読み込みに失敗した画面を、電波が戻った時に1回だけ読み直す（「再試行」を押すまでエラーのままだった・2026-12-23） */

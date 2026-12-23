@@ -23,8 +23,15 @@ test('入力が残る・電波が無い・触った直後は動かさない', ()
   assert.equal(autoDayAction({ ...base, online: false }), 'none')
   assert.equal(autoDayAction({ ...base, idleMs: AUTO_DAY_IDLE_MS - 1 }), 'none')
 })
+test('文字を打つ欄に焦点がある間は動かさない（セルの打ちかけは画面の控えに出ない）', () => {
+  assert.match(src, /quiet: !isTyping\(\) && cur\.isQuiet\(\)/)
+  assert.match(src, /INPUT\|TEXTAREA\|SELECT/)
+})
 test('画面が部品を使っている（外すとこの試験が落ちる）', () => {
-  for (const p of ['VitalsSheetPage', 'MealsSheetPage', 'OutingFormPage']) assert.match(read(`../src/pages/${p}.tsx`), /\n {2}useAutoDay\(/)
+  for (const p of ['VitalsSheetPage', 'MealsSheetPage', 'OutingFormPage']) {
+    assert.match(read(`../src/pages/${p}.tsx`), /\n {2}const autoDay = useAutoDay\(/)
+    assert.match(read(`../src/pages/${p}.tsx`), /<AutoDayNotice\b/)
+  }
   for (const p of ['DailySheetPage', 'NoteFormPage', 'OutingFormPage']) assert.match(read(`../src/pages/${p}.tsx`), /\n {2}useRetryWhenOnline\(/)
   assert.match(read('../src/pages/OutingFormPage.tsx'), /registerUnsaved\(\(\) => dirtyRef\.current\)/)
 })

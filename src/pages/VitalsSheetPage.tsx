@@ -68,6 +68,7 @@ import {
   peekVitalsSheet,
 } from '../lib/cachedReads'
 import { addDays, fmtDayLabel, normalizeVitalInput, todayIso, toHalfWidth } from '../lib/format'
+import { AutoDayNotice } from '../components/AutoDayNotice'
 import { useAutoDay } from '../lib/autoDay'
 import { recordTimeFor } from '../lib/nextMorning'
 import {
@@ -1966,7 +1967,7 @@ export function VitalsSheetPage({
   }, [])
 
   // 開いたまま日付をまたいだら、入力・保存が残っていない時だけ今日へ進める（2026-12-23）
-  useAutoDay(
+  const autoDay = useAutoDay(
     anchor,
     setAnchor,
     () =>
@@ -2198,6 +2199,15 @@ export function VitalsSheetPage({
               {extra}
             </div>
           )}
+        />
+
+        <AutoDayNotice
+          state={autoDay}
+          shown={anchor}
+          onOpenToday={() => {
+            const next = todayIso()
+            guardWindow(addDays(next, -(days - 1)), next, () => setAnchor(next))
+          }}
         />
 
         {forbidden ? (

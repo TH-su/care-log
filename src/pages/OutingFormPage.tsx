@@ -32,6 +32,7 @@ import { registerUnsaved } from '../lib/leaveGuard'
 import { OUTING_KIND_LABEL } from '../lib/types'
 import type { Outing, OutingKind, Resident } from '../lib/types'
 import { fmtDayLabel, fmtTimeHM, todayIso } from '../lib/format'
+import { AutoDayNotice } from '../components/AutoDayNotice'
 import { useAutoDay, useRetryWhenOnline } from '../lib/autoDay'
 import {
   EmptyBlock,
@@ -227,7 +228,7 @@ export function OutingFormPage({
     residentId != null || kind !== '' || startAt !== '' || endUnknown || endOn !== '' || endAt !== '' || companion.trim() !== ''
   useEffect(() => registerUnsaved(() => dirtyRef.current), [])
   // 開いたまま日付をまたいだら、入れかけが無い時だけ開始日を今日へ進める
-  useAutoDay(startOn, setStartOn, () => !dirtyRef.current && !saving)
+  const autoDay = useAutoDay(startOn, setStartOn, () => !dirtyRef.current && !saving)
   useRetryWhenOnline(loadError !== null && loadError !== FORBIDDEN_REASON, () => setReloadKey((n) => n + 1))
 
   const residents = residentsProp ?? fetchedResidents
@@ -327,6 +328,7 @@ export function OutingFormPage({
 
   return (
     <div className="mx-auto w-full max-w-2xl space-y-4 p-4">
+      <AutoDayNotice state={autoDay} shown={startOn} what="開始日" onOpenToday={() => setStartOn(todayIso())} />
       {locked ? (
         <div role="status" className="rounded-lg border border-warn bg-warn-bg p-4">
           <p className="text-base text-ink">
