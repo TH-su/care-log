@@ -90,8 +90,9 @@ as $fn$
       from ev
      where not exists (
              -- 予定の写しを作った後で、変更のある方の照合が崩れた（氏名・利用者No を直した・同じ番号の記録が増えた）・入院の印が付いた時は、
-             -- 来る時刻を決められないので自動にしない（変更を忘れてふだんの 9:00 に「来た」を入れない。画面では「未到着」のまま職員が入れる）
-             select 1 from every_chg x where not x.ok and (x.sid = ev.sid or x.rid = ev.rid))
+             -- 来る時刻を決められないので自動にしない（変更を忘れてふだんの 9:00 に「来た」を入れない。画面では「未到着」のまま職員が入れる）。
+             -- 週間計画の記録の番号で見るのは、誰の変更か分からない時だけ（番号が重なった別の方まで止めない）
+             select 1 from every_chg x where not x.ok and (x.rid = ev.rid or (x.rid is null and x.sid = ev.sid)))
      group by ev.rid
     having pg_catalog.count(*) = 1
   )
@@ -491,7 +492,8 @@ begin
        and private.daycare_day_absent(r.v, p_on)
   ),
   late as (
-    -- 承認済みの時間の変更で、この仕事の 12:30 より後に来る方（0077・旗 daycare_day_todo_enabled が入っている時だけ）。
+    -- 承認済みの時間の変更・追加で、この仕事の 12:30 より後に来る方（0077・旗 daycare_day_todo_enabled が入っている時だけ）。
+    -- 追加は、その曜日に時刻の読める予定が無い時だけ当たる（0076 の daycare_day_changes と同じ。読めない予定に入浴の印がある方がここに来る）。
     -- デイの休業日の訪問の入浴は、デイに来る時刻と関係が無いので除かない
     select distinct nullif(pg_catalog.btrim(r.v ->> 'masterId'), '') as source_id
       from src s
@@ -504,7 +506,16 @@ begin
        and coalesce(r.v ->> 'movedOut', '') <> 'true'
        and coalesce(r.v ->> 'preAdmitted', '') <> 'true'
        and coalesce(r.v ->> 'external', '') <> 'true'
-       and c.chg ->> 'k' = 'time'
+       and (c.chg ->> 'k' = 'time'
+            or (c.chg ->> 'k' = 'extra' and not exists (
+                  select 1
+                    from pg_catalog.jsonb_array_elements(
+                           case when pg_catalog.jsonb_typeof(r.v -> 'events') = 'array'
+                                then r.v -> 'events' else '[]'::jsonb end) e(v)
+                   where (e.v ->> 'serviceType') = 'daycare'
+                     and (case when (e.v ->> 'dayOfWeek') ~ '^[0-6]$' then (e.v ->> 'dayOfWeek')::int end)
+                         = (extract(isodow from p_on)::int - 1)
+                     and private.daycare_hm(e.v ->> 'startTime') < private.daycare_hm(e.v ->> 'endTime'))))
        and (c.chg ->> 's') > '12:30'   -- 2桁にそろえた時刻なので文字のまま比べられる
   )
   insert into public.bath_records (resident_id, bath_on, result, cancel_reason, note, recorded_by, auto, client_key, tenant_id)

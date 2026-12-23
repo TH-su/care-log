@@ -1329,6 +1329,37 @@ export const AUTO_CASES = [
     expect: { made: 1, rows: [[1, 'visit']] },
   },
   {
+    id: 'AU42',
+    name: '0077: 12:30 より後への「追加」が当たる方（その曜日の予定の時刻が読めず、入浴の印がある）にも、来る前の 12:30 に入浴を入れない。時刻の読める予定がある方の「追加」は当てないので入る（見直し5回目 中2）',
+    async run(h) {
+      await prepare(h, D, { leave: 'false', bath: 'true' })
+      await flagTodo(h, 'true')
+      const x = [{ d: D, k: 'extra', s: '13:00', e: '15:30' }]
+      const list = scheduleFor(D).map((r) =>
+        r.id === 's1' || r.id === 's2' ? { ...r, events: r.events.map((e) => ({ ...e, bathing: true, ...(r.id === 's1' ? { startTime: 'あとで' } : {}) })) } : r,
+      )
+      await putSchedule(h, withDcr(list, { s1: x, s2: x }))
+      await tick(h, '09:00')
+      const made = await bathTick(h)
+      const n = (await tick(h, '13:00')).arrived
+      return { made, n, rows: (await att(h)).filter((r) => r[0] < 3).map((r) => r.slice(0, 2)), bath: (await baths(h)).map((r) => r.slice(0, 2)) }
+    },
+    expect: { made: 1, n: 1, rows: [[1, '13:00'], [2, '09:00']], bath: [[2, 'full']] },
+  },
+  {
+    id: 'AU43',
+    name: '0077: 週間計画の記録の番号が重なった別の方（時間の変更あり・入院の印）がいても、変更の無い方の 9:00 の到着は入る（見直し5回目 中3）',
+    async run(h) {
+      await prepare(h, D, { leave: 'false' })
+      await flagTodo(h, 'true')
+      const list = withDcr(scheduleFor(D), { s3: [{ d: D, k: 'time', s: '13:00', e: '16:00' }] })
+      await putSchedule(h, list.map((r) => (r.id === 's3' ? { ...r, id: 's1', hospitalized: true } : r)))
+      await tick(h, '09:00')
+      return { rows: (await att(h)).filter((r) => r[0] === 1 || r[0] === 3).map((r) => r.slice(0, 2)) }
+    },
+    expect: { rows: [[1, '09:00']] },
+  },
+  {
     id: 'AU12',
     name: '予定の写し（private.daycare_auto_plan）は daycare_plan と同じ行を返す（予定あり・予定なしの日・読めない時）',
     async run(h) {
