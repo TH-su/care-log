@@ -1104,6 +1104,35 @@ if (DC === null) {
         await reset()
       }
     })
+    it('段1b 反証4回目 重1: 圏外で押した〔休みのままにする〕〔帰りを取り消す〕の後に、他の端末が取り消した・休みにした行は「届いていた」としない（未送信に残す）', async () => {
+      const row = (o) => ({ id: 80, resident_id: 1, day: T, arrived_at: null, left_at: null, absent: true, absent_reason: 'later', note: null, recorded_by: null, rev: 1, arrived_auto: false, left_auto: false, deleted_at: null, edited_by: null, client_key: 'auto:x', ...o })
+      const here = { absent: false, absent_reason: null, arrived_at: '09:00:00', left_at: '16:00:00', arrived_auto: true, left_auto: true }
+      const press = async (first, op, other) => {
+        let off = false
+        const s = fakeServer({ offline: () => off })
+        DB.__testHooks.setClient(s.client)
+        s.db.daycare_attendance.push(row(first))
+        const cur = (await DB.fetchDaycareAttendance(T))[0]
+        off = true
+        assert.equal(await op(cur), 'queued')
+        Object.assign(s.db.daycare_attendance[0], other)
+        off = false
+        await DB.flushQueue(true)
+        const out = [DB.queuePending(), DB.listStoppedOps().length]
+        await reset()
+        return out
+      }
+      const keep = (c) => DB.keepDaycareRest(c, { editedBy: 2 })
+      const unleave = (c) => DB.updateDaycareAttendance(c, { left_at: null }, { editedBy: 2 })
+      const gone = { deleted_at: '2026-10-22T01:05:00Z', edited_by: 5 }
+      assert.deepEqual(await press({}, keep, { ...gone, rev: 2 }), [1, 1], '〔休みを取り消す〕が先に載った')
+      assert.deepEqual(await press({}, keep, { ...gone, rev: 3 }), [1, 1], '理由を直してから取り消した')
+      assert.deepEqual(await press(here, unleave, { absent: true, absent_reason: 'later', arrived_at: null, left_at: null, arrived_auto: false, left_auto: false, edited_by: 5, rev: 2 }), [1, 1], '〔休み〕が先に載った')
+      // 届いていた物・同じ結果の物は、今までどおり外す
+      assert.deepEqual(await press({}, keep, { edited_by: 2, rev: 2 }), [0, 0], '応答だけが失われた')
+      assert.deepEqual(await press(here, unleave, { left_at: null, left_auto: false, edited_by: 2, rev: 2 }), [0, 0], '応答だけが失われた')
+      assert.deepEqual(await press({}, (c) => DB.softDeleteDaycareAttendance(c, { editedBy: 2 }), { ...gone, rev: 2 }), [0, 0], '両方が取り消した')
+    })
     it('反証 重1: 圏外で押した〔休み〕の追加が、後から載った自動の到着とぶつかったら、人の記録で上書きする（人の行には負けて止まる）', async () => {
       let off = true
       const s = fakeServer({ offline: () => off })

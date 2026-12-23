@@ -3758,6 +3758,7 @@ async function verifyLandedUpdate(sb: SupabaseClient, op: RowQueueOp, cols: stri
   const row = asRecord(res.data)
   const rev = num(row?.rev)
   if (row === null || rev === null || rev <= (op.rev as number)) return 'conflict'
+  if (op.table === 'daycare_attendance' && daycareChangedSince(op.payload, row)) return 'conflict'
   if (!payloadLanded(op.payload, row)) {
     // デイの到着・帰宅: 退避した後に、定時の処理の自動の帰宅（0047 の UPDATE）だけで版が1つ進んだ時は、いまの版に乗せ替えて送る
     // （圏外で押した〔帰宅〕・時刻の直し・〔休み〕が計画の時刻に負けて止まらないように＝反証 中2）
@@ -3766,6 +3767,17 @@ async function verifyLandedUpdate(sb: SupabaseClient, op: RowQueueOp, cols: stri
   }
   lastLandedRev = rev
   return 'sent'
+}
+
+/**
+ * デイの出欠: 送った列だけを見ると同じでも、行がその後に取り消された・休みに変わっている時は「届いていた」としない（段1b の反証4回目 重1）。
+ * 取り消した行にも休みの印や時刻が残り、休みの行は時刻が空なので、〔休みのままにする〕〔帰りを取り消す〕が知らせずに捨てられていた。
+ * 届いた後に他の端末が変えた時も区別できないので、残して知らせる側へ倒す
+ */
+function daycareChangedSince(payload: Record<string, unknown>, row: Record<string, unknown>): boolean {
+  if (!('deleted_at' in payload) && row.deleted_at !== null && row.deleted_at !== undefined) return true
+  // 時刻だけを直す書き込みは、休みでない行にしか出さない（休みの付け外しは absent を必ず一緒に送る）
+  return !('absent' in payload) && ('arrived_at' in payload || 'left_at' in payload) && row.absent === true
 }
 
 /**

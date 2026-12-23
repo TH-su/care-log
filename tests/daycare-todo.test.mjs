@@ -156,6 +156,16 @@ else {
       const rest = rowOf([plan(1)], [], [change(1, 'absent')])
       assert.deepEqual([rest.autoBath, rest.bathingPlanned], [false, true])
     })
+    it('変更があっても、到着を人が入れた・確かめた方は 12:30 の自動の入浴の相手（移行 0077 と同じ・反証4回目 中2）', () => {
+      for (const ch of [change(1, 'absent'), change(1, 'time', { start_time: '14:00' })]) {
+        const auto = (a) => rowOf([plan(1)], a, [ch]).autoBath
+        assert.equal(auto([att(1, { arrived_at: '09:00', arrived_auto: false, edited: true })]), true, '〔来ています〕で確かめた')
+        assert.equal(auto([att(1, { arrived_at: '09:05', recorded_by: 5 })]), true, '人が入れた')
+        assert.equal(auto([autoArrived(1)]), false, '到着の時刻が入ったまま')
+        assert.equal(auto([autoRest(1)]), false)
+        assert.equal(auto([att(1, { absent: true, absent_reason: 'later', recorded_by: 5 })]), false)
+      }
+    })
     it('同じ番号の記録が2つある時に、別の方の変更を重ねない・追加の方を落とさない', () => {
       const b = boardOf([plan(2, { sched_id: 's1' })], [], [change(1, 'extra'), change(1, 'time')])
       assert.deepEqual(b.rows.map((r) => [r.residentId, r.plans[0].start]).sort(), [[1, '10:30'], [2, '09:00']])
@@ -242,6 +252,7 @@ else {
       assert.equal(kindOf([], late, bath({ result: 'cancel', cancel_reason: 'refuse' })), null)
       assert.equal(kindOf([], [change(1, 'time', { start_time: '12:30' })], bath()), null)
       assert.equal(kindOf([], [], bath()), null, '変更の無い方は今までどおり')
+      assert.equal(kindOf([], late, bath({ result: 'visit' })), null, '休業日の訪問の入浴')
     })
     it('変更の無い方は、到着が無くても出さない（今までの「未到着」のまま）', () => {
       assert.equal(kindOf([], [], { nowHm: '15:00' }), null)
@@ -261,6 +272,17 @@ else {
       const kinds = (n) => TD.daycareTodos(b.rows, ctx({ nowHm: '14:00', recordsOf: (id) => (id <= n ? 'none' : 'some') })).map((t) => t.kind)
       assert.deepEqual(kinds(3), ['absentPresent'])
       assert.deepEqual(kinds(2), ['absentPresent', 'onlyArrival', 'onlyArrival'])
+    })
+    it('「来所だけ」をまとめて出さない日でも、その方に残っている入浴の直しは出す（反証4回目 中3）', () => {
+      const late = [change(4, 'time', { start_time: '14:00', end_time: '17:00' })]
+      const at = (i) => autoArrived(i, i === 4 ? { arrived_at: '14:00' } : {})
+      const b = boardOf([plan(1), plan(2), plan(3), plan(4)], [1, 2, 3, 4].map(at), late)
+      const bathOf = (id) => (id === 4 ? { result: 'full', cancel_reason: null, auto: true } : null)
+      const kinds = (n) => TD.daycareTodos(b.rows, ctx({ nowHm: '14:10', bathOf, recordsOf: (id) => (id > 4 - n ? 'none' : 'some') })).map((t) => [t.residentId, t.kind])
+      assert.deepEqual(kinds(3), [[4, 'bathEarly']], '記録なしが半分より多い日')
+      assert.deepEqual(kinds(1), [[4, 'onlyArrival']], 'ふだんは「来所だけ」が先')
+      const c2 = ctx({ nowHm: '14:10', bathOf: () => ({ result: 'cancel', cancel_reason: 'absent' }), recordsOf: () => 'none' })
+      assert.deepEqual(TD.daycareTodos(b.rows, c2).map((t) => t.kind), ['bathCancelled', 'bathCancelled', 'bathCancelled', 'bathCancelled'])
     })
     it('来ているのに入浴が「入浴していない（欠席）」。出欠の直しがある方は、そちらを先に出す', () => {
       const bath = { bathOf: () => ({ result: 'cancel', cancel_reason: 'absent' }) }

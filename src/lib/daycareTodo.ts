@@ -142,13 +142,18 @@ function attendanceTodo(row: DaycareBoardRow, ctx: DaycareTodoContext): DaycareT
 /** その方の「確かめること」（無ければ null）。予定が2件ある方・記録が2つある方は、どの予定の話か決められないので出欠は出さない */
 export function daycareTodoOf(row: DaycareBoardRow, ctx: DaycareTodoContext): DaycareTodo | null {
   const att = row.dup ? null : attendanceTodo(row, ctx)
-  if (att !== null) return att
+  return att ?? bathTodo(row, ctx)
+}
+
+/** 入浴の「確かめること」（出欠の直しが無い方に出す） */
+function bathTodo(row: DaycareBoardRow, ctx: DaycareTodoContext): DaycareTodo | null {
   const here = row.state === 'present' || row.state === 'left'
   const bath = ctx.bathOf(row.residentId)
   if (bath === null) return null
-  // 来る前（または 12:30 より後に来た）なのに、12:30 の入浴が入ったまま。到着の直しと一緒に戻せなかった時（圏外・他の端末と重なった）もここで残る
+  // 来る前（または 12:30 より後に来た）なのに、12:30 の入浴が入ったまま。到着の直しと一緒に戻せなかった時（圏外・他の端末と重なった）もここで残る。
+  // 休業日の「訪問介護で入浴」は、デイに来る時刻と関係が無いので出さない
   const notYet = row.state === 'planned' || (here && (hmOf(row.attendance?.arrived_at) ?? '') > DAYCARE_AUTO_BATH_AT)
-  if (!row.dup && notYet && comesAfterAutoBath(row.change) && bath.auto && bath.result !== 'cancel') {
+  if (!row.dup && notYet && comesAfterAutoBath(row.change) && bath.auto && bath.result !== 'cancel' && bath.result !== 'visit') {
     return { residentId: row.residentId, kind: 'bathEarly', actions: ['bathBack'], start: row.change?.start ?? null, end: null }
   }
   if (!here || bath.result !== 'cancel' || bath.cancel_reason !== 'absent') return null
@@ -159,13 +164,15 @@ const TODO_ORDER: readonly DaycareTodoKind[] = ['absentPresent', 'restButComing'
 
 /**
  * 一覧の全員の「確かめること」（急ぐ順・同じ種類は一覧の並びのまま）。
- * 「来所だけ」は、来ている方の半分より多く当たる時は出さない（その日の記録をまだ入れ始めていないだけで、休みの見分けにならない）
+ * 「来所だけ」は、来ている方の半分より多く当たる時は出さない（その日の記録をまだ入れ始めていないだけで、休みの見分けにならない）。
+ * その方に入浴の直しが残っていれば、代わりにそちらを出す（「来所だけ」と一緒に消さない・反証4回目 中3）
  */
 export function daycareTodos(rows: readonly DaycareBoardRow[], ctx: DaycareTodoContext): DaycareTodo[] {
-  const all = rows.map((r) => daycareTodoOf(r, ctx)).filter((t): t is DaycareTodo => t !== null)
+  const each = rows.map((r) => ({ row: r, todo: daycareTodoOf(r, ctx) }))
   const here = rows.filter((r) => r.state === 'present' || r.state === 'left').length
-  const notStarted = all.filter((t) => t.kind === 'onlyArrival').length * 2 > here
-  return TODO_ORDER.filter((k) => !(k === 'onlyArrival' && notStarted)).flatMap((k) => all.filter((t) => t.kind === k))
+  const notStarted = each.filter((x) => x.todo?.kind === 'onlyArrival').length * 2 > here
+  const all = each.map((x) => (notStarted && x.todo?.kind === 'onlyArrival' ? bathTodo(x.row, ctx) : x.todo)).filter((t): t is DaycareTodo => t !== null)
+  return TODO_ORDER.flatMap((k) => all.filter((t) => t.kind === k))
 }
 
 // ── 帰り ────────────────────────────────────────────────────

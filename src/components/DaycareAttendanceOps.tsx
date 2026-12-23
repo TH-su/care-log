@@ -65,6 +65,8 @@ export const MSG_QUEUED = '電波が届かないため、この端末に保存�
 export const MSG_NOT_PERSISTED =
   '送信できませんでした。この端末にも保存できていません（保存領域の空きが不足している可能性があります）。この画面を閉じずに、電波が戻ってからもう一度押してください。'
 const MSG_NO_RECORDER = '記録者が選ばれていません。上の「記録者」で選んでから記録してください。'
+/** 押した時に入浴の記録を読み直して待つ長さ（圏外の時は、過ぎたら一覧の値で決める） */
+const BATH_READ_MS = 2000
 const MSG_ROW_PENDING = '未送信の記録があります（送信が終わると押せるようになります）'
 const MSG_FUTURE = '未来の日には記録できません。'
 /** 過去の日の到着・帰宅の時刻は事務所のログインだけ（代表者の決定 2026-10-22・移行 0042 のトリガも同じ規則） */
@@ -168,6 +170,8 @@ export function useDaycareAttendanceOps(o: DaycareOpsOptions): {
   const { place: placeKey, day, today, role, gate, canWrite, actorId, closedDates, nameOf, bathOf, putAttendance, dropAttendance, putBath, dropBath, scheduleReload, ensureOpened, show, resetKey } = o
   const place = PLACE_TEXT[placeKey]
   const isFuture = day > today
+  /** 職員が入れた入浴は消さない。残っている事だけを知らせる */
+  const msgBathLeft = `入浴した記録が残っています。入浴していない場合は、${place.bathRedo}から直してください。`
   const [busy, setBusy] = useState<Set<number>>(new Set())
   const [rowMsg, setRowMsg] = useState<Map<number, RowMsg>>(new Map())
   const [absentFor, setAbsentFor] = useState<DaycareBoardRow | null>(null)
@@ -532,7 +536,8 @@ export function useDaycareAttendanceOps(o: DaycareOpsOptions): {
       setMsg(id, { tone: 'danger', text: errText(e, true) })
       return
     }
-    // 承認済みの休みの方・12:30 より後に来る方（段1b）は、12:30 の入浴が入らない方なので、直した自動の行も戻さずに取り消す。
+    // 承認済みの休みの方・12:30 より後に来る方（段1b）は、12:30 の入浴が入らない方なので、直した自動の行も戻さずに取り消す
+    // （押す前の到着を人が入れた・確かめた方は、来ているので 12:30 の入浴が入る方＝元の区分に戻す）。
     // 戻し方は、休みの処理が実際にした事（recordAbsentBath の結果）で決める（端末の一覧の値は古いことがある＝確認の反証 軽3）:
     // 自動の行を直した → 元の区分に戻す／行を新しく作った → 押した時に 12:30 の自動の相手で 12:30 より前なら自動と同じ区分、
     // それ以外は行を取り消す（入浴したことにしない）。人の入浴の行は確認を挟んで別に直すので、ここでは触らない
@@ -542,7 +547,7 @@ export function useDaycareAttendanceOps(o: DaycareOpsOptions): {
         bath.autoResult === 'full' || bath.autoResult === 'visit' ? bath.autoResult : resultForBathed(day, closedDates) === 'visit' ? 'visit' : 'full'
       try {
         const b =
-          noAutoBath(row.change)
+          noAutoBath(row.change, before)
             ? await softDeleteBath(bath.record.id, bath.record.rev, { editedBy: actorId })
             : bath.inserted === true && !beforeAutoBath
             ? await softDeleteBath(bath.record.id, bath.record.rev, { editedBy: actorId })
@@ -655,7 +660,9 @@ export function useDaycareAttendanceOps(o: DaycareOpsOptions): {
   const liftAutoBath = async (row: DaycareBoardRow): Promise<'done' | 'manual' | 'none'> => {
     const id = row.residentId
     if (hasPendingDaycareAttendance(id, day, row.attendance?.id ?? null)) return 'none'
-    const b = await findBathOf(id, day).catch(() => bathOf(id))
+    // 圏外では読み直しが数秒かかる（その間に画面を閉じると、押した分が残らない）ので、2秒で一覧の値に切り替える。
+    // 一覧の値が古くても、取り消しは版を照合するので、他の端末の直しを消さない
+    const b = await Promise.race([findBathOf(id, day), new Promise<never>((_, no) => window.setTimeout(no, BATH_READ_MS))]).catch(() => bathOf(id))
     if (b === null || b.result === 'cancel') return 'none'
     if (!b.auto) return 'manual'
     if (hasPendingBath(id, day, b.id)) {
@@ -727,10 +734,12 @@ export function useDaycareAttendanceOps(o: DaycareOpsOptions): {
       const r = await softDeleteDaycareAttendance(a, { editedBy: actorId })
       if (r === 'conflict') setMsg(id, { tone: 'warn', text: MSG_CONFLICT })
       else {
-        if (r === true) dropAttendance(a)
-        else setMsg(id, { tone: 'info', text: isQueuePersisted() ? MSG_QUEUED : MSG_NOT_PERSISTED })
+        if (r === true) {
+          dropAttendance(a)
+          setMsg(id, null)
+        } else setMsg(id, { tone: 'info', text: isQueuePersisted() ? MSG_QUEUED : MSG_NOT_PERSISTED })
         const bath = a.absent ? (await liftAbsentBath(row), 'none') : await liftAutoBath(row)
-        if (bath === 'manual') setMsg(id, { tone: 'warn', text: `入浴した記録が残っています。入浴していない場合は、${place.bathRedo}から直してください。` })
+        if (bath === 'manual') setMsg(id, { tone: 'warn', text: msgBathLeft })
         show(`${nameOf(id)}さんの${word}を取り消しました（来たら到着を記録します）${bath === 'done' ? '。入浴も予定に戻しました' : ''}`)
       }
     } catch (e) {
@@ -781,7 +790,9 @@ export function useDaycareAttendanceOps(o: DaycareOpsOptions): {
     setRowBusy(id, true)
     const res = await writeAttendance(row, { arrived_at: start })
     // 12:30 より後に来た方に、その前の自動の入浴が入っていれば予定に戻す（入浴したら職員が記録する）
-    const bathBack = res !== 'failed' && start > DAYCARE_AUTO_BATH_AT && (await liftAutoBath(row)) === 'done'
+    const bath = res !== 'failed' && start > DAYCARE_AUTO_BATH_AT ? await liftAutoBath(row) : 'none'
+    const bathBack = bath === 'done'
+    if (bath === 'manual') setMsg(id, { tone: 'info', text: msgBathLeft })
     setRowBusy(id, false)
     if (res === 'failed') return
     show(
@@ -801,10 +812,15 @@ export function useDaycareAttendanceOps(o: DaycareOpsOptions): {
 
   const onBathBack = async (row: DaycareBoardRow) => {
     if (!precheck(row)) return
-    setRowBusy(row.residentId, true)
-    const ok = (await liftAbsentBath(row)) || (await liftAutoBath(row)) === 'done'
-    setRowBusy(row.residentId, false)
-    if (ok) show(`${nameOf(row.residentId)}さんの入浴を予定に戻しました（入浴したら記録してください）`)
+    const id = row.residentId
+    const b = bathOf(id)
+    setMsg(id, null) // 前の操作の知らせ（「電波が届かないため…」など）を、この操作の結果として出さない
+    setRowBusy(id, true)
+    const bath = (await liftAbsentBath(row)) ? 'done' : await liftAutoBath(row)
+    setRowBusy(id, false)
+    if (bath === 'manual') setMsg(id, { tone: 'warn', text: msgBathLeft })
+    else if (bath === 'done' && b !== null && hasPendingBath(id, day, b.id)) setMsg(id, { tone: 'info', text: isQueuePersisted() ? MSG_QUEUED : MSG_NOT_PERSISTED })
+    else if (bath === 'done') show(`${nameOf(id)}さんの入浴を予定に戻しました（入浴したら記録してください）`)
     scheduleReload()
   }
 
