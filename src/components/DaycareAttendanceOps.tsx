@@ -40,6 +40,7 @@ import type { AbsentBathResult, MyRole } from '../lib/db'
 import { ConfirmDialog, ModalShell } from './ui'
 import {
   attendanceState,
+  autoBathUnknown,
   canChangeDaycareTimes,
   canEditPastDaycareTimes,
   daycareBathStatus,
@@ -142,6 +143,8 @@ export interface DaycareOpsOptions {
   resetKey: unknown
   /** 段1b の旗（daycare_day_todo_enabled）が入っている。休みの取り消しの窓で、到着を入れるか予定に戻すかを選ぶ */
   todoOn?: boolean
+  /** 当日の変更を読めない（段1b・dayState.unread。旗が切の施設では false）。〔休み〕の〔元に戻す〕で入浴を「済」にしない */
+  changesUnread?: boolean
   /** ふだんの到着の時刻（'HH:MM'・段1b。休みの取り消しの窓の「予定の時刻」に使う） */
   arriveAt?: string
 }
@@ -547,7 +550,10 @@ export function useDaycareAttendanceOps(o: DaycareOpsOptions): {
         bath.autoResult === 'full' || bath.autoResult === 'visit' ? bath.autoResult : resultForBathed(day, closedDates) === 'visit' ? 'visit' : 'full'
       try {
         const b =
-          noAutoBath(row.change, back)
+          // 当日の変更がどなたの分か決められない方・変更を読めない時は、12:30 の自動が来るはずだったと言えない（旗が切の時は今までどおり）
+          bath.inserted === true && autoBathUnknown(row, { on: o.todoOn === true, unread: o.changesUnread === true })
+            ? await softDeleteBath(bath.record.id, bath.record.rev, { editedBy: actorId })
+            : noAutoBath(row.change, back)
             ? await softDeleteBath(bath.record.id, bath.record.rev, { editedBy: actorId })
             : bath.inserted === true && !beforeAutoBath
             ? await softDeleteBath(bath.record.id, bath.record.rev, { editedBy: actorId })

@@ -668,6 +668,21 @@ export function daycareChangedSince(payload: Record<string, unknown>, row: Recor
   return !has('absent') && (has('arrived_at') || has('left_at')) && row.absent === true
 }
 
+/**
+ * デイの到着・欠席の修正（payload）をいまの行（row）に重ねると、データベースに必ず断られるか（決まりは保存前の検証 validateAttendance と同じ1つ）。
+ * 例: 休みの印だけを送る〔休みのままにする〕や休みの理由だけの修正が、ほかの端末の〔到着〕と重なった時（見直し6回目 中2）・
+ * 〔帰宅〕が、ほかの端末の到着の取り消しと重なった時
+ */
+export function daycareFixRefused(payload: Record<string, unknown>, row: Record<string, unknown>): boolean {
+  const after = (k: string) => (Object.prototype.hasOwnProperty.call(payload, k) ? payload[k] : row[k]) ?? null
+  return !validateAttendance({
+    absent: after('absent') === true,
+    absent_reason: after('absent_reason') as DaycareAbsentReason | null,
+    arrived_at: hmOf(after('arrived_at')),
+    left_at: hmOf(after('left_at')),
+  }).ok
+}
+
 // ══════════════════════════════════════════════════════════════
 // デイの画面の入浴の状態（2026-10-22 親セッション経由の本番の実測: 12:30 の自動の「全身浴」は誰も確かめないまま残っていた）
 // 自動の記録（auto=true）は「確かめていない予定値」として見分け、〔予定どおり実施〕の1タップで人の記録にする。
@@ -693,6 +708,16 @@ export function comesAfterAutoBath(c: DaycareBoardRow['change']): boolean {
  */
 export function noAutoBath(c: DaycareBoardRow['change'], result: BathResult = 'full'): boolean {
   return c?.kind === 'absent' || (result !== 'visit' && comesAfterAutoBath(c))
+}
+
+/**
+ * この方に 12:30 の自動の入浴が入るかを、画面では決められないか（段1b の旗が入の時だけ。切の時は false＝今までどおり）。
+ * 当日の変更は、どなたの分か決められた方にしか付かない。週間計画に記録が2つある方・氏名の食い違いなどで照合できない方・変更を読めない時は、
+ * 「変更が無い」のか「分からない」のか区別できない。サーバーは記録の番号と利用者No で見て入れないことがあるので、
+ * 〔休み〕→〔元に戻す〕で入浴を「済」にせず「未」に戻す（見直し6回目 中1・noAutoBath と同じ側へ倒す）
+ */
+export function autoBathUnknown(row: Pick<DaycareBoardRow, 'dup' | 'planned'>, s: { on: boolean; unread: boolean }): boolean {
+  return s.unread || (s.on && (row.dup || !row.planned))
 }
 
 export type DaycareBathStatus =

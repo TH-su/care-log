@@ -18,7 +18,7 @@ import {
   MED_STATUS_LABEL,
   OUTING_KIND_LABEL,
 } from './types'
-import { daycareChangedSince } from './daycare'
+import { daycareChangedSince, daycareFixRefused } from './daycare'
 import { ACTIVITY_PARTICIPATION_LABEL } from './daycareActivity'
 import { STAFFING_ROLE_LABEL, TRAINING_CANCEL_REASON_LABEL, TRAINING_RESULT_LABEL } from './daycareTraining'
 import { EXPLAINED_TO_LABEL, HOME_VISIT_PURPOSE_LABEL } from './daycareHomeVisit'
@@ -58,7 +58,8 @@ export function isStoppedDelete(op: Pick<StoppedOpLike, 'kind' | 'payload'>): bo
 
 /** 〔いまの記録とくらべる〕の後、〔この端末の内容で直す〕を出しても直せない件か（取り下げだけを出す） */
 export function stoppedOpCannotFix(op: Pick<StoppedOpLike, 'table' | 'kind' | 'payload'>, row: Record<string, unknown> | null | undefined): boolean {
-  return op.table === 'daycare_attendance' && op.kind === 'update' && row !== null && row !== undefined && daycareChangedSince(op.payload, row)
+  if (op.table !== 'daycare_attendance' || op.kind !== 'update' || row === null || row === undefined) return false
+  return daycareChangedSince(op.payload, row) || daycareFixRefused(op.payload, row)
 }
 
 /** 「与薬の追加」「入浴（デイ）の取り消し」などの見出し */
@@ -281,8 +282,19 @@ export function stoppedOpLines(
   if (row !== undefined && row !== null && typeof row.deleted_at === 'string' && row.deleted_at !== '') {
     out.push({ label: '状態', value: '取り消されています' })
   } else if (stoppedOpCannotFix(op, row)) {
-    // 送ろうとした欄（時刻）だけを並べると両方とも「未入力」で、休みに変わったことが分からない
-    out.push({ label: '状態', value: '休みになっています' })
+    // 送ろうとした欄だけを並べると、何に変わったために直せないのかが分からない（休みに変わった時は、時刻の欄が両方とも「未入力」になる）。
+    // 休みの印・理由だけの修正が残るのは、押した時に休みだった方なので、いま休みでなければ「休みではなくなっています」。
+    // 残りは時刻の並び（到着の無い帰宅・帰宅が到着より前）なので、いまの到着と帰宅を両方出す
+    const restOnly = Object.prototype.hasOwnProperty.call(op.payload, 'absent') || Object.prototype.hasOwnProperty.call(op.payload, 'absent_reason')
+    out.push({
+      label: '状態',
+      value:
+        row?.absent === true
+          ? '休みになっています'
+          : restOnly
+            ? '休みではなくなっています'
+            : `到着 ${hm(row?.arrived_at) ?? 'なし'}・帰宅 ${hm(row?.left_at) ?? 'なし'}`,
+    })
   }
   const fields = FIELDS[op.table] ?? {}
   let hidden = 0

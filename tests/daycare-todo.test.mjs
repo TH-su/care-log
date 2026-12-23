@@ -123,10 +123,36 @@ else {
       assert.equal(SO.stoppedOpCannotFix(unleave, rest), true)
       assert.ok(lines(unleave, rest).includes('状態：休みになっています'))
     })
+    it('休みではなくなった方に、休みの印だけ・理由だけの修正は送れない（データベースの制約・見直し6回目 中2）', () => {
+      const here = row({ arrived_at: '10:35' })
+      for (const o of [op({ absent: true }), op({ absent_reason: 'condition' })]) {
+        for (const r of [here, row({ arrived_at: null })]) {
+          assert.equal(SO.stoppedOpCannotFix(o, r), true)
+          assert.ok(lines(o, r).includes('状態：休みではなくなっています'))
+        }
+        assert.equal(SO.stoppedOpCannotFix(o, rest), false, '休みのままなら、この端末の内容で直せる')
+      }
+      // 休みに変わった方へ時刻は書けない
+      assert.equal(SO.stoppedOpCannotFix(op({ left_at: '15:30' }), rest), true)
+      assert.ok(lines(op({ left_at: '15:30' }), rest).includes('状態：休みになっています'))
+      // 到着の無い帰宅・帰宅のある方の到着の取り消し・到着より前の帰宅も断られる（いまの到着と帰宅を両方出す）
+      const cut = [
+        [op({ left_at: '15:30' }), row({ arrived_at: null }), '状態：到着 なし・帰宅 なし'],
+        [op({ arrived_at: null }), row({ arrived_at: '09:00:00', left_at: '15:30:00' }), '状態：到着 9:00・帰宅 15:30'],
+        [op({ left_at: '15:30' }), row({ arrived_at: '16:00:00' }), '状態：到着 16:00・帰宅 なし'],
+      ]
+      for (const [o, r, want] of cut) {
+        assert.equal(SO.stoppedOpCannotFix(o, r), true)
+        assert.ok(lines(o, r).includes(want), `${want} ← ${lines(o, r).join(' / ')}`)
+      }
+      // 備考だけの修正は、休みでも来ている方でも直せる
+      assert.equal(SO.stoppedOpCannotFix(op({ note: '見本' }), rest), false)
+      assert.equal(SO.stoppedOpCannotFix(op({ note: '見本' }), here), false)
+    })
     it('直せる時（時刻が違うだけ・休みの付け外し）と、ほかの表・取り消し・くらべる前は、今までどおり', () => {
       assert.equal(SO.stoppedOpCannotFix(op({ left_at: '15:30' }), row({ left_at: '15:00' })), false)
       assert.equal(SO.stoppedOpCannotFix(op({ absent: false, absent_reason: null, arrived_at: '10:00', left_at: null }), rest), false)
-      assert.equal(SO.stoppedOpCannotFix(op({ absent: true, arrived_at: null, left_at: null }), row()), false)
+      assert.equal(SO.stoppedOpCannotFix(op({ absent: true, absent_reason: 'later', arrived_at: null, left_at: null }), row()), false)
       assert.equal(SO.stoppedOpCannotFix(op({ deleted_at: '2026-12-23T05:00:00Z' }), gone), false)
       assert.equal(SO.stoppedOpCannotFix(op({ result: 'full' }, { table: 'bath_records' }), gone), false)
       assert.equal(SO.stoppedOpCannotFix(op({ absent: true }, { kind: 'insert' }), gone), false)
@@ -227,6 +253,44 @@ else {
       }
       assert.equal(n, 7 * 6 * 2 * 2 * 2)
       assert.deepEqual([...less].sort(), ['absent/休業日', 'absent/営業日', 'extraLate/営業日', 'late/営業日'])
+    })
+    it('どなたの変更か決められない方・変更を読めない時は、12:30 より前の〔元に戻す〕で「済」を作らない（全部の変更・見直し6回目 中1）', () => {
+      const ops = readFileSync(new URL('../src/components/DaycareAttendanceOps.tsx', import.meta.url), 'utf8')
+      const src = ops.slice(ops.indexOf('const undoRest = '), ops.indexOf('const onReasonPick = '))
+      // 下の undone は undoRest の決め方と同じ（12:30 より前・押す前に入浴の行が無かった時）
+      assert.match(src, /bath\.inserted === true && autoBathUnknown\(row, \{ on: o\.todoOn === true, unread: o\.changesUnread === true \}\)\s*\? await softDeleteBath\([^\n]*\n\s*: noAutoBath\(row\.change, back\)/)
+      const undone = (row, s, closed) => {
+        const back = closed ? 'visit' : 'full'
+        if (DC.autoBathUnknown(row, s)) return null
+        if (DC.noAutoBath(row.change, back)) return null
+        return row.autoBath === true ? back : null
+      }
+      const ON = { on: true, unread: false }
+      const OFF = { on: false, unread: false }
+      const UNREAD = { on: true, unread: true }
+      let n = 0
+      for (const [ck, c] of Object.entries(BATH_CHANGES)) {
+        const over = c?.plan === 'unread' ? { start_time: 'あとで' } : {}
+        const kind = c === null ? null : { absent: 'absent', time: 'time', extra: 'extra' }[c.k]
+        const ch = (o = {}) => (c === null ? [] : [change(1, kind, { ...(c.k === 'absent' ? {} : { start_time: c.s, end_time: c.e }), ...o })])
+        const rows = {
+          記録が2つ: rowOf([plan(1, { ...over, dup: true }), plan(1, { sched_id: 's1b', event_id: 'e1b', dup: true })], [], ch({ dup: true })),
+          氏名の食い違い: boardOf([plan(1, { ...over, resident_id: null, match: 'mismatch' })], [], ch({ resident_id: null, match: 'mismatch' }), { extraIds: [1] }).rows.find((r) => r.residentId === 1),
+          変更を読めない: boardOf([plan(1, over)], [], null).rows.find((r) => r.residentId === 1),
+        }
+        for (const [k, row] of Object.entries(rows)) {
+          const s = k === '変更を読めない' ? UNREAD : ON
+          for (const closed of [false, true]) {
+            n += 1
+            assert.equal(undone(row, s, closed), null, `${ck} / ${k} / ${closed ? '休業日' : '営業日'}`)
+            // 旗が切の時は今までどおり（サーバーも変更を見ない。承認済みの休みだけは 0075 で見るが、切の間は画面へ変更が届かない）
+            assert.equal(undone(row, OFF, closed), closed ? 'visit' : 'full', `旗が切: ${ck} / ${k}`)
+          }
+        }
+      }
+      assert.equal(n, 7 * 3 * 2)
+      // 照合できて記録が1つの方は、旗が入でも今までどおり戻す
+      assert.equal(undone(rowOf([plan(1)], [], []), ON, false), 'full')
     })
     it('同じ番号の記録が2つある時に、別の方の変更を重ねない・追加の方を落とさない', () => {
       const b = boardOf([plan(2, { sched_id: 's1' })], [], [change(1, 'extra'), change(1, 'time')])
