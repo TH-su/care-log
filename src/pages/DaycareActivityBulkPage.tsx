@@ -49,6 +49,8 @@ import {
 } from '../lib/db'
 import type { PendingActivityOp } from '../lib/db'
 import { RecorderBar } from '../components/RecorderBar'
+import { useDaycareDayState } from '../hooks/useDaycareDayState'
+import { DaycareChangesUnreadNote } from '../components/DaycareTodoPanel'
 import { DaycareRowBlankMark, DaycareRowBlankSr, DaycareUnfilledCount } from '../components/DaycareUnfilledCount'
 import { ConfirmDialog, ErrorBlock, LoadingBlock, ModalShell, useToast } from '../components/ui'
 import { useDaycareNoteMarksDay } from '../components/DaycareNoteMarkDay'
@@ -360,9 +362,12 @@ export function DaycareActivityBulkPage({ staff = undefined, actorId = null }: D
   // 枠の高さの上限（画面の高さ − 上と下の部品）を実測して書き戻す（見出しの行を枠の上に残す・2026-10-28）
   useTableFit(tableBox)
 
+  // デイ利用表の当日の変更（休み・追加・時間の変更）を重ねる（段1b・今日の画面と同じ部品）
+  const dayState = useDaycareDayState(day, reloadKey)
+  const dayChanges = dayState.state?.changes ?? null
   const board = useMemo(
-    () => (data === null ? null : buildDaycareBoard({ planRows: data.planRows, source: data.planSource, residents, attendance: data.attendance })),
-    [data, residents],
+    () => (data === null ? null : buildDaycareBoard({ planRows: data.planRows, source: data.planSource, residents, attendance: data.attendance, changes: dayChanges })),
+    [data, residents, dayChanges],
   )
   const targets = board === null ? [] : activityTargets(board.rows)
   const nameOf = (id: number) => residents.find((r) => r.id === id)?.name ?? `利用者ID ${id}`
@@ -824,6 +829,7 @@ export function DaycareActivityBulkPage({ staff = undefined, actorId = null }: D
                 : MSG_GATE_UNKNOWN}
         </p>
       ) : null}
+      {dayState.unread ? <DaycareChangesUnreadNote onRetry={() => void dayState.refresh()} /> : null}
     </div>
   )
 

@@ -533,7 +533,8 @@ if (M === null) {
       assert.match(today, /if \(r\.deleted \|\| rid === null\) continue\s+byResident\.set\(rid, \(byResident\.get\(rid\) \?\? 0\) \+ 1\)/)
       const list = today.slice(today.indexOf('<ul className="dc-cards"'), today.indexOf('</ul>', today.indexOf('<ul className="dc-cards"')))
       assert.match(list, /\{tone\.word\}\s*(\{\}\s*)?\{noteN > 0 \? \(\s*<span title=\{`申し送り \$\{noteN\}件`\} className="ml-1 whitespace-nowrap">\s*<span aria-hidden="true">⚑\{noteN\}<\/span>\s*<span className="sr-only">・申し送り \{noteN\}件<\/span>\s*<\/span>\s*\) : null\}\s*<\/p>/)
-      assert.equal((list.match(/<button/g) ?? []).length, 2, 'カードのボタンは〔休み〕〔取消〕のまま')
+      // 2026-12-23 段1b（固定し直し・意図は同じ）: 「確かめること」の旗が入っている今日だけ、休みの方のボタンが〔取消〕から〔来た〕に代わる（1枚に出るのは今までどおり1つ）ので、書いてある数は3つ
+      assert.equal((list.match(/<button/g) ?? []).length, 3, 'カードのボタンは〔休み〕〔取消〕〔来た〕')
       assert.match(today, /・⚑ 申し送り（数）<\/p>/)
       const tiles = today.slice(today.indexOf('const tiles: '), today.indexOf('const noteCountOf'))
       assert.doesNotMatch(tiles, /申し送り/)

@@ -9,7 +9,7 @@
 // ・〔未測定〕の印（2026-11-10・0062）: 印のある欄は入力済みに数える・値のある欄の印は無視する（値が優先）
 // 個人情報は扱わない（数値と記号だけ。氏名は画面が持つ）。
 
-import { DAYCARE_VITAL_FIELDS, daycareVitalKey, daycareVitalSlots, fmtPlanTimes, nextDaycareSeq } from './daycare.ts'
+import { DAYCARE_VITAL_FIELDS, daycareVitalKey, daycareVitalSlots, fmtPlanTimes, isRestApproved, nextDaycareSeq } from './daycare.ts'
 import type { AttendanceState, DaycareBathStatus, DaycareBoardRow, DaycareVitalField, DaycareVitalSlot, KeyedVital } from './daycare.ts'
 import { DAYCARE_ABSENT_REASON_LABEL } from './types.ts'
 import type { Meal } from './types.ts'
@@ -68,7 +68,7 @@ export const DAYCARE_CARD_CLS = {
  * （親の決定 2026-11-09: 「○ 来所前 9:30〜15:30」「✓ 帰宅 9:32〜15:28」は 15px 太字で2行に折れた）
  */
 export function daycareStateTone(
-  row: Pick<DaycareBoardRow, 'state' | 'attendance' | 'planned' | 'dup' | 'plans' | 'hospitalized'>,
+  row: Pick<DaycareBoardRow, 'state' | 'attendance' | 'planned' | 'dup' | 'plans' | 'hospitalized' | 'change'>,
 ): DaycareStateTone {
   const a = row.attendance
   const warn = daycarePlanWarning(row)
@@ -79,11 +79,15 @@ export function daycareStateTone(
   if (row.state === 'left') return { kind: 'left', mark: '✓', word: `帰宅 ${hm(a?.left_at)}`.trimEnd(), cardCls: DAYCARE_CARD_CLS.left, planWarn: warn }
   if (row.state === 'present') return { kind: 'present', mark: '●', word: `在席 ${hm(a?.arrived_at)}〜`, cardCls: DAYCARE_CARD_CLS.present, planWarn: warn }
   if (row.hospitalized) return { kind: 'hospitalized', mark: '－', word: '入院中', cardCls: DAYCARE_CARD_CLS.muted, planWarn: warn }
+  // デイ利用表で承認済みの休み（段1b）。休みの記録が入るまでの間（朝の自動の前など）
+  if (isRestApproved(row)) return { kind: 'absent', mark: '✕', word: '休みの予定', cardCls: DAYCARE_CARD_CLS.muted, planWarn: warn }
   if (warn !== null) return { kind: 'planError', mark: '▲', word: warn, cardCls: DAYCARE_CARD_CLS.before, planWarn: null }
   if (row.planned) {
     // 予定の始まりの時刻だけ（読めない・時間未定の時は言葉だけ）
     const start = hm(row.plans[0]?.start)
-    return { kind: 'before', mark: '○', word: start === '' ? '来所前' : `来所前 ${start}〜`, cardCls: DAYCARE_CARD_CLS.before, planWarn: null }
+    // 当日の追加・時間の変更（段1b）は「来所前」の代わりにその言葉を出す（後ろに足すとカードの中で折り返す）
+    const head = row.change?.kind === 'extra' ? '追加' : row.change?.kind === 'time' ? '変更' : '来所前'
+    return { kind: 'before', mark: '○', word: start === '' ? head : `${head} ${start}〜`, cardCls: DAYCARE_CARD_CLS.before, planWarn: null }
   }
   return { kind: 'unplanned', mark: '○', word: '予定外の来所', cardCls: DAYCARE_CARD_CLS.before, planWarn: null }
 }
@@ -93,12 +97,13 @@ export function daycareStateTone(
  * 記号でも分かる。withPlan＝来所前に予定の時刻を添える（食事一括＝それまでの「未到着（予定 …）」の時刻を残す）
  */
 export function daycareCameMark(
-  row: Pick<DaycareBoardRow, 'state' | 'attendance' | 'planned' | 'dup' | 'plans'> | undefined,
+  row: Pick<DaycareBoardRow, 'state' | 'attendance' | 'planned' | 'dup' | 'plans' | 'change'> | undefined,
   withPlan = false,
 ): { mark: string; word: string; textCls: string } {
   const a = row?.attendance ?? null
   if (row?.state === 'left') return { mark: '✓', word: `帰宅 ${hm(a?.left_at)}`.trimEnd(), textCls: 'text-info' }
   if (row?.state === 'present') return { mark: '●', word: `在席 ${hm(a?.arrived_at)}`.trimEnd(), textCls: 'text-ok' }
+  if (row !== undefined && isRestApproved(row)) return { mark: '✕', word: '休みの予定', textCls: 'text-ink2' }
   if (withPlan && row !== undefined && row.planned && !row.dup && row.plans.length === 1) {
     return { mark: '○', word: `来所前 ${fmtPlanTimes(row.plans)}`, textCls: 'text-ink2' }
   }
@@ -110,10 +115,11 @@ export function daycareCameMark(
  * 列の幅を「✓ 保存済み」の幅に収め、行の高さを欄の 44px に保つ。時刻は今日の画面・1人の画面で見る）。記号と色は daycareCameMark と同じ
  */
 export function daycareCameShort(
-  row: Pick<DaycareBoardRow, 'state'> | undefined,
+  row: Pick<DaycareBoardRow, 'state' | 'change'> | undefined,
 ): { mark: string; word: string; textCls: string } {
   if (row?.state === 'left') return { mark: '✓', word: '帰宅', textCls: 'text-info' }
   if (row?.state === 'present') return { mark: '●', word: '在席', textCls: 'text-ok' }
+  if (row !== undefined && isRestApproved(row)) return { mark: '✕', word: '休み', textCls: 'text-ink2' }
   return { mark: '○', word: '来所前', textCls: 'text-ink2' }
 }
 

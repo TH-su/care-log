@@ -103,6 +103,12 @@ export function memoWithBath(m: DaycareDayMemo, r: BathRecord): DaycareDayMemo {
   return { ...m, baths: [...m.baths.filter((b) => b.resident_id !== r.resident_id), r] }
 }
 
+/** 控えから取り消した入浴の行を外す（画面の dropBath と同じ・2026-12-23 段1b）。違う日は元のまま */
+export function memoWithoutBath(m: DaycareDayMemo, r: Pick<BathRecord, 'id' | 'bath_on'>): DaycareDayMemo {
+  if (m.day !== r.bath_on) return m
+  return { ...m, baths: m.baths.filter((b) => b.id !== r.id) }
+}
+
 /** 控えに書けた水分の行を足す（画面の insertFluid の後と同じ）。違う日・同じ行が既にある時は元のまま */
 export function memoWithFluid(m: DaycareDayMemo, f: FluidIntake): DaycareDayMemo {
   if (m.day !== f.taken_on || m.fluids.some((x) => x.id === f.id)) return m

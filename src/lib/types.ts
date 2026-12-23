@@ -850,6 +850,11 @@ export const LS = {
    * 利用者・期限・記録は保存しない
    */
   dcTrainingDueOpen: 'cl_dcTrainingDueOpen',
+  /**
+   * デイの「確かめること」（段1b・サーバーの旗 daycare_day_todo_enabled）が、この端末で最後に入っていたか（'1'／無し・2026-12-23）。
+   * 画面を開いた最初の1回から読めない時に、使っている施設でだけ「当日の変更を読めません」と出すため。利用者・日付・記録は保存しない
+   */
+  daycareDayTodoOn: 'cl_daycareDayTodoOn',
   /** デイの機能訓練の画面で、計画の見直しの期限の一覧を開いているか（'1'／'0'・2026-10-23 デイ段階3c・UI 状態のみ） */
   dcTrainingReviewOpen: 'cl_dcTrainingReviewOpen',
 } as const
@@ -934,8 +939,10 @@ export interface DaycareAttendance {
   rev: number
   /** 定時の処理が入れた到着（0047。列が無い DB・読まない経路では無い＝false 扱い） */
   arrived_auto?: boolean
-  /** 定時の処理が入れた帰宅（0047） */
+  /** 予定の時刻のまま入れた帰宅（0047 の定時の処理と、段1b の〔予定の時刻で入れる〕。人がその方の時刻を直すと外れる） */
   left_auto?: boolean
+  /** 入れた後に職員が直した行か（段1b・edited_by の有無だけ。誰かは持たない）。読まない経路では無い */
+  edited?: boolean
 }
 
 /** その日の予定の写しの状態。kv=予定あり / none=写しはあるがその日の予定なし / unknown=予定を読めなかった */

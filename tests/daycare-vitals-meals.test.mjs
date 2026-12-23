@@ -222,8 +222,9 @@ describe('静的検査: 統合した画面（計画B3）', () => {
   })
   it('昼食と水分は、それまでの食事一括の処理のまま（フックに移しただけ・入力解禁・名簿・〔最新に更新〕は画面から渡す）', () => {
     // 2026-11-09 計画B3 の反証の直し（固定し直し・意図は同じ）（軽4）: その日の材料（写し・予定・出欠）と送信待ちの増減は画面から渡す
-    assert.match(screen, /const lunch = useDaycareLunchColumns\(\{ day, today, actorId, residents, gate, reloadKey, materials: data, queueTick \}\)/)
-    assert.match(lunch, /export function useDaycareLunchColumns\(\{\s*day,\s*today,\s*actorId,\s*residents,\s*gate,\s*reloadKey,\s*materials,\s*queueTick,\s*\}: DaycareLunchColumnsInput\): DaycareLunchColumns \{/)
+    // 2026-12-23 段1b（固定し直し・意図は同じ）: デイ利用表の当日の変更（changes）も画面から渡す
+    assert.match(screen, /const lunch = useDaycareLunchColumns\(\{ day, today, actorId, residents, gate, reloadKey, materials: data, changes: dayChanges, queueTick \}\)/)
+    assert.match(lunch, /export function useDaycareLunchColumns\(\{\s*day,\s*today,\s*actorId,\s*residents,\s*gate,\s*reloadKey,\s*materials,\s*changes,\s*queueTick,\s*\}: DaycareLunchColumnsInput\): DaycareLunchColumns \{/)
     // 保存・送信待ち・水分の二重登録の防止（#56 の createFluidInputs）・〔元に戻す〕はそのまま
     assert.match(lunch, /const \[fluidInputs\] = useState\(\(\) => createFluidInputs\('cc'\)\)/)
     assert.match(lunch, /await saveMealEdits\(t, send as CellEditInput<MealCellField>, \{/)

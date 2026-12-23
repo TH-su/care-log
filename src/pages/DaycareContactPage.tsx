@@ -70,7 +70,7 @@ import type { DaycareMealRow, DaycarePrevContacts, MyRole } from '../lib/db'
 import { fetchAllResidents, fetchBathDay, fetchResidentTargets } from '../lib/cachedReads'
 import { loadDaycareDayParts } from '../lib/daycareDayLoad'
 import type { DaycareDayReaders } from '../lib/daycareDayLoad'
-import { buildDaycareBoard, canEditPastDaycareTimes } from '../lib/daycare'
+import { buildDaycareBoard, canEditPastDaycareTimes, isRestApproved } from '../lib/daycare'
 import type { KeyedVital } from '../lib/daycare'
 import type { DaycareActivity } from '../lib/daycareActivity'
 import type { DaycareTrainingSession } from '../lib/daycareTraining'
@@ -108,6 +108,8 @@ import type { ContactNoteField, ContactSheet, DaycareContactNote, DaycareDayNote
 import { useVitalLimits } from '../hooks/useVitalLimits'
 import { VitalLimitsFailedNote } from '../components/VitalLimitsFailedNote'
 import { RecorderBar } from '../components/RecorderBar'
+import { useDaycareDayState } from '../hooks/useDaycareDayState'
+import { DaycareChangesUnreadNote } from '../components/DaycareTodoPanel'
 import { registerUnsaved } from '../lib/leaveGuard'
 import { onceVoiceLoader, VoiceInsertButton } from '../components/VoiceInsertButton'
 import { VOICE_LIVE_MSG, voiceActiveNow } from '../components/VoiceInputButton'
@@ -410,12 +412,15 @@ export function DaycareContactPage({ staff = undefined, actorId = null }: Daycar
   const voiceLoad = useMemo(() => onceVoiceLoader(fetchVoiceInputSettings), [])
 
   // ── 一覧と紙面 ──
+  // デイ利用表の当日の変更（休み・追加・時間の変更）を重ねる（段1b・今日の画面と同じ部品）
+  const dayState = useDaycareDayState(day, reloadKey)
+  const dayChanges = dayState.state?.changes ?? null
   const board = useMemo(
     () =>
       data === null || data.day !== day
         ? null
-        : buildDaycareBoard({ planRows: data.planRows, source: data.planSource, residents, attendance: data.attendance, extraIds: [] }),
-    [data, day, residents],
+        : buildDaycareBoard({ planRows: data.planRows, source: data.planSource, residents, attendance: data.attendance, extraIds: [], changes: dayChanges }),
+    [data, day, residents, dayChanges],
   )
   const nameKnown = useCallback((id: number) => residents.some((r) => r.id === id), [residents])
   const nameOf = useCallback((id: number) => residents.find((r) => r.id === id)?.name ?? `利用者ID ${id}`, [residents])
@@ -432,7 +437,7 @@ export function DaycareContactPage({ staff = undefined, actorId = null }: Daycar
         day: data.day,
         name: nameOf(id),
         officeName,
-        state: r.state,
+        state: isRestApproved(r) ? 'absent' : r.state,
         hospitalized: r.hospitalized,
         bathingPlanned: r.bathingPlanned,
         vitals: data.vitals,
@@ -794,6 +799,7 @@ export function DaycareContactPage({ staff = undefined, actorId = null }: Daycar
                 : MSG_GATE_UNKNOWN}
         </p>
       ) : null}
+      {dayState.unread ? <DaycareChangesUnreadNote onRetry={() => void dayState.refresh()} /> : null}
       {day < today && !dayWritable ? (
         <p role="status" className="rounded-lg border border-border bg-surface2 px-3 py-1.5 text-base text-ink">
           {MSG_PAST_OFFICE}
