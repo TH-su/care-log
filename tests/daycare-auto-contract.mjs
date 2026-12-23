@@ -12,6 +12,7 @@
 //
 // 個人情報は置かない（利用者は架空の「見本」姓・職員は 職員01 と数値IDだけ）。
 
+import { BATH_ARRIVALS, BATH_CHANGES, serverGivesBath } from './daycare-bath-table.mjs'
 import { dowOf, schedRes } from './daycare-contract.mjs'
 
 const TENANT = '00000000-0000-0000-0000-0000000000aa'
@@ -1358,6 +1359,45 @@ export const AUTO_CASES = [
       return { rows: (await att(h)).filter((r) => r[0] === 1 || r[0] === 3).map((r) => r.slice(0, 2)) }
     },
     expect: { rows: [[1, '09:00']] },
+  },
+  {
+    id: 'AU44',
+    name: '0077: 12:30 の自動の入浴は、決まりの表（tests/daycare-bath-table.mjs）のとおりに入る（変更の種類 × 12:30 の時の出欠 × 休業日か の全部の組み合わせ。画面の試験も同じ表を読む）',
+    async run(h) {
+      await prepare(h, D, { bath: 'true' })
+      await flagTodo(h, 'true')
+      const wrong = []
+      let n = 0
+      for (const closed of [false, true]) {
+        await h.pg(
+          `insert into public.app_settings (key, value) values ('daycare_closed_dates', $1)
+           on conflict (tenant_id, key) do update set value = excluded.value`,
+          [closed ? D : '2030-01-01'],
+        )
+        for (const [ck, c] of Object.entries(BATH_CHANGES)) {
+          const list = scheduleFor(D).map((r) => (r.id === 's1' && c?.plan === 'unread' ? { ...r, events: r.events.map((e) => ({ ...e, startTime: 'あとで' })) } : r))
+          await putSchedule(h, c === null ? list : withDcr(list, { s1: [{ d: D, k: c.k, ...(c.k === 'absent' ? {} : { s: c.s, e: c.e }) }] }))
+          for (const arrival of BATH_ARRIVALS) {
+            await rawUpdate(h, `delete from public.bath_records where bath_on = $1::date`, [D])
+            await rawUpdate(h, `delete from public.daycare_attendance where day = $1::date`, [D])
+            if (arrival !== 'none') {
+              await h.pg(
+                `insert into public.daycare_attendance (resident_id, day, arrived_at, arrived_auto, absent, absent_reason, recorded_by, client_key)
+                 values (1, $1::date, $2::time, $3, $4, $5, $6, 'c-au44')`,
+                [D, arrival === 'rest' ? null : '09:00', arrival === 'auto', arrival === 'rest', arrival === 'rest' ? 'later' : null, arrival === 'person' ? 1 : null],
+              )
+            }
+            await bathTick(h)
+            const got = (await baths(h)).filter((x) => x[0] === 1).map((x) => x[1])
+            const want = serverGivesBath(ck, arrival, closed) ? [closed ? 'visit' : 'full'] : []
+            n += 1
+            if (JSON.stringify(got) !== JSON.stringify(want)) wrong.push([ck, arrival, closed, got, want])
+          }
+        }
+      }
+      return { n, wrong }
+    },
+    expect: { n: 56, wrong: [] },
   },
   {
     id: 'AU12',
