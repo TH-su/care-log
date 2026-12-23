@@ -3,7 +3,7 @@
 // 「承認後の予定 × 今の状態 × 自動の記録か」の1つの表（daycareTodoOf）で決め、1人に出すのは1つだけ。
 // 個人情報: 氏名は扱わない（利用者の番号だけ）。
 
-import { hmOf, planHm } from './daycare.ts'
+import { comesAfterAutoBath, DAYCARE_AUTO_BATH_AT, hmOf, planHm } from './daycare.ts'
 import type { DaycareBoardRow } from './daycare.ts'
 import type { DaycareDayState } from './daycareChanges.ts'
 import type { BathRecord } from './types.ts'
@@ -23,6 +23,8 @@ export type DaycareTodoKind =
   | 'noArrival'
   /** 帰る時刻が変わったが、前の予定の時刻で帰りが入ったまま */
   | 'leaveTime'
+  /** 12:30 より後に来る方に、来る前の 12:30 の入浴が「済」で入ったまま */
+  | 'bathEarly'
   /** 来ているのに、入浴が「入浴していない（欠席）」のまま */
   | 'bathCancelled'
   /** 自動の到着だけで、デイの記録が1つも無い */
@@ -66,7 +68,7 @@ export interface DaycareTodoContext {
   nowHm: string
   /** 自動の到着の時刻 'HH:MM' */
   arrive: string
-  bathOf: (residentId: number) => Pick<BathRecord, 'result' | 'cancel_reason'> | null
+  bathOf: (residentId: number) => Pick<BathRecord, 'result' | 'cancel_reason' | 'auto'> | null
   recordsOf: (residentId: number) => DaycareRecordPresence
 }
 
@@ -121,7 +123,9 @@ function attendanceTodo(row: DaycareBoardRow, ctx: DaycareTodoContext): DaycareT
       return todo('restButComing', due ? ['arriveAt', 'came', 'keepRest'] : ['unrest', 'keepRest'])
     }
     if (arrivedByAuto && ch.moved && hmOf(a?.arrived_at) !== ch.start) {
-      if (due) return todo('arriveTime', ['arriveAt', 'keepTime'])
+      // 前の予定の帰りが、変わった後の来る時刻より前に入っている時は、先に帰りを取り消す（到着だけは直せない＝帰りより後の到着になる）
+      const leftBefore = row.state === 'left' && (hmOf(a?.left_at) ?? '') < ch.start
+      if (due) return todo('arriveTime', [leftBefore ? 'unleave' : 'arriveAt', 'keepTime'])
       if (row.state === 'present') return todo('arriveTime', ['unarrive', 'keepTime'])
     }
     const left = hmOf(a?.left_at)
@@ -139,13 +143,19 @@ function attendanceTodo(row: DaycareBoardRow, ctx: DaycareTodoContext): DaycareT
 export function daycareTodoOf(row: DaycareBoardRow, ctx: DaycareTodoContext): DaycareTodo | null {
   const att = row.dup ? null : attendanceTodo(row, ctx)
   if (att !== null) return att
-  if (row.state !== 'present' && row.state !== 'left') return null
+  const here = row.state === 'present' || row.state === 'left'
   const bath = ctx.bathOf(row.residentId)
-  if (bath === null || bath.result !== 'cancel' || bath.cancel_reason !== 'absent') return null
+  if (bath === null) return null
+  // 来る前（または 12:30 より後に来た）なのに、12:30 の入浴が入ったまま。到着の直しと一緒に戻せなかった時（圏外・他の端末と重なった）もここで残る
+  const notYet = row.state === 'planned' || (here && (hmOf(row.attendance?.arrived_at) ?? '') > DAYCARE_AUTO_BATH_AT)
+  if (!row.dup && notYet && comesAfterAutoBath(row.change) && bath.auto && bath.result !== 'cancel') {
+    return { residentId: row.residentId, kind: 'bathEarly', actions: ['bathBack'], start: row.change?.start ?? null, end: null }
+  }
+  if (!here || bath.result !== 'cancel' || bath.cancel_reason !== 'absent') return null
   return { residentId: row.residentId, kind: 'bathCancelled', actions: ['bathBack'], start: null, end: null }
 }
 
-const TODO_ORDER: readonly DaycareTodoKind[] = ['absentPresent', 'restButComing', 'absentMissing', 'arriveTime', 'noArrival', 'leaveTime', 'bathCancelled', 'onlyArrival']
+const TODO_ORDER: readonly DaycareTodoKind[] = ['absentPresent', 'restButComing', 'absentMissing', 'arriveTime', 'noArrival', 'leaveTime', 'bathEarly', 'bathCancelled', 'onlyArrival']
 
 /**
  * 一覧の全員の「確かめること」（急ぐ順・同じ種類は一覧の並びのまま）。

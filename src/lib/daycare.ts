@@ -382,7 +382,7 @@ export function buildDaycareBoard(p: {
     if (r.autoBath) r.bathingPlanned = true
     r.change = changeOf.get(r.residentId) ?? null
     // 承認済みの休みの方（移行 0075）と、時間の変更で 12:30 より後に来る方（移行 0077）には、12:30 の自動の入浴は入らない＝入浴は職員が記録する
-    if (r.change?.kind === 'absent' || (r.change?.kind === 'time' && r.change.start !== null && r.change.start > DAYCARE_AUTO_BATH_AT)) r.autoBath = false
+    if (noAutoBath(r.change)) r.autoBath = false
   }
   for (const r of rows) r.plans.sort((a, b) => timeKey(a.start).localeCompare(timeKey(b.start)))
   rows.sort((a, b) => {
@@ -663,6 +663,16 @@ export function absentBathAction(existing: BathRecord | null, bathingPlanned: bo
 
 /** 12:30 の自動の入浴（0015・0016 の care_auto_bath）の時刻（日本時間 'HH:MM'） */
 export const DAYCARE_AUTO_BATH_AT = '12:30'
+
+/** その日の変更で、来るのが 12:30 の自動の入浴より後になった方か */
+export function comesAfterAutoBath(c: DaycareBoardRow['change']): boolean {
+  return c?.kind === 'time' && c.start !== null && c.start > DAYCARE_AUTO_BATH_AT
+}
+
+/** その日の変更で、12:30 の自動の入浴が入らない方か（承認済みの休み・12:30 より後に来る方。変更の無い方・旗が切の時は false） */
+export function noAutoBath(c: DaycareBoardRow['change']): boolean {
+  return c?.kind === 'absent' || comesAfterAutoBath(c)
+}
 
 export type DaycareBathStatus =
   /** 入浴の予定も記録も無い */

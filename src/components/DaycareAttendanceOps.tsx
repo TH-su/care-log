@@ -47,6 +47,7 @@ import {
   hasManualTimes,
   hmOf,
   isAutoOnlyAttendance,
+  noAutoBath,
   nowHm,
   planHm,
   validateAttendance,
@@ -531,6 +532,7 @@ export function useDaycareAttendanceOps(o: DaycareOpsOptions): {
       setMsg(id, { tone: 'danger', text: errText(e, true) })
       return
     }
+    // 承認済みの休みの方・12:30 より後に来る方（段1b）は、12:30 の入浴が入らない方なので、直した自動の行も戻さずに取り消す。
     // 戻し方は、休みの処理が実際にした事（recordAbsentBath の結果）で決める（端末の一覧の値は古いことがある＝確認の反証 軽3）:
     // 自動の行を直した → 元の区分に戻す／行を新しく作った → 押した時に 12:30 の自動の相手で 12:30 より前なら自動と同じ区分、
     // それ以外は行を取り消す（入浴したことにしない）。人の入浴の行は確認を挟んで別に直すので、ここでは触らない
@@ -540,7 +542,9 @@ export function useDaycareAttendanceOps(o: DaycareOpsOptions): {
         bath.autoResult === 'full' || bath.autoResult === 'visit' ? bath.autoResult : resultForBathed(day, closedDates) === 'visit' ? 'visit' : 'full'
       try {
         const b =
-          bath.inserted === true && !beforeAutoBath
+          noAutoBath(row.change)
+            ? await softDeleteBath(bath.record.id, bath.record.rev, { editedBy: actorId })
+            : bath.inserted === true && !beforeAutoBath
             ? await softDeleteBath(bath.record.id, bath.record.rev, { editedBy: actorId })
             : await updateBath(bath.record, { result: back, cancel_reason: null }, { editedBy: actorId })
         if (b === 'conflict') setMsg(id, { tone: 'warn', text: `休みは取り消しました。入浴の記録が他の端末で直されていたため、入浴は戻していません。${place.bathCheck}で確かめてください。` })
@@ -605,7 +609,7 @@ export function useDaycareAttendanceOps(o: DaycareOpsOptions): {
     const word = `${nameOf(t.row.residentId)}さんの時刻を記録しました（到着 ${hmShort(arrived_at)}${left_at !== null ? `・帰宅 ${hmShort(left_at)}` : ''}）`
     if (prev?.absent === true) {
       // 過去の日の〔来た〕: 休みの記録から直したので、入浴の「入浴していない（欠席）」も外す
-      const lifted = await liftAbsentBath(t.row.residentId)
+      const lifted = await liftAbsentBath(t.row)
       show(word, res === null ? undefined : () => void undoCame(t.row, res, lifted))
       scheduleReload()
       return
@@ -615,10 +619,16 @@ export function useDaycareAttendanceOps(o: DaycareOpsOptions): {
 
   // ── 段1b「確かめること」（2026-12-23・本人指示）: 承認が遅れた休み・追加・時間の変更、来所だけの方を1回押して直す ──
 
-  /** 来た方の入浴に残った「入浴していない（欠席）」を取り消して、予定の形に戻す。戻り値は取り消したか */
-  const liftAbsentBath = async (id: number): Promise<boolean> => {
+  /**
+   * 来た方の入浴に残った「入浴していない（欠席）」を取り消して、予定の形に戻す。戻り値は取り消したか。
+   * 出欠の書き込みがまだ送信待ちの間は触らない（後で出欠だけが他の端末と重なって止まると、入浴だけが消える）。送れた後に
+   * まだ残っていれば「確かめること」に出る
+   */
+  const liftAbsentBath = async (row: DaycareBoardRow): Promise<boolean> => {
+    const id = row.residentId
     const b = bathOf(id)
     if (b === null || b.result !== 'cancel' || b.cancel_reason !== 'absent') return false
+    if (hasPendingDaycareAttendance(id, day, row.attendance?.id ?? null)) return false
     if (hasPendingBath(id, day, b.id)) {
       setMsg(id, { tone: 'info', text: MSG_ROW_PENDING })
       return false
@@ -639,26 +649,30 @@ export function useDaycareAttendanceOps(o: DaycareOpsOptions): {
   /**
    * 12:30 の自動の入浴が、まだ来ていない方に入ってしまった時（12:40 に「14:00 から」が承認された など）、その入浴を取り消して
    * 予定に戻す（入浴していないのに「済」が残り、「入浴 未確認」にも数えられないため）。人が確かめた・入れた入浴には触らない。
-   * 端末の一覧の値は古いことがあるので、読めればその場の値で決める。戻り値は取り消したか
+   * 端末の一覧の値は古いことがあるので、読めればその場の値で決める。出欠の書き込みがまだ送信待ちの間は触らない（liftAbsentBath と同じ）。
+   * 戻り値は done＝取り消した／manual＝人が入れた入浴がある（触らない）／none＝何もしていない
    */
-  const liftAutoBath = async (id: number): Promise<boolean> => {
+  const liftAutoBath = async (row: DaycareBoardRow): Promise<'done' | 'manual' | 'none'> => {
+    const id = row.residentId
+    if (hasPendingDaycareAttendance(id, day, row.attendance?.id ?? null)) return 'none'
     const b = await findBathOf(id, day).catch(() => bathOf(id))
-    if (b === null || !b.auto || b.result === 'cancel') return false
+    if (b === null || b.result === 'cancel') return 'none'
+    if (!b.auto) return 'manual'
     if (hasPendingBath(id, day, b.id)) {
       setMsg(id, { tone: 'info', text: MSG_ROW_PENDING })
-      return false
+      return 'none'
     }
     try {
       const r = await softDeleteBath(b.id, b.rev, { editedBy: actorId })
       if (r !== 'conflict') {
         dropBath(b)
-        return true
+        return 'done'
       }
       setMsg(id, { tone: 'warn', text: `入浴の記録が他の端末で直されていたため、入浴は戻していません。${place.bathCheck}で確かめてください。` })
     } catch (e) {
       setMsg(id, { tone: 'warn', text: `まだ来ていないのに、入浴の記録が残っています（${errText(e)}）。${place.bathRedo}から直してください。` })
     }
-    return false
+    return 'none'
   }
 
   /**
@@ -676,7 +690,7 @@ export function useDaycareAttendanceOps(o: DaycareOpsOptions): {
     setRowBusy(id, true)
     const t = at ?? nowHm()
     const res = await writeAttendance(row, { arrived_at: t, left_at: null, absent: false, absent_reason: null })
-    const lifted = res === 'failed' ? false : await liftAbsentBath(id)
+    const lifted = res === 'failed' ? false : await liftAbsentBath(row)
     setRowBusy(id, false)
     if (res === 'failed') return
     show(`${nameOf(id)}さんの到着を ${hmShort(t)} で記録しました`, res === null ? undefined : () => void undoCame(row, res, lifted))
@@ -715,8 +729,9 @@ export function useDaycareAttendanceOps(o: DaycareOpsOptions): {
       else {
         if (r === true) dropAttendance(a)
         else setMsg(id, { tone: 'info', text: isQueuePersisted() ? MSG_QUEUED : MSG_NOT_PERSISTED })
-        const bathBack = a.absent ? (await liftAbsentBath(id), false) : await liftAutoBath(id)
-        show(`${nameOf(id)}さんの${word}を取り消しました（来たら到着を記録します）${bathBack ? '。入浴も予定に戻しました' : ''}`)
+        const bath = a.absent ? (await liftAbsentBath(row), 'none') : await liftAutoBath(row)
+        if (bath === 'manual') setMsg(id, { tone: 'warn', text: `入浴した記録が残っています。入浴していない場合は、${place.bathRedo}から直してください。` })
+        show(`${nameOf(id)}さんの${word}を取り消しました（来たら到着を記録します）${bath === 'done' ? '。入浴も予定に戻しました' : ''}`)
       }
     } catch (e) {
       setMsg(id, { tone: 'danger', text: errText(e) })
@@ -766,7 +781,7 @@ export function useDaycareAttendanceOps(o: DaycareOpsOptions): {
     setRowBusy(id, true)
     const res = await writeAttendance(row, { arrived_at: start })
     // 12:30 より後に来た方に、その前の自動の入浴が入っていれば予定に戻す（入浴したら職員が記録する）
-    const bathBack = res !== 'failed' && start > DAYCARE_AUTO_BATH_AT ? await liftAutoBath(id) : false
+    const bathBack = res !== 'failed' && start > DAYCARE_AUTO_BATH_AT && (await liftAutoBath(row)) === 'done'
     setRowBusy(id, false)
     if (res === 'failed') return
     show(
@@ -775,7 +790,10 @@ export function useDaycareAttendanceOps(o: DaycareOpsOptions): {
         ? undefined
         : () =>
             void updateDaycareAttendance(res, { arrived_at: prev?.arrived_at ?? null, arrived_auto: prev?.arrived_auto === true }, { editedBy: actorId })
-              .then((r) => afterWrite(id, r))
+              .then((r) => {
+                // 入浴は戻さない（入浴したことにしない側へ倒す）。黙って「未」にせず知らせる
+                if (afterWrite(id, r) && bathBack) setMsg(id, { tone: 'info', text: `到着を元に戻しました。入浴は「未」のままです。入浴した場合は、${place.bathRedo}から記録してください。` })
+              })
               .catch((e) => setMsg(id, { tone: 'danger', text: errText(e, true) })),
     )
     scheduleReload()
@@ -784,7 +802,7 @@ export function useDaycareAttendanceOps(o: DaycareOpsOptions): {
   const onBathBack = async (row: DaycareBoardRow) => {
     if (!precheck(row)) return
     setRowBusy(row.residentId, true)
-    const ok = await liftAbsentBath(row.residentId)
+    const ok = (await liftAbsentBath(row)) || (await liftAutoBath(row)) === 'done'
     setRowBusy(row.residentId, false)
     if (ok) show(`${nameOf(row.residentId)}さんの入浴を予定に戻しました（入浴したら記録してください）`)
     scheduleReload()
@@ -936,7 +954,7 @@ export function useDaycareAttendanceOps(o: DaycareOpsOptions): {
   const restToPlan = async (row: DaycareBoardRow) => {
     if (row.attendance === null) return
     setRowBusy(row.residentId, true)
-    if (await undo(row.attendance, { absent: false, absent_reason: null })) await liftAbsentBath(row.residentId)
+    if (await undo(row.attendance, { absent: false, absent_reason: null })) await liftAbsentBath(row)
     setRowBusy(row.residentId, false)
     scheduleReload()
   }

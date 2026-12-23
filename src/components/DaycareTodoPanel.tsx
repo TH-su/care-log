@@ -45,11 +45,15 @@ function todoText(t: DaycareTodo, row: DaycareBoardRow): string {
     case 'restButComing':
       return `${start} に来る予定に変わりました。休みの記録が入ったままです。`
     case 'arriveTime':
-      return `来る時刻が ${start} に変わりました。${arrived} の到着が入ったままです。`
+      return t.actions.includes('unleave')
+        ? `来る時刻が ${start} に変わりました。${arrived} の到着と ${hmShort(row.attendance?.left_at ?? null)} の帰りが入ったままです。`
+        : `来る時刻が ${start} に変わりました。${arrived} の到着が入ったままです。`
     case 'noArrival':
       return `${start} に来る予定ですが、到着の記録がありません。`
     case 'leaveTime':
       return `帰る時刻が ${hmShort(t.end)} に変わりました。${hmShort(row.attendance?.left_at ?? null)} の帰りが入ったままです。`
+    case 'bathEarly':
+      return `来る時刻が ${start} に変わりました。来る前の 12:30 に、入浴が「済」で入っています。`
     case 'bathCancelled':
       return '来ていますが、入浴が「入浴していない（欠席）」のままです。'
     case 'onlyArrival':
@@ -255,7 +259,7 @@ export function DaycareTodoRows({ todos, rowOf, nameOf, pastDay, busy, disabled,
           <span aria-hidden="true">▲ </span>
           {name !== undefined ? <b className="mr-2">{name}さん</b> : null}
           {todoText(t, row)}
-          {msg !== undefined && msg.tone !== 'ok' ? <span className="mt-1 block text-sm text-danger">{msg.text}</span> : null}
+          {msg !== undefined && (msg.tone === 'warn' || msg.tone === 'danger') ? <span className="mt-1 block text-sm text-danger">{msg.text}</span> : null}
         </p>
         <div className="flex flex-wrap gap-gap">
           {t.actions.map((a, i) => {
@@ -361,7 +365,7 @@ export function DaycareTodoPanel(p: DaycareTodoPanelProps) {
       setSending(false)
     }
   }
-  const attendanceLeft = p.todos.filter((t) => t.kind !== 'bathCancelled' && t.kind !== 'onlyArrival').length
+  const attendanceLeft = p.todos.filter((t) => t.kind !== 'bathEarly' && t.kind !== 'bathCancelled' && t.kind !== 'onlyArrival').length
 
   /** 人の行（済んだ行を含む）の下に続く行 */
   const lines: ReactNode[] = []
