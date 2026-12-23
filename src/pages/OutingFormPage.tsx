@@ -15,7 +15,7 @@
 // - 利用者と開始日が決まったら、その日にその方に在る外出・外泊を参考に出す（F56・2026-10-10。2台で同じ外出を登録して
 //   日報に2行出るのを、書く前に気づけるように。保存は止めない・読めなければ何も出さない・端末には残さない）
 
-import { useEffect, useId, useMemo, useState } from 'react'
+import { useEffect, useId, useMemo, useRef, useState } from 'react'
 import type { FormEvent } from 'react'
 import { Link } from 'react-router-dom'
 import {
@@ -28,9 +28,12 @@ import {
   isQueuePersisted,
 } from '../lib/db'
 import { getActorId, touchActivity } from '../lib/actor'
+import { registerUnsaved } from '../lib/leaveGuard'
 import { OUTING_KIND_LABEL } from '../lib/types'
 import type { Outing, OutingKind, Resident } from '../lib/types'
 import { fmtDayLabel, fmtTimeHM, todayIso } from '../lib/format'
+import { AutoDayNotice } from '../components/AutoDayNotice'
+import { useAutoDay, useRetryWhenOnline } from '../lib/autoDay'
 import {
   EmptyBlock,
   ErrorBlock,
@@ -219,6 +222,15 @@ export function OutingFormPage({
 
   const hasError = Object.keys(errors).length > 0
 
+  // 入れかけのまま画面を離れる時は確かめる（黙って消えていた・2026-12-23）。開始日だけは続けて使うので数えない
+  const dirtyRef = useRef(false)
+  dirtyRef.current =
+    residentId != null || kind !== '' || startAt !== '' || endUnknown || endOn !== '' || endAt !== '' || companion.trim() !== ''
+  useEffect(() => registerUnsaved(() => dirtyRef.current), [])
+  // 開いたまま日付をまたいだら、入れかけが無い時だけ開始日を今日へ進める
+  const autoDay = useAutoDay(startOn, setStartOn, () => !dirtyRef.current && !saving)
+  useRetryWhenOnline(loadError !== null && loadError !== FORBIDDEN_REASON, () => setReloadKey((n) => n + 1))
+
   const residents = residentsProp ?? fetchedResidents
   // 親が「封鎖」と言っている場合と、取り直した値が false の場合の両方で封鎖する（AND で安全側）
   const locked = fetchedEnabled !== true || inputEnabledProp === false
@@ -316,6 +328,7 @@ export function OutingFormPage({
 
   return (
     <div className="mx-auto w-full max-w-2xl space-y-4 p-4">
+      <AutoDayNotice state={autoDay} shown={startOn} what="開始日" onOpenToday={() => setStartOn(todayIso())} />
       {locked ? (
         <div role="status" className="rounded-lg border border-warn bg-warn-bg p-4">
           <p className="text-base text-ink">

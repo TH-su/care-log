@@ -61,6 +61,8 @@ import {
 } from '../lib/cachedReads'
 import { getActorId, touchActivity } from '../lib/actor'
 import { addDays, fmtDayLabel, todayIso, toHalfWidth } from '../lib/format'
+import { AutoDayNotice } from '../components/AutoDayNotice'
+import { useAutoDay } from '../lib/autoDay'
 import { fluidIsNextMorning, fmtRecordTime, recordTimeFor, timeSortKey } from '../lib/nextMorning'
 import { isLowIntake, LS, MEAL_SLOT_LABEL, MEAL_STATUS_LABEL, SHEET_DAYS } from '../lib/types'
 import type { FluidIntake, Meal, MealSlot, MealStatus, Resident, SheetDays } from '../lib/types'
@@ -2756,6 +2758,20 @@ export function MealsSheetPage({
     [closeEdit],
   )
 
+  // 開いたまま日付をまたいだら、入力・保存が残っていない時だけ今日へ進める（2026-12-23）
+  const autoDay = useAutoDay(
+    endIso,
+    setEndIso,
+    () =>
+      editTargetRef.current === null &&
+      compare === null &&
+      fluidTarget === null &&
+      Object.keys(pending).length === 0 &&
+      Object.keys(unpersistedRef.current).length === 0 &&
+      !Object.values(editsRef.current).some((e) => hasEdits(e)) &&
+      !Object.values(phasesRef.current).some((p) => p !== 'idle' && p !== 'saved'),
+  )
+
   const shiftPeriod = useCallback(
     (dir: -1 | 1) => {
       closeEdit()
@@ -3142,6 +3158,16 @@ export function MealsSheetPage({
           </p>
         ) : null}
       </SectionCard>
+
+      <AutoDayNotice
+        state={autoDay}
+        shown={endIso}
+        onOpenToday={() => {
+          closeEdit()
+          setFluidTarget(null)
+          setEndIso(todayIso())
+        }}
+      />
 
       {flagError ? <ErrorBlock message={flagError} onRetry={forbidden ? undefined : () => void loadFlag()} /> : null}
 
