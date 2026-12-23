@@ -8,6 +8,8 @@ import { todayIso } from './format'
 export const AUTO_DAY_CHECK_MS = 60_000
 /** 最後に触ってからこの時間たつまでは、日を動かさない（夜勤の入力の最中に列がずれないように） */
 export const AUTO_DAY_IDLE_MS = 3 * 60_000
+/** 帯を出すのも、最後に触ってからこの時間たった時だけ（打っている最中に出すと表が下がり、別の行を押すため） */
+export const HELD_IDLE_MS = 4_000
 
 /**
  * 今日へ進めてよいか。進めるのは「開いた時・前に進めた時の今日」を出したままの時だけ
@@ -39,6 +41,8 @@ export interface AutoDayState {
   moved: boolean
   /** 進めた知らせを閉じる */
   dismiss: () => void
+  /** 前の日のまま入れる（帯をしまう。次に日付が変わるまで出さない） */
+  keep: () => void
 }
 
 /** 表示中の日 shown を、日付が変わったら setDay で今日へ進める。isQuiet は「進めて失う・取り違える入力が無いか」 */
@@ -47,6 +51,7 @@ export function useAutoDay(shown: string, setDay: (day: string) => void, isQuiet
   const touchedRef = useRef(Date.now())
   const [heldDay, setHeldDay] = useState<string | null>(null)
   const [movedDay, setMovedDay] = useState<string | null>(null)
+  const keptRef = useRef('')
   const ref = useRef({ shown, setDay, isQuiet })
   ref.current = { shown, setDay, isQuiet }
   // 人が今日へ戻した時は、そこからまた見張る
@@ -55,7 +60,9 @@ export function useAutoDay(shown: string, setDay: (day: string) => void, isQuiet
     const touch = () => {
       touchedRef.current = Date.now()
     }
+    let retry: ReturnType<typeof setTimeout> | undefined
     const check = () => {
+      clearTimeout(retry)
       const cur = ref.current
       const today = todayIso()
       const act = autoDayAction({
@@ -67,7 +74,12 @@ export function useAutoDay(shown: string, setDay: (day: string) => void, isQuiet
         idleMs: Date.now() - touchedRef.current,
       })
       if (act !== 'switch') {
-        setHeldDay(cur.shown === autoDayRef.current && cur.shown < today ? cur.shown : null)
+        const want = cur.shown === autoDayRef.current && cur.shown < today && keptRef.current !== `${cur.shown}|${today}`
+        if (want && Date.now() - touchedRef.current < HELD_IDLE_MS) {
+          retry = setTimeout(check, 1_000) // 手が止まるのを待って出す（出ている帯は消さない）
+          return
+        }
+        setHeldDay(want ? cur.shown : null)
         return
       }
       autoDayRef.current = today
@@ -85,6 +97,7 @@ export function useAutoDay(shown: string, setDay: (day: string) => void, isQuiet
     document.addEventListener('visibilitychange', onVisible)
     return () => {
       clearInterval(timer)
+      clearTimeout(retry)
       window.removeEventListener('pointerdown', touch, true)
       window.removeEventListener('keydown', touch, true)
       window.removeEventListener('online', check)
@@ -95,6 +108,10 @@ export function useAutoDay(shown: string, setDay: (day: string) => void, isQuiet
     held: heldDay !== null && heldDay === shown && shown < todayIso(),
     moved: movedDay !== null && movedDay === shown,
     dismiss: () => setMovedDay(null),
+    keep: () => {
+      keptRef.current = `${shown}|${todayIso()}`
+      setHeldDay(null)
+    },
   }
 }
 

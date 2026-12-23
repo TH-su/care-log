@@ -27,6 +27,11 @@ test('文字を打つ欄に焦点がある間は動かさない（セルの打�
   assert.match(src, /quiet: !isTyping\(\) && cur\.isQuiet\(\)/)
   assert.match(src, /INPUT\|TEXTAREA\|SELECT/)
 })
+test('帯は手が止まってから出し、しまえる（打っている最中に表を下げない）', () => {
+  assert.match(src, /want && Date\.now\(\) - touchedRef\.current < HELD_IDLE_MS\) \{\s*retry = setTimeout\(check, 1_000\)/)
+  assert.match(src, /keptRef\.current !== `\$\{cur\.shown\}\|\$\{today\}`/)
+  assert.match(read('../src/components/AutoDayNotice.tsx'), /onClick=\{state\.keep\}/)
+})
 test('画面が部品を使っている（外すとこの試験が落ちる）', () => {
   for (const p of ['VitalsSheetPage', 'MealsSheetPage', 'OutingFormPage']) {
     assert.match(read(`../src/pages/${p}.tsx`), /\n {2}const autoDay = useAutoDay\(/)

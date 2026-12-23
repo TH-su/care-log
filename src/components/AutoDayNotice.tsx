@@ -30,6 +30,11 @@ export function AutoDayNotice({
       >
         {state.held ? '今日を開く' : '閉じる'}
       </button>
+      {state.held ? (
+        <button type="button" onClick={state.keep} className="ml-2 mt-2 min-h-tap rounded border border-line bg-surface px-4 text-base text-ink">
+          前の日の分を続ける
+        </button>
+      ) : null}
     </div>
   )
 }
