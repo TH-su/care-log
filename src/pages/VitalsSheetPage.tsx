@@ -68,6 +68,7 @@ import {
   peekVitalsSheet,
 } from '../lib/cachedReads'
 import { addDays, fmtDayLabel, normalizeVitalInput, todayIso, toHalfWidth } from '../lib/format'
+import { useAutoDay } from '../lib/autoDay'
 import { recordTimeFor } from '../lib/nextMorning'
 import {
   LS,
@@ -1963,6 +1964,19 @@ export function VitalsSheetPage({
     }
     setLeaveAsk(() => apply)
   }, [])
+
+  // 開いたまま日付をまたいだら、入力・保存が残っていない時だけ今日へ進める（2026-12-23）
+  useAutoDay(
+    anchor,
+    setAnchor,
+    () =>
+      savingRef.current.size === 0 &&
+      pending === 0 &&
+      clearAsk === null &&
+      compare === null &&
+      leaveAsk === null &&
+      !Array.from(recsRef.current.values()).some(holdsInput),
+  )
 
   // ── 期間送り ───────────────────────────────────────────────
 

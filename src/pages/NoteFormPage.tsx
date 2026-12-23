@@ -48,6 +48,7 @@ import {
 } from '../lib/db'
 import { reporterLabel } from '../lib/reporterName'
 import { addDays, fmtDayLabel, fmtTimeHM, todayIso } from '../lib/format'
+import { useRetryWhenOnline } from '../lib/autoDay'
 import { fmtRecordTime, noteIsNextMorning, noteTimeFor } from '../lib/nextMorning'
 import { appendPhrase, NOTE_PHRASE_CATEGORIES, PHRASE_BLANK } from '../lib/notePhrases'
 import { insertDictation } from '../lib/voiceText'
@@ -572,6 +573,8 @@ export function NoteFormPage() {
       alive = false
     }
   }, [reload])
+
+  useRetryWhenOnline(phase === 'error', () => setReload((n) => n + 1))
 
   // ── 下書きの保存（本文が空になったら削除）────────────────
   useEffect(() => {

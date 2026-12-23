@@ -226,6 +226,7 @@ import {
 import type { DraftFile, DraftOrigin, DraftRow } from '../lib/noteDrafts'
 import { getActorId, touchActivity } from '../lib/actor'
 import { addDays, fmtTimeHM, normalizeVitalInput, todayIso, toHalfWidth } from '../lib/format'
+import { useRetryWhenOnline } from '../lib/autoDay'
 import { createBootBlock } from '../lib/bootBlock'
 import type { BootBlock } from '../lib/bootBlock'
 import { noteIsNextMorning, noteTimeFor, recordTimeFor, timeSortKey } from '../lib/nextMorning'
@@ -2617,6 +2618,8 @@ export function DailySheetPage({
     // propStaff も依存に入れない（F47）。App が名簿を取り直して渡し直すたびにここが走ると、出ている
     // 「他の端末で記録が更新されました」の帯まで消してしまう。渡し直された名簿は下の effect で受ける
   }, [reload, propResidents, hasPropStaff])
+
+  useRetryWhenOnline(phase === 'error', () => setReload((n) => n + 1))
 
   // App が取り直した職員名簿（F47）を受ける。中身が同じなら App は渡し直さない（db.ts watchStaffRoster）
   useEffect(() => {
