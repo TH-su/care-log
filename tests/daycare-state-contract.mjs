@@ -412,6 +412,44 @@ export const STATE_CASES = [
     },
     expect: ['ok', '止まる'],
   },
+  {
+    id: 'DS15',
+    name: '〔来ています〕〔〇時のままにする〕の書き換え（同じ時刻と印 false）: 今日の現場・過ぎた日の事務所とも断られず印だけが外れる・反対の側の印と時刻は変わらない',
+    async run(h) {
+      const put = async (id, day) =>
+        h.pg(
+          `insert into public.daycare_attendance (resident_id, day, absent, arrived_at, left_at, arrived_auto, left_auto, client_key)
+           values ($1::bigint, $2::date, false, '09:00', '16:00', true, true, 'auto:dcatt:ds15:' || $1::bigint || ':' || $2::date)`,
+          [id, day],
+        )
+      await put(1, TODAY)
+      await put(2, TODAY)
+      await put(1, YESTERDAY)
+      const keep = (opts, id, day, set) =>
+        h.as(opts, (q) =>
+          q(
+            `update public.daycare_attendance set ${set}, edited_by = 1 where resident_id = $1 and day = $2::date
+             returning to_char(arrived_at, 'HH24:MI') as a, to_char(left_at, 'HH24:MI') as l, arrived_auto as aa, left_auto as la, rev::int as rev`,
+            [id, day],
+          ),
+        )
+      const arrive = `arrived_at = '09:00', arrived_auto = false`
+      const leave = `left_at = '16:00', left_auto = false`
+      const pick = (r) => r.error ?? r.map((x) => [x.a, x.l, x.aa, x.la, x.rev])
+      return [
+        pick(await keep({ appRole: 'field' }, 1, TODAY, arrive)),
+        pick(await keep({ appRole: 'field' }, 2, TODAY, leave)),
+        pick(await keep({ appRole: 'office' }, 1, YESTERDAY, arrive)),
+        pick(await keep({ appRole: 'office' }, 1, YESTERDAY, leave)),
+      ]
+    },
+    expect: [
+      [['09:00', '16:00', false, true, 2]],
+      [['09:00', '16:00', true, false, 2]],
+      [['09:00', '16:00', false, true, 2]],
+      [['09:00', '16:00', false, false, 3]],
+    ],
+  },
 ]
 
 /** 項目の並びをそろえる（jsonb は項目の並びを保たない） */
