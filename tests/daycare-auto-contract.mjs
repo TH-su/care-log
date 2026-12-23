@@ -1245,6 +1245,90 @@ export const AUTO_CASES = [
     expect: { late: 0, exact: 1, human: 1, off: 1 },
   },
   {
+    id: 'AU38',
+    name: '0077: 職員が取り消した 9:30 の到着は、変更が元の時刻に戻った・取り下げられた・読めなくなった・旗を切った後も、9:00 で入れ直さない（反証4回目 中1）',
+    async run(h) {
+      const base = (day) => scheduleFor(day).map((r) => (r.id === 's1' ? { ...r, events: r.events.map((e) => ({ ...e, startTime: '10:00' })) } : r))
+      const go = async (day, next) => {
+        await flagTodo(h, 'true')
+        await putSchedule(h, withDcr(base(day), { s1: [{ d: day, k: 'time', s: '9:30', e: '15:30' }] }))
+        await tick(h, '09:00', day)
+        const n = [(await tick(h, '09:30', day)).arrived]
+        await h.as({}, (q) => q(`update public.daycare_attendance set deleted_at = now(), deleted_by = 1 where day = $1::date and resident_id = 1 returning id`, [day]))
+        await next(day)
+        for (const hm of ['09:45', '09:55']) n.push((await tick(h, hm, day)).arrived)
+        return [n, (await att(h, day)).filter((x) => x[0] === 1).length]
+      }
+      await prepare(h, D, { leave: 'false' })
+      return {
+        back: await go(D, (day) => putSchedule(h, withDcr(base(day), { s1: [{ d: day, k: 'time', s: '10:00', e: '15:30' }] }), 8)),
+        gone: await go('2030-03-13', (day) => putSchedule(h, base(day), 8)),
+        unread: await go('2030-03-20', () => putSchedule(h, [], 8)),
+        off: await go('2030-03-27', () => flagTodo(h, 'false')),
+      }
+    },
+    expect: { back: [[1, 0, 0], 0], gone: [[1, 0, 0], 0], unread: [[1, 0, 0], 0], off: [[1, 0, 0], 0] },
+  },
+  {
+    id: 'AU39',
+    name: '0077: その曜日の予定の時刻が読めない・逆の方の「追加」は、その時刻に入る（デイ利用表と同じ数え方。9:00 に「来た」を入れない・反証4回目 中2）。時間の変更は、予定の時刻が読めなくなっても当てる',
+    async run(h) {
+      await prepare(h, D, { leave: 'false' })
+      await flagTodo(h, 'true')
+      const times = { s1: ['あとで', '15:30'], s2: ['15:30', '9:30'] }
+      const list = scheduleFor(D).map((r) => (times[r.id] ? { ...r, events: r.events.map((e) => ({ ...e, startTime: times[r.id][0], endTime: times[r.id][1] })) } : r))
+      const x = [{ d: D, k: 'extra', s: '10:30', e: '15:00' }]
+      // 5 の方は、時間の変更の後で予定の時刻が読めなくなった（変更は当てたまま）
+      const list5 = list.map((r) => (r.id === 's5' ? { ...r, events: r.events.map((e) => ({ ...e, endTime: '' })) } : r))
+      await putSchedule(h, withDcr(list5, { s1: x, s2: x, s3: x, s5: [{ d: D, k: 'time', s: '10:30', e: '15:00' }] }))
+      const n = []
+      for (const hm of ['09:00', '10:30']) n.push((await tick(h, hm)).arrived)
+      return { n, rows: (await att(h)).map((r) => r.slice(0, 2)) }
+    },
+    // 3 の方は読める予定があるので「追加」は当てない（9:00）
+    expect: { n: [1, 3], rows: [[1, '10:30'], [2, '10:30'], [3, '09:00'], [5, '10:30']] },
+  },
+  {
+    id: 'AU40',
+    name: '0077: 予定の写しの後で、時間の変更のある方の照合が崩れた（同じ利用者No の記録が増えた・氏名を直した・入院の印）時は、9:00 にも変更の時刻にも入れない。ほかの方は入る（反証4回目 中3）',
+    async run(h) {
+      await prepare(h, D, { leave: 'false', bath: 'true' })
+      await flagTodo(h, 'true')
+      const late = (day) => ({ d: day, k: 'time', s: '13:00', e: '16:00' })
+      const go = async (day, twist) => {
+        const list = withDcr(scheduleFor(day), { s1: [late(day)] })
+        await putSchedule(h, list)
+        await openDay(h, day)
+        await putSchedule(h, twist(list), 8)
+        const n = []
+        for (const hm of ['09:00', '13:00']) n.push((await tick(h, hm, day)).arrived)
+        const made = await bathTick(h, day)
+        return [n, made, (await att(h, day)).filter((x) => x[0] === 1).length]
+      }
+      const one = (list, o) => list.map((r) => (r.id === 's1' ? { ...r, ...o } : r))
+      return {
+        twice: await go(D, (l) => [...l, { ...l.find((r) => r.id === 's1'), id: 's1b', events: [], dcrDay: [] }]),
+        name: await go('2030-03-13', (l) => one(l, { name: '見本 違う名' })),
+        hosp: await go('2030-03-20', (l) => one(l, { hospitalized: true })),
+      }
+    },
+    // 12:30 の入浴は、入浴の予定のある 1 の方だけが相手（来るのが 12:30 より後なので入らない）
+    expect: { twice: [[3, 0], 0, 0], name: [[4, 0], 0, 0], hosp: [[4, 0], 0, 0] },
+  },
+  {
+    id: 'AU41',
+    name: '0077: デイの休業日の「訪問介護で入浴」は、12:30 より後への時間の変更がある方にも入れる（0075 と同じ・反証4回目 軽1）',
+    async run(h) {
+      await prepare(h, D, { bath: 'true' })
+      await flagTodo(h, 'true')
+      await h.pg(`update public.app_settings set value = $1 where key = 'daycare_closed_dates'`, [D])
+      await putSchedule(h, withDcr(scheduleFor(D), { s1: [{ d: D, k: 'time', s: '13:30', e: '16:00' }] }))
+      const made = await bathTick(h)
+      return { made, rows: (await baths(h)).map((x) => x.slice(0, 2)) }
+    },
+    expect: { made: 1, rows: [[1, 'visit']] },
+  },
+  {
     id: 'AU12',
     name: '予定の写し（private.daycare_auto_plan）は daycare_plan と同じ行を返す（予定あり・予定なしの日・読めない時）',
     async run(h) {

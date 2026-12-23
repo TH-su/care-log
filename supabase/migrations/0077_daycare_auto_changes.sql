@@ -52,6 +52,7 @@ set search_path = ''
 as $fn$
   with ev as (
     select (e.v ->> 'resident_id')::bigint as rid,
+           pg_catalog.btrim(e.v ->> 'sched_id') as sid,
            coalesce(pg_catalog.btrim(e.v ->> 'sched_id') = any (p_off), false) as off,
            coalesce(e.v ->> 'bathing', '') = 'true' as bath,
            private.daycare_auto_hm(e.v ->> 'end_time') as et
@@ -63,27 +64,36 @@ as $fn$
        and coalesce(e.v ->> 'external', '') <> 'true'
        and coalesce(e.v ->> 'hospitalized', '') <> 'true'
   ),
+  every_chg as (
+    -- 承認済みの追加・時間の変更。ok＝誰の変更か決められて、時刻も読める
+    select case when (c.v ->> 'resident_id') ~ '^[0-9]+$' then (c.v ->> 'resident_id')::bigint end as rid,
+           pg_catalog.btrim(c.v ->> 'sched_id') as sid,
+           c.v ->> 'kind' as kind,
+           coalesce(c.v ->> 'moved', '') = 'true' as moved,
+           private.daycare_auto_hm(c.v ->> 'start_time') as st,
+           private.daycare_auto_hm(c.v ->> 'end_time') as et,
+           coalesce((c.v ->> 'resident_id') ~ '^[0-9]+$'
+             and (c.v ->> 'match') in ('mid', 'name')
+             and coalesce(c.v ->> 'dup', '') <> 'true'
+             and coalesce(c.v ->> 'hospitalized', '') <> 'true'
+             and private.daycare_auto_hm(c.v ->> 'start_time') is not null, false) as ok
+      from pg_catalog.jsonb_array_elements(case when pg_catalog.jsonb_typeof(p_chg) = 'array' then p_chg else '[]'::jsonb end) c(v)
+     where (c.v ->> 'kind') in ('extra', 'time')
+  ),
+  -- dup の方は除いてあるので、1人に1件
+  chg as (
+    select e.rid, e.kind, e.moved, e.st, e.et from every_chg e where e.ok
+  ),
   per as (
     -- 1人1件の予定の方だけ（同じ方に予定が2件以上ある日は、データの誤りとして自動にしない＝代表者の回答 A2）
     select ev.rid, pg_catalog.bool_or(ev.off) as off, pg_catalog.bool_or(ev.bath) as bath, pg_catalog.min(ev.et) as et
       from ev
+     where not exists (
+             -- 予定の写しを作った後で、変更のある方の照合が崩れた（氏名・利用者No を直した・同じ番号の記録が増えた）・入院の印が付いた時は、
+             -- 来る時刻を決められないので自動にしない（変更を忘れてふだんの 9:00 に「来た」を入れない。画面では「未到着」のまま職員が入れる）
+             select 1 from every_chg x where not x.ok and (x.sid = ev.sid or x.rid = ev.rid))
      group by ev.rid
     having pg_catalog.count(*) = 1
-  ),
-  chg as (
-    -- 承認済みの追加・時間の変更（dup の方は除くので、1人に1件）
-    select (c.v ->> 'resident_id')::bigint as rid,
-           c.v ->> 'kind' as kind,
-           coalesce(c.v ->> 'moved', '') = 'true' as moved,
-           private.daycare_auto_hm(c.v ->> 'start_time') as st,
-           private.daycare_auto_hm(c.v ->> 'end_time') as et
-      from pg_catalog.jsonb_array_elements(case when pg_catalog.jsonb_typeof(p_chg) = 'array' then p_chg else '[]'::jsonb end) c(v)
-     where (c.v ->> 'resident_id') ~ '^[0-9]+$'
-       and (c.v ->> 'kind') in ('extra', 'time')
-       and (c.v ->> 'match') in ('mid', 'name')
-       and coalesce(c.v ->> 'dup', '') <> 'true'
-       and coalesce(c.v ->> 'hospitalized', '') <> 'true'
-       and private.daycare_auto_hm(c.v ->> 'start_time') is not null
   )
   select p.rid, p.off, p.bath,
          case when c.moved then c.st else p_arrive end,
@@ -314,6 +324,15 @@ begin
            v_own
       from tgt p
      where not p.off
+       -- 職員が取り消した自動の到着より前（か同じ）の時刻では、入れ直さない（9:30 の到着を取り消した後で、変更が取り下げられた・
+       -- 読めなくなった・旗が切られて 9:00 に戻った時も。取り消した時刻より後に変わった方には、その時刻に入る）
+       and not exists (
+             select 1 from public.daycare_attendance c
+              where c.resident_id = p.rid
+                and c.day = v_day
+                and c.deleted_at is not null
+                and c.arrived_auto
+                and c.arrived_at >= p.at_time)
     on conflict do nothing
     returning resident_id
   ),
@@ -472,7 +491,8 @@ begin
        and private.daycare_day_absent(r.v, p_on)
   ),
   late as (
-    -- 承認済みの時間の変更で、この仕事の 12:30 より後に来る方（0077・旗 daycare_day_todo_enabled が入っている時だけ）
+    -- 承認済みの時間の変更で、この仕事の 12:30 より後に来る方（0077・旗 daycare_day_todo_enabled が入っている時だけ）。
+    -- デイの休業日の訪問の入浴は、デイに来る時刻と関係が無いので除かない
     select distinct nullif(pg_catalog.btrim(r.v ->> 'masterId'), '') as source_id
       from src s
      cross join lateral pg_catalog.jsonb_array_elements(
@@ -480,6 +500,7 @@ begin
                   then s.data -> 'residents' else '[]'::jsonb end) r(v)
      cross join lateral (select private.daycare_day_change(r.v, p_on) as chg) c
      where v_todo
+       and v_result <> 'visit'
        and coalesce(r.v ->> 'movedOut', '') <> 'true'
        and coalesce(r.v ->> 'preAdmitted', '') <> 'true'
        and coalesce(r.v ->> 'external', '') <> 'true'

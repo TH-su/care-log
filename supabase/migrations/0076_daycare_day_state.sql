@@ -237,7 +237,9 @@ as $fn$
                        where s.tenant_id = p_tenant and s.key = 'auto_daycare_arrive_time'), time '09:00') as at
    ) ar
    cross join lateral (
+     -- fit＝時刻が読めて開始＜終了の予定の数（デイ利用表の baseOf・申し出の受け口が「予定がある」とみなす物）
      select pg_catalog.count(*)::integer as n,
+            pg_catalog.count(*) filter (where private.daycare_hm(e.v ->> 'startTime') < private.daycare_hm(e.v ->> 'endTime')) as fit,
             pg_catalog.min(private.daycare_hm(e.v ->> 'startTime')) as st,
             pg_catalog.max(private.daycare_hm(e.v ->> 'endTime')) as en
        from pg_catalog.jsonb_array_elements(
@@ -249,7 +251,9 @@ as $fn$
             = (extract(isodow from p_day)::int - 1)
    ) b
    where c.chg is not null
-     and case when c.chg ->> 'k' = 'extra' then b.n = 0 else b.n > 0 end
+     -- 「追加」は、時刻の読めない予定しか無い方にも当てる（デイ利用表と同じ。当てないと、承認した追加が落ちて 9:00 の到着になる）。
+     -- 休み・時間の変更は、予定の時刻が後から読めなくなっても当てる（当てないと 9:00 の到着になる）
+     and case when c.chg ->> 'k' = 'extra' then b.fit = 0 else b.n > 0 end
    order by p.sched_id
 $fn$;
 
