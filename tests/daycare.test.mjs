@@ -1109,6 +1109,52 @@ if (DC === null) {
       assert.equal(DB.listStoppedOps().filter((o) => o.table === 'daycare_attendance').length, 1)
       await reset()
     })
+    it('0075: 圏外で押した〔来所〕〔休み〕・入浴が、定時の処理が入れた承認済みの休みとぶつかったら、人の記録で上書きする（人が触った行・手の休みには負けて止まる）', async () => {
+      const rest = (o = {}) => ({ id: 60, resident_id: 1, day: T, arrived_at: null, left_at: null, absent: true, absent_reason: 'later', note: null, recorded_by: null, rev: 1, arrived_auto: false, left_auto: false, deleted_at: null, client_key: `auto:dcabs:${T}:1`, ...o })
+      const noBath = (o = {}) => ({ id: 61, resident_id: 1, bath_on: T, result: 'cancel', cancel_reason: 'absent', note: null, recorded_by: null, rev: 1, auto: false, deleted_at: null, client_key: `auto:bathabs:${T}:1`, ...o })
+      const run = async (press, rows) => {
+        let off = true
+        const s = fakeServer({ offline: () => off })
+        DB.__testHooks.setClient(s.client)
+        await press()
+        for (const [t, r] of rows) s.db[t].push(r)
+        off = false
+        await DB.flushQueue(true)
+        const out = { att: s.db.daycare_attendance.map((a) => [a.absent, a.absent_reason, a.arrived_at, a.recorded_by]), bath: s.db.bath_records.map((b) => [b.result, b.cancel_reason, b.auto, b.recorded_by]), left: DB.queuePending(), stopped: DB.listStoppedOps().length }
+        await reset()
+        return out
+      }
+      const arrive = () => DB.insertDaycareAttendance({ resident_id: 1, day: T, arrived_at: '08:50', left_at: null, absent: false, absent_reason: null, note: null, recorded_by: 2 })
+      const absent = () => DB.insertDaycareAttendance({ resident_id: 1, day: T, arrived_at: null, left_at: null, absent: true, absent_reason: 'later', note: null, recorded_by: 2 })
+      const both = [['daycare_attendance', rest()], ['bath_records', noBath()]]
+      // 来た方: 来所と手の全身浴が、休みと入浴の中止を上書きする
+      assert.deepEqual(
+        await run(async () => {
+          assert.equal(await arrive(), 'queued')
+          assert.equal(await DB.insertBath({ resident_id: 1, bath_on: T, result: 'full', cancel_reason: null, note: null, recorded_by: 2 }), 'queued')
+        }, both),
+        { att: [[false, null, '08:50', 2]], bath: [['full', null, false, 2]], left: 0, stopped: 0 },
+      )
+      // 来所だけ: 入浴の中止はそのまま（入浴した事にしない）
+      assert.deepEqual(await run(arrive, [['daycare_attendance', rest()], ['bath_records', noBath()]]), { att: [[false, null, '08:50', 2]], bath: [['cancel', 'absent', false, null]], left: 0, stopped: 0 })
+      // 休み: 記入者のある休みになる
+      assert.deepEqual(await run(absent, [['daycare_attendance', rest()]]), { att: [[true, 'later', null, 2]], bath: [], left: 0, stopped: 0 })
+      // 人が理由を選んだ（rev が進んだ）休み・手の休み（冪等キーが端末の物）は上書きせずに止まる
+      for (const r of [rest({ absent_reason: 'wish', rev: 2 }), rest({ recorded_by: 3, client_key: 'c-hand' }), rest({ client_key: 'c-hand-noname' })]) {
+        const got = await run(arrive, [['daycare_attendance', r]])
+        assert.deepEqual([got.att[0][0], got.left, got.stopped], [true, 1, 1])
+      }
+      const kept = await run(() => DB.insertBath({ resident_id: 1, bath_on: T, result: 'full', cancel_reason: null, note: null, recorded_by: 2 }), [['bath_records', noBath({ cancel_reason: 'condition', rev: 2 })]])
+      assert.deepEqual([kept.bath[0][0], kept.stopped], ['cancel', 1])
+    })
+    it('0075: 端末が見分ける冪等キーは、移行が書くキーと同じ形', () => {
+      const sql = readFileSync(new URL('../supabase/migrations/0075_daycare_approved_absence.sql', import.meta.url), 'utf8')
+      const ts = readFileSync(new URL('../src/lib/db.ts', import.meta.url), 'utf8')
+      for (const k of ['auto:dcabs:', 'auto:bathabs:']) {
+        assert.ok(sql.includes(`'${k}' || pg_catalog.to_char(v_day, 'YYYY-MM-DD') || ':' || `), k)
+        assert.ok(ts.includes('`' + k + '${day}:${residentId}`'), k)
+      }
+    })
     it('反証 中2: 圏外で押した〔帰宅〕の書き換えが、自動の帰宅で版が1つ進んだ行に届かない時は、いまの版に乗せ替えて送る（人が変えていれば止まる）', async () => {
       let off = false
       const s = fakeServer({ offline: () => off })

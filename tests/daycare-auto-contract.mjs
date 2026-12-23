@@ -1,5 +1,6 @@
 // 移行 0047（デイ 今日の画面の改善 1回目: 自動の到着・帰宅・休みの理由「後で」）と 0048（その反証1回の直し: 取り戻しは60分まで・
 // 自動にしない方の判定を到着・帰宅で同じに・入院は今の週間計画でも見る）・0049（確認の反証 軽1: 自動の帰宅で edited_by を空に）の契約。素の Postgres で tests/daycare-auto-pg.mjs が流す。
+// 0075（デイ利用表で承認済みの休みの方に、来所と入浴を自動で入れない）の契約は AU17〜AU28。
 // 決定文書（【AI取締役】の 20261023_今日の画面の改善_決定_v1.md）の 3「1回目」と 4「守ること」を、DB の層で確かめる。
 //
 // ・定時の処理は時刻を引数で受ける本体（private.daycare_auto_attendance_at）を、時刻をずらして呼ぶ（cron は動かさない）。
@@ -87,6 +88,42 @@ async function prepare(h, day = D, opts = {}) {
     [day],
   )
   await flags(h, opts.auto ?? 'true', opts.daycare ?? 'true', opts.leave ?? 'true')
+  if (opts.bath !== undefined) await flagBath(h, opts.bath)
+}
+
+/** 入浴の入力の旗（0075: 休みの方の入浴の「中止（休み）」と 12:30 の自動の入浴が見る） */
+async function flagBath(h, v) {
+  await h.pg(
+    `insert into public.app_settings (key, value) values ('input_enabled_bath', $1)
+     on conflict (tenant_id, key) do update set value = excluded.value`,
+    [v],
+  )
+}
+
+/** 週間計画の記録に「当日の変更」（dcrDay・デイ利用表の承認が書く）を足す。map は { 記録の番号: dcrDay の値 } */
+function withDcr(residents, map) {
+  return residents.map((r) => (r.id in map ? { ...r, dcrDay: map[r.id] } : r))
+}
+
+/** 職員の開所の形で、その日の予定の写しを作る */
+async function openDay(h, day = D) {
+  const all = await h.pg(`select coalesce(jsonb_agg(to_jsonb(p)), '[]'::jsonb) as j from private.daycare_auto_plan($1::date, $2::uuid) p`, [day, TENANT])
+  await h.pg(`insert into public.daycare_days (day, plan_source, plan_rows, opened_by) values ($1::date, 'kv', $2::jsonb, 1)`, [day, JSON.stringify(all[0].j)])
+}
+
+/** 12:30 の自動の入浴の本体を、その日で呼ぶ（入れた件数） */
+async function bathTick(h, day = D) {
+  return (await h.pg(`select private.care_auto_bath_on($1::date) as n`, [day]))[0].n
+}
+
+/** その日の入浴（生きている行・利用者の順）を [利用者, 区分, 中止の理由, 自動の印, 記録者] にする */
+async function baths(h, day = D) {
+  const rows = await h.pg(
+    `select resident_id::int as r, result, cancel_reason as why, auto, recorded_by::int as by
+       from public.bath_records where bath_on = $1::date and deleted_at is null order by resident_id`,
+    [day],
+  )
+  return rows.map((x) => [x.r, x.result, x.why, x.auto, x.by])
 }
 
 /** 旗（0073: 自動の帰宅は auto_enabled_daycare_leave。試験は既定で入れて帰宅の決まりも確かめる。切の時は AU16） */
@@ -515,6 +552,461 @@ export const AUTO_CASES = [
         [5, '09:00', null],
       ],
     },
+  },
+  // ── 0075: デイ利用表で承認済みの休み（週間計画の dcrDay）の方（本人指示 2026-12-23） ──
+  {
+    id: 'AU17',
+    name: '0075: 9:00 の前に承認した休み（写しはまだ無い）→ 到着を入れず、休み（理由は後で）の行を1つ入れる。入浴の予定がある方は入浴も「中止（休み）」にする（手の〔休み〕と同じ形）。別の日の休み・形の崩れた記録は効かない',
+    async run(h) {
+      await prepare(h, D, { bath: 'true' })
+      await putSchedule(
+        h,
+        withDcr(scheduleFor(D), {
+          s1: [{ d: D, k: 'absent', rq: 'q1' }],
+          s2: [{ d: '2030-03-13', k: 'absent', rq: 'q2' }],
+          s3: [{ d: D, k: 'absent', rq: 'q3' }], // 氏名で照合した方（利用者No が無い）
+          s5: 'こわれた値',
+        }),
+      )
+      const early = await tick(h, '08:59')
+      const rowsEarly = (await att(h)).length
+      const t0900 = await tick(h, '09:00')
+      const t0905 = await tick(h, '09:05')
+      const t1531 = await tick(h, '15:31')
+      const made = await bathTick(h)
+      const off = await h.pg(
+        `select resident_id::int as r, note, recorded_by, edited_by, client_key
+           from public.daycare_attendance where day = $1::date and absent and deleted_at is null order by 1`,
+        [D],
+      )
+      return { early: early.skipped, rowsEarly, t0900, t0905: t0905.arrived, t1531: t1531.left, made, rows: await att(h), off, bath: await baths(h) }
+    },
+    expect: {
+      early: 'early',
+      rowsEarly: 0,
+      t0900: { day: D, arrived: 2, left: 0, snapshot: true, skipped: null },
+      t0905: 0,
+      // 帰宅は 5（15:30）だけ。休みの 1（15:30）には入れない
+      t1531: 1,
+      // 12:30 の全身浴は、休みの 1 に入れない（ほかに入浴の予定の方は居ない）
+      made: 0,
+      rows: [
+        [1, null, null, false, false, true, 'later'],
+        [2, '09:00', null, true, false, false, null],
+        [3, null, null, false, false, true, 'later'],
+        [5, '09:00', '15:30', true, true, false, null],
+      ],
+      off: [
+        { r: 1, note: null, recorded_by: null, edited_by: null, client_key: `auto:dcabs:${D}:1` },
+        { r: 3, note: null, recorded_by: null, edited_by: null, client_key: `auto:dcabs:${D}:3` },
+      ],
+      bath: [[1, 'cancel', 'absent', false, null]],
+    },
+  },
+  {
+    id: 'AU18',
+    name: '0075: 職員の開所（写し）の後・9:00 の前に承認した休み → 写しは変えずに、9:00 に休みを入れる。全員が休みの日も同じ',
+    async run(h) {
+      await prepare(h, D, { bath: 'true' })
+      await openDay(h)
+      const snap = async () => (await h.pg(`select md5(plan_rows::text) as m, rev from public.daycare_days where day = $1::date`, [D]))[0]
+      const before = await snap()
+      await putSchedule(h, withDcr(scheduleFor(D), { s1: [{ d: D, k: 'absent', rq: 'q1' }] }), 8)
+      const one = await tick(h, '09:00')
+      const rowsOne = await att(h)
+      const after = await snap()
+      // 全員が休みの日（別の日・写しなし）
+      const D2 = '2030-03-13'
+      const all = Object.fromEntries(['s1', 's2', 's3', 's5', 's8'].map((s) => [s, [{ d: D2, k: 'absent' }]]))
+      await putSchedule(h, withDcr(scheduleFor(D2), all), 9)
+      const none = await tick(h, '09:00', D2)
+      return { one, rowsOne, same: before.m === after.m && before.rev === after.rev, none, rowsNone: (await att(h, D2)).map((x) => [x[0], x[5]]) }
+    },
+    expect: {
+      one: { day: D, arrived: 3, left: 0, snapshot: false, skipped: null },
+      rowsOne: [
+        [1, null, null, false, false, true, 'later'],
+        [2, '09:00', null, true, false, false, null],
+        [3, '09:00', null, true, false, false, null],
+        [5, '09:00', null, true, false, false, null],
+      ],
+      same: true,
+      none: { day: '2030-03-13', arrived: 0, left: 0, snapshot: true, skipped: null },
+      rowsNone: [
+        [1, true],
+        [2, true],
+        [3, true],
+        [5, true],
+        [8, true],
+      ],
+    },
+  },
+  {
+    id: 'AU19',
+    name: '0075: 9:00 の後に承認した休み → 入った到着は動かさない（職員が〔休み〕を押す）。自動の到着のままの方には帰宅も全身浴も入れない。人が到着を入れた方は来ている方として今までどおり',
+    async run(h) {
+      await prepare(h, D, { bath: 'true' })
+      const base = scheduleFor(D).map((r) => (r.id === 's5' ? { ...r, events: r.events.map((e) => ({ ...e, bathing: true })) } : r))
+      await putSchedule(h, base)
+      const t0900 = await tick(h, '09:00')
+      // 5 の方は人が到着の時刻を直した（自動の印が外れる＝来ている）
+      await h.as({}, (q) => q(`update public.daycare_attendance set arrived_at = '09:20', edited_by = 1 where day = $1::date and resident_id = 5 returning id`, [D]))
+      await putSchedule(h, withDcr(base, { s1: [{ d: D, k: 'absent' }], s5: [{ d: D, k: 'absent' }] }), 8)
+      const t0905 = await tick(h, '09:05')
+      const made = await bathTick(h)
+      const t1531 = await tick(h, '15:31')
+      return {
+        t0900: t0900.arrived,
+        t0905: t0905.arrived,
+        made,
+        t1531: t1531.left,
+        rows: (await att(h)).filter((x) => x[0] === 1 || x[0] === 5),
+        bath: await baths(h),
+      }
+    },
+    expect: {
+      t0900: 4,
+      t0905: 0,
+      made: 1,
+      t1531: 1,
+      rows: [
+        [1, '09:00', null, true, false, false, null],
+        [5, '09:20', '15:30', false, true, false, null],
+      ],
+      bath: [[5, 'full', null, true, null]],
+    },
+  },
+  {
+    id: 'AU20',
+    name: '0075: 職員が休みを取り消した後は、休みも到着も入れ直さない（人の操作が勝つ）。来た方は到着を入れられる',
+    async run(h) {
+      await prepare(h, D, { bath: 'true' })
+      await putSchedule(h, withDcr(scheduleFor(D), { s1: [{ d: D, k: 'absent' }], s2: [{ d: D, k: 'absent' }] }))
+      await tick(h, '09:00')
+      const rest = (await att(h)).filter((x) => x[0] <= 2).map((x) => [x[0], x[5]])
+      const del = code(await h.as({}, (q) => q(`update public.daycare_attendance set deleted_at = now(), deleted_by = 1 where day = $1::date and resident_id = 1 returning id`, [D])))
+      const came = code(
+        await h.as({}, (q) =>
+          q(`update public.daycare_attendance set absent = false, absent_reason = null, arrived_at = '09:10', edited_by = 1 where day = $1::date and resident_id = 2 returning id`, [D]),
+        ),
+      )
+      const again = await tick(h, '09:15')
+      const live1 = (await att(h)).filter((x) => x[0] === 1).length
+      // 取り消した後に、職員が到着を新しく入れる
+      const press = code(
+        await h.as({}, (q) => q(`insert into public.daycare_attendance (resident_id, day, arrived_at, recorded_by, client_key) values (1, $1::date, '09:20', 1, 'c-au20-1') returning id`, [D])),
+      )
+      await tick(h, '09:25')
+      const n = (await h.pg(`select count(*)::int as n from public.daycare_attendance where day = $1::date and resident_id = 1`, [D]))[0].n
+      return { rest, del, came, again: again.arrived, live1, press, rows: (await att(h)).filter((x) => x[0] <= 2), n }
+    },
+    expect: {
+      rest: [
+        [1, true],
+        [2, true],
+      ],
+      del: 'ok',
+      came: 'ok',
+      again: 0,
+      live1: 0,
+      press: 'ok',
+      rows: [
+        [1, '09:20', null, false, false, false, null],
+        [2, '09:10', null, false, false, false, null],
+      ],
+      n: 2,
+    },
+  },
+  {
+    id: 'AU21',
+    name: '0075: 人が先に入れた行（到着・別の理由の休み）は動かさない。入浴の記録がもうある方には「中止（休み）」を足さない。時間の変更に替わった方は今までどおり到着を入れる',
+    async run(h) {
+      await prepare(h, D, { bath: 'true' })
+      const base = scheduleFor(D)
+        .filter((r) => ['s1', 's2', 's5', 's8'].includes(r.id))
+        .map((r) => ({ ...r, events: r.events.map((e) => ({ ...e, bathing: true })) }))
+      await putSchedule(
+        h,
+        withDcr(base, {
+          s1: [{ d: D, k: 'absent' }],
+          s2: [{ d: D, k: 'absent' }],
+          s5: [{ d: D, k: 'time', s: '13:00', e: '15:30' }],
+          s8: [{ d: D, k: 'absent' }],
+        }),
+      )
+      await h.pg(`delete from public.outings where resident_id = 8`)
+      const by = (sql) => h.as({}, (q) => q(sql, [D]))
+      const put = []
+      put.push(code(await by(`insert into public.daycare_attendance (resident_id, day, arrived_at, recorded_by, client_key) values (1, $1::date, '08:50', 1, 'c-au21-1') returning id`)))
+      put.push(code(await by(`insert into public.daycare_attendance (resident_id, day, absent, absent_reason, recorded_by, client_key) values (2, $1::date, true, 'wish', 1, 'c-au21-2') returning id`)))
+      put.push(code(await by(`insert into public.bath_records (resident_id, bath_on, result, cancel_reason, recorded_by, client_key) values (8, $1::date, 'cancel', 'condition', 1, 'c-au21-8') returning id`)))
+      const t = await tick(h, '09:00')
+      const made = await bathTick(h)
+      return { put, arrived: t.arrived, made, rows: await att(h), bath: await baths(h) }
+    },
+    expect: {
+      put: ['ok', 'ok', 'ok'],
+      arrived: 1,
+      // 12:30: 来ている 1・時間の変更の 5 に全身浴。人が休みにした 2（入浴の行は人の操作が作る）・記録のある 8 には入れない
+      made: 2,
+      rows: [
+        [1, '08:50', null, false, false, false, null],
+        [2, null, null, false, false, true, 'wish'],
+        [5, '09:00', null, true, false, false, null],
+        [8, null, null, false, false, true, 'later'],
+      ],
+      bath: [
+        [1, 'full', null, true, null],
+        [5, 'full', null, true, null],
+        [8, 'cancel', 'condition', false, 1],
+      ],
+    },
+  },
+  {
+    id: 'AU22',
+    name: '0075: その日が休みかの読み方（デイ利用表の changeOf と同じ＝同じ日の最初の正しい1件・形の崩れた値は休みにしない・例外を出さない）・アプリから呼べない',
+    async run(h) {
+      const A = { d: D, k: 'absent' }
+      const out = {}
+      for (const [k, v] of [
+        ['absent', [A]],
+        ['none', []],
+        ['otherDay', [{ d: '2030-03-07', k: 'absent' }]],
+        ['extra', [{ d: D, k: 'extra', s: '9:30', e: '15:30', b: true }]],
+        ['timeFirst', [{ d: D, k: 'time', s: '10:00', e: '15:30' }, A]],
+        ['badTimeFirst', [{ d: D, k: 'time', s: '15:30', e: '10:00' }, A]],
+        ['noTimeFirst', [{ d: D, k: 'extra' }, A]],
+        ['time25', [{ d: D, k: 'time', s: '25:00', e: '26:00' }, A]],
+        ['unknownFirst', [{ d: D, k: 'zzz' }, null, 3, 'x', [], A]],
+        ['string', 'absent'],
+        ['object', { d: D, k: 'absent' }],
+        ['number', 5],
+        ['nullValue', null],
+      ]) {
+        out[k] = (await h.pg(`select private.daycare_day_absent($1::jsonb, $2::date) as v`, [JSON.stringify({ id: 's1', dcrDay: v }), D]))[0].v
+      }
+      out.noKey = (await h.pg(`select private.daycare_day_absent('{"id":"s1"}'::jsonb, $1::date) as v`, [D]))[0].v
+      out.scalar = (await h.pg(`select private.daycare_day_absent('"x"'::jsonb, $1::date) as v`, [D]))[0].v
+      out.sqlNull = (await h.pg(`select private.daycare_day_absent(null, $1::date) as v`, [D]))[0].v
+      out.dayNull = (await h.pg(`select private.daycare_day_absent($1::jsonb, null) as v`, [JSON.stringify({ dcrDay: [A] })]))[0].v
+      out.call = code(await h.as({}, (q) => q(`select private.daycare_day_absent('{}'::jsonb, '${D}'::date)`)))
+      return out
+    },
+    expect: {
+      absent: true,
+      none: false,
+      otherDay: false,
+      extra: false,
+      timeFirst: false,
+      badTimeFirst: true,
+      noTimeFirst: true,
+      time25: true,
+      unknownFirst: true,
+      string: false,
+      object: false,
+      number: false,
+      nullValue: false,
+      noKey: false,
+      scalar: false,
+      sqlNull: false,
+      dayNull: false,
+      call: '42501',
+    },
+  },
+  {
+    id: 'AU23',
+    name: '0075: 休みの行を入れないのは到着と同じ方（予定2件・照合できない・入院・外泊・在籍でない・外部・同じ利用者No が2つ）。記録の番号が無い・2人で同じ時は、休みと決めない',
+    async run(h) {
+      await prepare(h, D, { bath: 'true' })
+      const ids = ['s4', 's6', 's7', 's8', 's9', 's10', 's11', 's12a', 's12b']
+      const off = [{ d: D, k: 'absent' }]
+      // 1 の方は記録の番号が無い・2 と 3 の方は同じ番号（データの誤り）
+      const broken = withDcr(scheduleFor(D), Object.fromEntries(ids.map((s) => [s, off]))).map((r) => {
+        if (r.id === 's1') return { ...r, id: '', dcrDay: off }
+        if (r.id === 's2') return { ...r, dcrDay: off }
+        if (r.id === 's3') return { ...r, id: 's2' }
+        return r
+      })
+      await putSchedule(h, broken)
+      const t = await tick(h, '09:00')
+      const bath = await baths(h)
+      // 12:30 は利用者No で引くので、番号の無い記録（1 の方・入浴の予定あり）の休みも見分けて入れない
+      const made = await bathTick(h)
+      return { t, rows: (await att(h)).map((x) => [x[0], x[5]]), bath, made }
+    },
+    expect: {
+      t: { day: D, arrived: 4, left: 0, snapshot: true, skipped: null },
+      rows: [
+        [1, false],
+        [2, false],
+        [3, false],
+        [5, false],
+      ],
+      bath: [],
+      made: 0,
+    },
+  },
+  {
+    id: 'AU24',
+    name: '0075: 入浴の入力が封鎖の間は、休みの行だけ入れて入浴は書かない。入浴の書き込みで誤りが起きても、到着と休みは入る。自動の旗が切の間は休みも入れない',
+    async run(h) {
+      await prepare(h, D, { bath: 'false', auto: 'false' })
+      await putSchedule(h, withDcr(scheduleFor(D), { s1: [{ d: D, k: 'absent' }] }))
+      const off = await tick(h, '09:00')
+      const rowsOff = (await att(h)).length
+      await flags(h, 'true', 'true')
+      const t = await tick(h, '09:00')
+      const rows = (await att(h)).map((x) => [x[0], x[5]])
+      const bathBlocked = await baths(h)
+      // 入浴の表の書き込みが誤りになる形（別の日）
+      const D2 = '2030-03-13'
+      await flagBath(h, 'true')
+      await putSchedule(h, withDcr(scheduleFor(D2), { s1: [{ d: D2, k: 'absent' }] }), 8)
+      await h.pg(`create function pg_temp.fail_bath() returns trigger language plpgsql as 'begin raise exception ''test_fail_bath''; end'`)
+      await h.pg(`create trigger zz_fail_bath before insert on public.bath_records for each row execute function pg_temp.fail_bath()`)
+      const t2 = await tick(h, '09:00', D2)
+      return { off: off.skipped, rowsOff, t: t.arrived, rows, bathBlocked, t2: t2.arrived, rows2: (await att(h, D2)).map((x) => [x[0], x[5]]), bath2: await baths(h, D2) }
+    },
+    expect: {
+      off: 'flag',
+      rowsOff: 0,
+      t: 3,
+      rows: [
+        [1, true],
+        [2, false],
+        [3, false],
+        [5, false],
+      ],
+      bathBlocked: [],
+      t2: 4,
+      rows2: [
+        [1, true],
+        [2, false],
+        [3, false],
+        [5, false],
+        [8, false],
+      ],
+      bath2: [],
+    },
+  },
+  {
+    id: 'AU25',
+    name: '0075: 12:30 の入浴は、出欠が休みの方・承認済みの休みの方に入れない（自動の到着が切の施設でも・休業日の訪問の入浴でも）。取り消した休みは数えない。ほかの方は今までどおり',
+    async run(h) {
+      await prepare(h, D, { auto: 'false', bath: 'true' })
+      const base = scheduleFor(D)
+        .filter((r) => ['s1', 's2', 's4', 's5', 's8'].includes(r.id))
+        .map((r) => ({ ...r, events: r.events.map((e) => ({ ...e, bathing: true })) }))
+      await putSchedule(h, withDcr(base, { s1: [{ d: D, k: 'absent' }], s4: [{ d: '2030-03-07', k: 'absent' }] }))
+      // 2 は人が休みにした（入浴の行は通信の失敗などで無い）・5 は取り消した休み
+      await h.pg(`insert into public.daycare_attendance (resident_id, day, absent, absent_reason, client_key) values (2, $1::date, true, 'condition', 'c-au25-2')`, [D])
+      await h.pg(`insert into public.daycare_attendance (resident_id, day, absent, absent_reason, client_key, deleted_at) values (5, $1::date, true, 'condition', 'c-au25-5', now())`, [D])
+      const made = await bathTick(h)
+      const bath = await baths(h)
+      // 休業日（別の日）: 訪問の入浴も、休みの方には入れない
+      const D2 = '2030-03-13'
+      await h.pg(`update public.app_settings set value = $1 where key = 'daycare_closed_dates'`, [D2])
+      await putSchedule(h, withDcr(base, { s1: [{ d: D2, k: 'absent' }] }), 8)
+      const made2 = await bathTick(h, D2)
+      return { made, bath: bath.map((x) => x.slice(0, 2)), made2, bath2: (await baths(h, D2)).map((x) => x.slice(0, 2)) }
+    },
+    expect: {
+      made: 3,
+      bath: [
+        [4, 'full'],
+        [5, 'full'],
+        [8, 'full'],
+      ],
+      made2: 4,
+      bath2: [
+        [2, 'visit'],
+        [4, 'visit'],
+        [5, 'visit'],
+        [8, 'visit'],
+      ],
+    },
+  },
+  {
+    id: 'AU26',
+    name: '0075: 9:00 の前に職員が〔休み〕→〔元に戻す〕をした承認済みの休みの方（人が到着を取り消した方も）には、休みも到着も入れない＝職員が選ぶ。承認の無い方は今までどおり到着を入れる',
+    async run(h) {
+      await prepare(h, D, { bath: 'true' })
+      await putSchedule(h, withDcr(scheduleFor(D), { s1: [{ d: D, k: 'absent' }], s2: [{ d: D, k: 'absent' }] }))
+      const by = async (sql) => code(await h.as({}, (q) => q(sql, [D])))
+      const put = [
+        // 1 の方: 画面の〔休み〕（出欠と入浴の2行）→〔元に戻す〕（出欠は取り消し・入浴は人の記録の全身浴）
+        await by(`insert into public.daycare_attendance (resident_id, day, absent, absent_reason, recorded_by, client_key) values (1, $1::date, true, 'later', 1, 'c-au26-1') returning id`),
+        await by(`insert into public.bath_records (resident_id, bath_on, result, cancel_reason, recorded_by, client_key) values (1, $1::date, 'cancel', 'absent', 1, 'c-au26-b1') returning id`),
+        await by(`update public.daycare_attendance set deleted_at = now(), deleted_by = 1 where day = $1::date and resident_id = 1 returning id`),
+        await by(`update public.bath_records set result = 'full', cancel_reason = null where bath_on = $1::date and resident_id = 1 returning id`),
+        // 2 の方: 到着を押して取り消した／5 の方（承認の休みは無い）: 休みを押して取り消した
+        await by(`insert into public.daycare_attendance (resident_id, day, arrived_at, recorded_by, client_key) values (2, $1::date, '08:50', 1, 'c-au26-2') returning id`),
+        await by(`update public.daycare_attendance set deleted_at = now(), deleted_by = 1 where day = $1::date and resident_id = 2 returning id`),
+        await by(`insert into public.daycare_attendance (resident_id, day, absent, absent_reason, recorded_by, client_key) values (5, $1::date, true, 'later', 1, 'c-au26-5') returning id`),
+        await by(`update public.daycare_attendance set deleted_at = now(), deleted_by = 1 where day = $1::date and resident_id = 5 returning id`),
+      ]
+      const t = await tick(h, '09:00')
+      await tick(h, '09:05')
+      const made = await bathTick(h)
+      return { put: put.filter((x) => x !== 'ok'), arrived: t.arrived, made, rows: (await att(h)).map((x) => [x[0], x[1], x[5]]), bath: await baths(h) }
+    },
+    expect: {
+      put: [],
+      arrived: 2,
+      made: 0,
+      rows: [
+        [3, '09:00', false],
+        [5, '09:00', false],
+      ],
+      bath: [[1, 'full', null, false, 1]],
+    },
+  },
+  {
+    id: 'AU27',
+    name: '0075: 9:00 に休みを入れた後で「時間の変更」に替わっても、休みと入浴の中止は動かさない（職員が直す）。職員が来所に直しても、入浴は自動で「入浴した」に戻さない',
+    async run(h) {
+      await prepare(h, D, { bath: 'true' })
+      await putSchedule(h, withDcr(scheduleFor(D), { s1: [{ d: D, k: 'absent' }] }))
+      await tick(h, '09:00')
+      await putSchedule(h, withDcr(scheduleFor(D), { s1: [{ d: D, k: 'time', s: '13:00', e: '15:30' }] }), 8)
+      await tick(h, '09:35')
+      const kept = (await att(h)).filter((x) => x[0] === 1)
+      const fix = code(
+        await h.as({}, (q) =>
+          q(`update public.daycare_attendance set absent = false, absent_reason = null, arrived_at = '12:10', edited_by = 1 where day = $1::date and resident_id = 1 returning id`, [D]),
+        ),
+      )
+      const made = await bathTick(h)
+      return { kept, fix, made, row: (await att(h)).filter((x) => x[0] === 1), bath: await baths(h) }
+    },
+    expect: {
+      kept: [[1, null, null, false, false, true, 'later']],
+      fix: 'ok',
+      made: 0,
+      row: [[1, '12:10', null, false, false, false, null]],
+      bath: [[1, 'cancel', 'absent', false, null]],
+    },
+  },
+  {
+    id: 'AU28',
+    name: '0075: 同じ利用者No の記録が2つある時（データの誤り）、休みの印が入浴の予定の無い側だけにあっても 12:30 の入浴を入れない。外部利用者の記録の休みは、同じ利用者No の在籍の方に効かない',
+    async run(h) {
+      await prepare(h, D, { bath: 'true' })
+      const two = (off, ext = false) =>
+        withDcr(
+          scheduleFor(D)
+            .filter((r) => r.id === 's12a' || r.id === 's12b')
+            .map((r) => ({ ...r, events: r.events.map((e) => ({ ...e, bathing: r.id === 's12a' })), ...(ext && r.id === 's12b' ? { external: true } : {}) })),
+          off ? { s12b: [{ d: D, k: 'absent' }, { d: '2030-03-13', k: 'absent' }] } : {},
+        )
+      await putSchedule(h, two(true))
+      const off = await bathTick(h)
+      await putSchedule(h, two(false), 8)
+      const on = await bathTick(h)
+      await putSchedule(h, two(true, true), 9)
+      return { off, on, ext: await bathTick(h, '2030-03-13') }
+    },
+    expect: { off: 0, on: 1, ext: 1 },
   },
   {
     id: 'AU12',
