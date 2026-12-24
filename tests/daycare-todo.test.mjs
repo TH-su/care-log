@@ -233,7 +233,7 @@ else {
       assert.equal(SO.stoppedOpLookFirst(f({ table: 'daycare_training_sessions', payload: { note: '見本' } }), D, 'field'), true)
       for (const role of ['office', 'admin', null, undefined]) assert.equal(SO.stoppedOpLookFirst(f({}), D, role), false, String(role))
       assert.equal(SO.stoppedOpLookFirst(f({ errCode: '23514' }), D, 'field'), false)
-      assert.equal(SO.stoppedOpLookFirst(f({ errCode: null }), D, 'field'), false, '前の版が残した分は、1回送ると理由が分かる')
+      assert.equal(SO.stoppedOpLookFirst(f({ errCode: null }), D, 'field'), true, '前の版が残した分（理由の控えが無い）も、送って断られる前にくらべる')
       assert.equal(SO.stoppedOpLookFirst(f({ table: 'bath_records', payload: { result: 'full' } }), D, 'field'), false)
       assert.equal(SO.stoppedOpLookFirst(f({ state: 'conflict' }), D, 'field'), false, '競合は、前からくらべてから送る')
       // 追加は中身に日付があるので、断られる形の時だけ
@@ -242,11 +242,22 @@ else {
       assert.equal(SO.stoppedOpLookFirst(add({ resident_id: 1, day: D, arrived_at: '09:30', left_at: null, absent: false }), D, 'field'), false)
       assert.equal(SO.stoppedOpLookFirst(add({ resident_id: 1, day: YDAY, arrived_at: null, left_at: null, absent: true, absent_reason: 'later' }), D, 'field'), false)
     })
-    it('誰が送っても直せない形は、そちらを先に言う（事務所に頼んでも直らない）。取り消しがもう済んでいる時は、外すだけ', () => {
+    it('言う順番: 取り消された・休みに変わった記録 → 事務所でなら直せる過去の日 → いまの時刻とぶつかる分。取り消しがもう済んでいる時は、外すだけ', () => {
       const cut = { table: 'daycare_attendance', kind: 'update', state: 'conflict', payload: { arrived_at: null, edited_by: 1 } }
       const left = { id: 1, rev: 4, resident_id: 1, day: YDAY, arrived_at: '09:30:00', left_at: '15:30:00', absent: false, absent_reason: null, deleted_at: null }
-      for (const role of ['field', 'office', null]) assert.equal(SO.stoppedOpStuck(cut, left, D, role), 'cannotFix')
+      // 到着の取り消しの間に帰宅が入った分: 先に帰宅を取り消せば送れる。過去の日の帰宅を取り消せるのは事務所だけなので、現場には事務所を案内する
+      assert.equal(SO.stoppedOpStuck(cut, left, D, 'field'), 'pastDay')
+      for (const role of ['office', 'admin', null, undefined]) assert.equal(SO.stoppedOpStuck(cut, left, D, role), 'leaveFirst', String(role))
+      assert.equal(SO.stoppedOpStuck(cut, { ...left, day: D }, D, 'field'), 'leaveFirst', '当日は、現場でも帰宅を取り消せる')
+      // 帰宅を取り消した後にくらべ直すと、送れる（案内が行き止まりにならない）
+      for (const role of ['field', 'office', null]) assert.equal(SO.stoppedOpStuck(cut, { ...left, day: D, left_at: null }, D, role), null)
+      // 同じ「帰宅には到着が要る」でも、帰宅を入れようとした分は、帰宅を取り消しても送れない
+      const leave = { ...cut, payload: { left_at: '15:30', edited_by: 1 } }
+      assert.equal(SO.stoppedOpStuck(leave, { ...left, day: D, arrived_at: null, left_at: null }, D, 'office'), 'cannotFix')
+      // 取り消された・休みに変わった記録は、中身がもう当てはまらないかもしれない。過去の日でも、先に今の記録を確かめてもらう
       const gone = { ...left, deleted_at: '2026-12-23T05:00:00Z' }
+      const rest = { ...left, absent: true, absent_reason: 'later', arrived_at: null, left_at: null }
+      for (const role of ['field', 'office', null]) for (const row of [gone, rest]) assert.equal(SO.stoppedOpStuck(leave, row, D, role), 'cannotFix')
       for (const table of ['daycare_attendance', 'daycare_training_sessions', 'daycare_staffing']) {
         assert.equal(SO.stoppedOpStuck({ table, kind: 'update', state: 'conflict', payload: { deleted_at: 'x' } }, gone, D, 'field'), null, table)
       }
@@ -260,8 +271,25 @@ else {
       assert.match(t('daycare_training_sessions'), /^過去の日の機能訓練の記録は、事務所のログインで直せます/)
       assert.match(t('daycare_staffing'), /^過去の日の機能訓練の配置は、事務所のログインで直せます/)
       for (const table of ['daycare_attendance', 'daycare_training_sessions', 'daycare_staffing', 'fluid_intake']) {
-        for (const why of ['pastDay', 'cannotFix']) assert.doesNotMatch(SO.stoppedOpStuckText({ table }, why), /自動/)
+        for (const why of ['pastDay', 'leaveFirst', 'cannotFix']) assert.doesNotMatch(SO.stoppedOpStuckText({ table }, why), /自動/)
       }
+      // 書いてあるとおりにしても、記録がなくならない: 取り下げる前に「直す」が必ず入る
+      assert.equal(
+        SO.stoppedOpStuckText({ table: 'daycare_attendance' }, 'leaveFirst'),
+        '帰宅の時刻が入っているので、到着だけは取り消せません。今の記録が正しければ、取り下げてください。来ていない時は、デイのその方の画面の〔時刻を直す〕で帰宅を取り消し、ここに戻ってもう一度くらべると送れます。',
+      )
+      assert.equal(
+        SO.stoppedOpStuckText({ table: 'daycare_attendance' }, 'cannotFix'),
+        'この端末の内容では直せません。デイの画面で今の記録を確かめ、違っていればそこで直してから、取り下げてください。',
+      )
+    })
+    it('案内に書いた〔時刻を直す〕〔帰宅を取り消す〕は、その名前のボタンがその方の画面にあり、止まった記録がある方でも押せる', () => {
+      const person = readFileSync(new URL('../src/pages/DaycarePersonPage.tsx', import.meta.url), 'utf8')
+      const ops = readFileSync(new URL('../src/components/DaycareAttendanceOps.tsx', import.meta.url), 'utf8')
+      assert.match(person, /ops\.openTime\(row, 'fix'\)[\s\S]{0,160}時刻を直す/)
+      assert.match(ops, /timeFor\.mode === 'fix' && timeFor\.row\.attendance\?\.left_at[\s\S]{0,420}帰宅を取り消す/)
+      const db = readFileSync(new URL('../src/lib/db.ts', import.meta.url), 'utf8')
+      assert.match(db, /export function hasPendingDaycareAttendance\([\s\S]{0,200}q\.blocked !== undefined\) continue/, '止まった分は「送信待ち」に数えない')
     })
     it('事務所に伝えるための「どなたの・何日の」が、くらべた後に必ず出る（配置の取り消しは、職員と役割も）', () => {
       for (const c of PAST_DAY_CASES.filter((x) => x.refused)) {

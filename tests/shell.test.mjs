@@ -390,6 +390,46 @@ describe('★F02・F37 止まっている記録の中身を出す言葉（stoppe
     assert.equal(S.stoppedOpTitle({ table: 'residents', kind: 'alias', payload: {} }), '申し送りでの表示名の変更')
     assert.match(S.stoppedOpReason({ state: 'conflict', errCode: null }), /他の端末で先に/)
     assert.match(S.stoppedOpReason({ state: 'rejected', errCode: '23514' }), /受け付けられず.*23514/)
+    // ほかの記録と重なって止まった件は、何と重なったのかを書く
+    assert.equal(S.stoppedOpReason({ table: 'attendance', state: 'conflict', errCode: null }), '▲ この日の施設長が、ほかの端末で先に選ばれたため止まっています')
+    assert.equal(
+      S.stoppedOpReason({ table: 'daycare_home_visits', state: 'rejected', errCode: '23505' }),
+      '▲ 同じ方・同じ日・同じ目的の記録がほかにあるため、受け付けられずに止まっています（23505）',
+    )
+    assert.match(S.stoppedOpReason({ table: 'daycare_home_visits', state: 'rejected', errCode: '22023' }), /^▲ サーバーに受け付けられず/)
+    assert.match(S.stoppedOpReason({ table: 'bath_records', state: 'conflict', errCode: null }), /他の端末で先に/)
+  })
+  it('送り直してまた止まった時の知らせ: 出ないボタンを案内しない・事実と違う理由を書かない・どこで直すかを書く（2026-12-24 本人指示）', () => {
+    const t = (table, kind, r, errCode = null) => S.stoppedOpAgainText({ table, kind, errCode }, r)
+    // 出勤者には〔いまの記録とくらべる〕が無い。毎回同じ理由（施設長の重なり）で止まる
+    assert.equal(S.stoppedOpNeedsCompare({ table: 'attendance', kind: 'attendance', state: 'conflict' }), false)
+    assert.equal(
+      t('attendance', 'attendance', 'conflict'),
+      '▲ この日の施設長は、ほかの端末で別の職員が選ばれています。申送の画面で今の出勤者を確かめ、違っていればそこで選び直してから、取り下げてください。',
+    )
+    // 表示名は、ほかの方と同じ名前の時も競合で止まる（「さらに変わりました」とは限らない）
+    assert.match(t('residents', 'alias', 'conflict'), /^▲ 送れませんでした。ほかの端末でまた変わったか、ほかの方のお名前・表示名と同じです。/)
+    assert.match(t('residents', 'alias', 'conflict'), /「申し送りでの表示名」/)
+    assert.match(t('daycare_home_visits', 'update', 'rejected', '23505'), /^▲ また受け付けられませんでした。居宅訪問の画面で/)
+    // ほかは今までどおり
+    assert.equal(t('bath_records', 'update', 'conflict'), '▲ その間に、さらに他の端末で変わりました。〔いまの記録とくらべる〕からもう一度選んでください。')
+    for (const [table, code] of [['outings', '42501'], ['daycare_home_visits', '22023']]) {
+      assert.equal(t(table, 'update', 'rejected', code), '▲ また受け付けられませんでした。中身を確かめて、取り下げるか管理者に連絡してください。')
+    }
+  })
+  it('申送の出勤者: この端末で選んだ施設長とほかの出勤者の名前を出す（「ほか 3項目」だけでは、選び直せない）', () => {
+    const op = {
+      table: 'attendance',
+      kind: 'attendance',
+      payload: { day: '2026-10-10', rows: [{ staff_id: 2, role: 'staff', sort: 0 }, { staff_id: 4, role: 'manager', sort: 1 }, { staff_id: 5, role: 'staff', sort: 2 }], baseline: [2], roles: { 2: 'staff' } },
+    }
+    assert.deepEqual(S.stoppedOpLines(op, name, undefined, (id) => `職員0${id}`), [
+      { label: '日付', value: '10/10' },
+      { label: '施設長', value: '職員04' },
+      { label: 'ほかの出勤者', value: '職員02、職員05' },
+    ])
+    // 中身を読めない控えでも落とさない
+    assert.deepEqual(S.stoppedOpLines({ ...op, payload: { day: '2026-10-10', rows: 'x' } }, name).slice(1), [{ label: '施設長', value: 'なし' }, { label: 'ほかの出勤者', value: 'なし' }])
   })
   it('中身: 対象・日付・値を言葉で出す（拒否と服用済みを取り違えない）。内部の列名は出さない', () => {
     const op = { table: 'med_admin', kind: 'insert', payload: { resident_id: 1, admin_on: '2026-10-10', slot: 'morning', status: 'refused', note: '本人拒否（合成）', client_key: 'k', recorded_by: 11, auto: false } }
@@ -437,6 +477,9 @@ describe('★F02・F37 設定画面の「送れていない記録」', () => {
     assert.match(s, /else if \(op\.kind === 'insert'\) arg = \{ id: Number\(seen\.id\), rev: Number\(seen\.rev\) \}/)
     assert.match(s, /else arg = \{ rev: Number\(seen\.rev\) \}/)
     assert.match(s, /const r = await resendQueuedOp\(op\.qid, arg\)/)
+    // また止まった時は、いまの一覧の件（送った後の理由）から知らせの文を決める
+    assert.match(s, /const now = listStoppedOps\(\)\.find\(\(o\) => o\.qid === op\.qid\) \?\? op/)
+    assert.equal(s.match(/text: stoppedOpAgainText\(now, r\)/g)?.length, 2)
     // 修正・表示名で行が見つからない時は〔もう一度送る〕を出さない（版を渡せず毎回止まるだけ）。送り直せるのは自然キーの追加だけ
     assert.match(s, /\{!needsCompare \|\| \(op\.kind === 'insert' && hasTarget && \(target === null \|\| target === undefined\)\) \? \(/)
     // 〔この端末の内容で直す〕はくらべた後にだけ出す

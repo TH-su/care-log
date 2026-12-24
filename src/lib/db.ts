@@ -7589,6 +7589,7 @@ export async function fetchQueuedOpTarget(qid: string): Promise<Record<string, u
  * 他の端末が先に変えていた update（conflict）は、いまの行を見せてから選ばせること: seen.rev＝見せた行の版を渡すと、
  * その版の上にこの端末の中身を書く（見せていない変更を黙って上書きしない＝渡さなければ送らずに 'conflict'）。
  * 表示名（alias）の conflict は seen.alias＝見せたいまの表示名を渡すと、それを基準にして送る（重複の確認はやり直す）。
+ * 受け付けられずに止まった update（rejected）も、くらべてから送る時は見せた版の上に書く（渡さなければ、積んだ時の版のまま）。
  * 戻り値: 'sent'＝届いた／'queued'＝まだ届いていない（送信待ちに残る）／'conflict'・'rejected'＝また止まった／'missing'＝見当たらない
  */
 export async function resendQueuedOp(
@@ -7625,6 +7626,10 @@ export async function resendQueuedOp(
       const a = seen.alias
       op.payload = { ...op.payload, base: typeof a === 'string' && a.trim() !== '' ? a.trim() : null }
     }
+  } else if (op.kind === 'update') {
+    // 積んだ時の版のまま送ると、くらべて見せた変更（事務所が先に直した分など）で必ず1回止まり、「さらに変わりました」と出ていた
+    const rev = num(seen?.rev)
+    if (rev !== null) op.rev = rev
   }
   delete op.blocked
   delete op.netFail

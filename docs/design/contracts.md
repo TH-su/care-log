@@ -528,9 +528,11 @@ clientBuildAllowed(minBuild: string | null, build?): boolean       // app_settin
 STOPPED_TABLE_LABEL / isStoppedDelete(op) / stoppedOpTitle(op) / stoppedOpReason(op) / stoppedOpLines(...) / stoppedOpNeedsCompare(op)
 // 押しても必ず断られる件に、送るボタンを出さないための判定（2026-12-24。決まりは concurrent-entry.md 10.2。最後に決めるのはサーバー）
 stoppedOpCannotFix(op, row): boolean                              // 誰が送っても直せない（取り消された記録の修正・いまの行に重ねると check に当たる修正）
-stoppedOpStuck(op, row, today, role): 'cannotFix' | 'pastDay' | null   // null＝ボタンを出す。row は undefined＝くらべる前・null＝行が無い。pastDay＝現場のログインでの過去の日
+stoppedOpStuck(op, row, today, role): 'cannotFix' | 'pastDay' | 'leaveFirst' | null   // null＝ボタンを出す。row は undefined＝くらべる前・null＝行が無い。
+                                                                                    // pastDay＝現場のログインでの過去の日・leaveFirst＝先に帰宅を取り消せば送れる
 stoppedOpStuckText(op, why): string                               // ボタンの代わりに出す文
 stoppedOpLookFirst(op, today, role): boolean                      // 拒否で止まった件のうち、先に〔いまの記録とくらべる〕件
+stoppedOpAgainText(op, 'conflict' | 'rejected'): string           // 送り直してまた止まった時の知らせ（op は送った後の件）。何と重なったのか・どこで直すか
 
 // src/lib/presence.ts（F21〜F26。concurrent-entry.md §8）
 PRESENCE_IDLE_MS = 180000（3分） / PRESENCE_SELF_OTHER = 'あなたの別の端末'

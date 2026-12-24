@@ -53,6 +53,7 @@ import { addDays, fmtDayLabel, todayIso } from '../lib/format'
 import { buildLabel, CLIENT_BUILD } from '../lib/appVersion'
 import {
   isStoppedDelete,
+  stoppedOpAgainText,
   stoppedOpLines,
   stoppedOpLookFirst,
   stoppedOpNeedsCompare,
@@ -302,15 +303,19 @@ function StoppedOpsList({
       if (r === 'sent') notify('送りました。')
       else if (r === 'queued') notify('まだ届いていません。送信待ちに戻しました（電波が戻ると自動で送ります）。')
       else if (r === 'missing') notify('ほかの画面で処理が済んでいます。')
-      else if (r === 'conflict') {
-        // くらべた後に、さらに他の端末で変わった（またはくらべる前に押せない種類だった）: 読み直して出し直す
-        setTargets((cur) => {
-          const next = { ...cur }
-          delete next[op.qid]
-          return next
-        })
-        setMsg(op.qid, { tone: 'warn', text: '▲ その間に、さらに他の端末で変わりました。〔いまの記録とくらべる〕からもう一度選んでください。' })
-      } else setMsg(op.qid, { tone: 'danger', text: '▲ また受け付けられませんでした。中身を確かめて、取り下げるか管理者に連絡してください。' })
+      else {
+        // また止まった理由は、送った後の件から決める（送り直しで、止まった理由も種類も変わることがある）
+        const now = listStoppedOps().find((o) => o.qid === op.qid) ?? op
+        if (r === 'conflict') {
+          // くらべた後に、さらに他の端末で変わった（またはくらべる前に押せない種類だった）: 読み直して出し直す
+          setTargets((cur) => {
+            const next = { ...cur }
+            delete next[op.qid]
+            return next
+          })
+          setMsg(op.qid, { tone: 'warn', text: stoppedOpAgainText(now, r) })
+        } else setMsg(op.qid, { tone: 'danger', text: stoppedOpAgainText(now, r) })
+      }
       onChanged()
     } catch (e) {
       setMsg(op.qid, { tone: 'danger', text: `▲ ${e instanceof Error && e.message !== '' ? e.message : '送れませんでした。'}` })
