@@ -409,21 +409,51 @@ describe('★F02・F37 止まっている記録の中身を出す言葉（stoppe
       t('attendance', 'attendance', 'conflict'),
       '▲ この日の施設長は、ほかの端末で別の職員が選ばれています。申送の画面で今の出勤者を確かめ、違っていればそこで選び直してから、取り下げてください。',
     )
-    // 表示名は、ほかの方と同じ名前の時も競合で止まる（「さらに変わりました」とは限らない）
-    assert.match(t('residents', 'alias', 'conflict'), /^▲ 送れませんでした。ほかの端末でまた変わったか、ほかの方のお名前・表示名と同じです。この画面の「申し送りでの表示名」で/)
-    assert.match(t('daycare_home_visits', 'update', 'rejected', '23505'), /^▲ また受け付けられませんでした。デイの〔機能訓練〕の画面の「居宅訪問の期限」で/)
-    // 案内した欄・区画は、その名前で実在する（同じ画面の中の上下は書かない＝欄は一覧より上にあるのに「下の」と書いていた）
-    assert.match(code('src/pages/SettingsPage.tsx'), /<SectionCard title="申し送りでの表示名">/)
-    assert.match(code('src/components/DaycareHomeVisitSection.tsx'), /<h2 id="h-home-visit"[^>]*>\s*居宅訪問の期限/)
-    assert.match(code('src/pages/DaycareTrainingPage.tsx'), /<DaycareHomeVisitSection/)
-    for (const [table, kind, r, c] of [['attendance', 'attendance', 'conflict'], ['residents', 'alias', 'conflict'], ['daycare_home_visits', 'update', 'rejected', '23505']]) {
-      assert.doesNotMatch(t(table, kind, r, c), /[上下]の「/, table)
+    // 〔いまの記録とくらべる〕へ案内するのは、そのボタンが出る件だけ
+    assert.match(t('daycare_home_visits', 'update', 'rejected', '23505'), /^▲ 同じ方・同じ日・同じ目的の記録がほかにあるため、また受け付けられませんでした。〔いまの記録とくらべる〕から/)
+    assert.equal(S.stoppedOpLookFirst({ table: 'daycare_home_visits', kind: 'update', state: 'rejected', payload: {}, errCode: '23505' }, '2026-10-10', 'office'), true)
+    for (const [table, kind] of [['bath_records', 'update'], ['residents', 'alias']]) {
+      assert.equal(t(table, kind, 'conflict'), '▲ その間に、さらに他の端末で変わりました。〔いまの記録とくらべる〕からもう一度選んでください。')
+      assert.equal(S.stoppedOpNeedsCompare({ table, kind, state: 'conflict' }), true)
     }
-    // ほかは今までどおり
-    assert.equal(t('bath_records', 'update', 'conflict'), '▲ その間に、さらに他の端末で変わりました。〔いまの記録とくらべる〕からもう一度選んでください。')
     for (const [table, code] of [['outings', '42501'], ['daycare_home_visits', '22023']]) {
       assert.equal(t(table, 'update', 'rejected', code), '▲ また受け付けられませんでした。中身を確かめて、取り下げるか管理者に連絡してください。')
     }
+  })
+  it('ほかの記録と重なっている件（taken）: 送るボタンを出さず、何と重なったか・どこで直すかを出す。重なっていない・読めなかった時はボタンを残す', () => {
+    const today = '2026-10-10'
+    const alias = { table: 'residents', kind: 'alias', state: 'conflict', payload: { id: 1, note_alias: 'x', base: null }, errCode: null }
+    const visit = { table: 'daycare_home_visits', kind: 'update', state: 'rejected', payload: { visited_on: '2026-10-09' }, errCode: '23505' }
+    const row = { id: 7, rev: 2, resident_id: 1, visited_on: '2026-10-08', purpose: 'periodic', deleted_at: null }
+    for (const role of ['field', 'office', 'admin', null, undefined]) {
+      assert.equal(S.stoppedOpStuck(alias, { id: 1, note_alias: null }, today, role, true), 'taken', String(role))
+      assert.equal(S.stoppedOpStuck(visit, row, today, role, true), 'taken', String(role))
+      for (const taken of [false, undefined]) {
+        assert.equal(S.stoppedOpStuck(alias, { id: 1, note_alias: null }, today, role, taken), null)
+        assert.equal(S.stoppedOpStuck(visit, row, today, role, taken), null)
+      }
+    }
+    // 取り消された記録は、重なりより先に言う（誰が送っても直せない）
+    assert.equal(S.stoppedOpStuck(visit, { ...row, deleted_at: 'x' }, today, 'office', true), 'cannotFix')
+    assert.equal(
+      S.stoppedOpStuckText(alias, 'taken'),
+      'この表示名は、ほかの方のお名前・表示名と同じなので使えません。この画面の「申し送りでの表示名」で別の名前に決め直してから、取り下げてください。',
+    )
+    assert.equal(
+      S.stoppedOpStuckText(visit, 'taken'),
+      '同じ方・同じ日・同じ目的の記録がほかにあるので、このままでは直せません。ほかの記録を残す時は、取り下げてください。この端末の内容を残す時は、デイの〔機能訓練〕の画面の「居宅訪問の期限」でほかの記録を取り消し、ここに戻ってもう一度くらべると送れます。',
+    )
+    // 案内した欄・区画は、その名前で実在する（同じ画面の中の上下は書かない＝欄は一覧より上にあるのに「下の」と書いていた）
+    assert.match(code('src/pages/SettingsPage.tsx'), /<SectionCard title="申し送りでの表示名">/)
+    assert.match(code('src/components/DaycareHomeVisitSection.tsx'), /<h2 id="h-home-visit"[^>]*>\s*居宅訪問の期限/)
+    assert.match(code('src/components/DaycareHomeVisitSection.tsx'), /記録を取り消す/)
+    assert.match(code('src/pages/DaycareTrainingPage.tsx'), /<DaycareHomeVisitSection/)
+    for (const op of [alias, visit]) assert.doesNotMatch(S.stoppedOpStuckText(op, 'taken'), /[上下]の「|自動/)
+    // くらべた時の表示名: いまの記録が空なら「（なし）」（「（外す）」は、この端末が外そうとした時だけ）
+    const shown = (payload, row) => S.stoppedOpLines({ ...alias, payload }, (id) => `利用者${id}`, row).map((l) => `${l.label}：${l.value}`)
+    assert.deepEqual(shown(alias.payload, { id: 1, note_alias: null }), ['対象：利用者1', '表示名：（なし）'])
+    assert.deepEqual(shown(alias.payload, { id: 1, note_alias: 'y' }), ['対象：利用者1', '表示名：y'])
+    assert.deepEqual(shown({ id: 1, note_alias: null, base: 'y' }, undefined), ['対象：利用者1', '表示名：（外す）', '変更前（この端末が見ていた値）：y'])
   })
   it('申送の出勤者: この端末で選んだ施設長とほかの出勤者の名前を出す（「ほか 3項目」だけでは、選び直せない）', () => {
     const op = {
@@ -487,7 +517,10 @@ describe('★F02・F37 設定画面の「送れていない記録」', () => {
     assert.match(s, /const r = await resendQueuedOp\(op\.qid, arg\)/)
     // また止まった時は、いまの一覧の件（送った後の理由）から知らせの文を決める
     assert.match(s, /const now = listStoppedOps\(\)\.find\(\(o\) => o\.qid === op\.qid\) \?\? op/)
-    assert.equal(s.match(/text: stoppedOpAgainText\(now, r\)/g)?.length, 2)
+    assert.equal(s.match(/text: stoppedOpAgainText\(now, r\)/g)?.length, 1)
+    // くらべてから選ぶ件は、読んだ行と重なりの判定を一緒に捨てて、くらべ直してもらう（古い判定のまま押させない・隠さない）
+    assert.match(s, /if \(stoppedOpNeedsCompare\(now\) \|\| stoppedOpLookFirst\(now, todayIso\(\), role\)\) \{\n\s*setTargets\(/)
+    assert.match(s, /const taken = await queuedOpTaken\(op\.qid, row\)\n\s*setTargets\(\(cur\) => \(\{ \.\.\.cur, \[op\.qid\]: \{ row, taken \} \}\)\)/)
     // 修正・表示名で行が見つからない時は〔もう一度送る〕を出さない（版を渡せず毎回止まるだけ）。送り直せるのは自然キーの追加だけ
     assert.match(s, /\{!needsCompare \|\| \(op\.kind === 'insert' && hasTarget && \(target === null \|\| target === undefined\)\) \? \(/)
     // 〔この端末の内容で直す〕はくらべた後にだけ出す
@@ -497,7 +530,10 @@ describe('★F02・F37 設定画面の「送れていない記録」', () => {
     assert.match(s, /<StoppedOpsList\n\s*ops=\{stoppedOps\}\n\s*role=\{role\}/)
     assert.match(s, /if \(ops\.length === 0\) return null\n\s*const today = todayIso\(\)/)
     assert.match(s, /const needsCompare = stoppedOpNeedsCompare\(op\) \|\| stoppedOpLookFirst\(op, today, role\)/)
-    assert.match(s, /const stuck = stoppedOpStuck\(op, target, today, role\)/)
+    assert.match(s, /const stuck = stoppedOpStuck\(op, target, today, role, targets\[op\.qid\]\?\.taken\)/)
+    // 送るボタンを出さない件は、ほかの所で直した後に読み直せる（同じ画面の「申し送りでの表示名」で直した時も、前の判定のまま隠れ続けない）
+    assert.match(s, /\{needsCompare && \(!hasTarget \|\| stuck !== null\) \? \(\n\s*<button\n\s*type="button"\n\s*disabled=\{isBusy\}\n\s*onClick=\{\(\) => void compare\(op\)\}/)
+    assert.match(s, /\{hasTarget \? 'もう一度くらべる' : 'いまの記録とくらべる'\}/)
     const guarded = (seen) => new RegExp(String.raw`stuck !== null \? null : \(\n\s*<button\n\s*type="button"\n\s*disabled=\{isBusy\}\n\s*onClick=\{\(\) => void resend\(op, ${seen}\)\}`)
     assert.match(s, guarded('target'))
     assert.match(s, guarded('undefined'))

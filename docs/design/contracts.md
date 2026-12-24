@@ -164,6 +164,10 @@ fetchQueuedOpTarget(qid: string): Promise<Record<string, unknown> | null | undef
                                                                // 止まった op の送り先のいまの行（くらべて見せる用）。update は行（取り消し済みも deleted_at 付き）、
                                                                // 自然キーで止まった追加（入浴・与薬の時間帯・服薬の時間帯）は先に記録された相手の行、表示名は { id, note_alias }、
                                                                // それ以外は null。読めなければ undefined（ログインの控えが無い間に0行だった時も。「行が無い」と言い切らない）
+queuedOpTaken(qid: string, row: Record<string, unknown> | null): Promise<boolean | undefined>
+                                                               // 止まった op が、ほかの記録と重なっていて必ず断られるか（くらべる時に、読んだ行と一緒に確かめる）。
+                                                               // 表示名＝ほかの方のお名前・表示名と同じ／居宅訪問の修正＝同じ方・同じ日・同じ目的の生きている行がほかにある。
+                                                               // ほかの種類は false。読めなければ undefined（言い切らない＝送るボタンを隠さない）
 resendQueuedOp(qid: string, seen?: { rev?: number; alias?: string | null; id?: number }):
   Promise<'sent' | 'queued' | 'conflict' | 'rejected' | 'missing'>
                                                                // 人の選択でもう一度送る（1回だけ。また止まれば止まる）。conflict の update は見せた行の rev を、
@@ -528,9 +532,11 @@ clientBuildAllowed(minBuild: string | null, build?): boolean       // app_settin
 STOPPED_TABLE_LABEL / isStoppedDelete(op) / stoppedOpTitle(op) / stoppedOpReason(op) / stoppedOpLines(...) / stoppedOpNeedsCompare(op)
 // 押しても必ず断られる件に、送るボタンを出さないための判定（2026-12-24。決まりは concurrent-entry.md 10.2。最後に決めるのはサーバー）
 stoppedOpCannotFix(op, row): boolean                              // 誰が送っても直せない（取り消された記録の修正・いまの行に重ねると check に当たる修正）
-stoppedOpStuck(op, row, today, role): 'cannotFix' | 'cannotFixPast' | 'pastDay' | 'leaveFirst' | null   // null＝ボタンを出す。row は undefined＝くらべる前・null＝行が無い。
+stoppedOpStuck(op, row, today, role, taken?): 'cannotFix' | 'cannotFixPast' | 'pastDay' | 'leaveFirst' | 'taken' | null
+                                                                  // null＝ボタンを出す。row は undefined＝くらべる前・null＝行が無い。taken は queuedOpTaken の答え。
                                                                   // cannotFixPast＝誰が送っても直せず、今の記録を直すのも現場ではできない過去の日・
-                                                                  // pastDay＝現場のログインでの過去の日・leaveFirst＝先に帰宅を取り消せば送れる
+                                                                  // pastDay＝現場のログインでの過去の日・leaveFirst＝先に帰宅を取り消せば送れる・
+                                                                  // taken＝ほかの記録と重なっている（相手が変わればくらべ直して送れる）
 stoppedOpStuckText(op, why): string                               // ボタンの代わりに出す文
 stoppedOpLookFirst(op, today, role): boolean                      // 拒否で止まった件のうち、先に〔いまの記録とくらべる〕件
 stoppedOpAgainText(op, 'conflict' | 'rejected'): string           // 送り直してまた止まった時の知らせ（op は送った後の件）。何と重なったのか・どこで直すか

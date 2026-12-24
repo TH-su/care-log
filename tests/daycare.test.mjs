@@ -1328,6 +1328,40 @@ if (DC === null) {
         await reset()
       }
     })
+    it('到着の取り消しの間に帰宅が入って止まった件: 出す文のとおりに、先に帰宅を取り消してからくらべ直すと、1回で送れる', async () => {
+      const SO = await import('../src/lib/stoppedOps.ts')
+      const stop = async () => {
+        let off = false
+        const s = fakeServer({ offline: () => off, checks: true })
+        DB.__testHooks.setClient(s.client)
+        s.db.daycare_attendance.push(arrivedRow(86))
+        const cur = (await DB.fetchDaycareAttendance(T))[0]
+        off = true
+        assert.equal(await DB.updateDaycareAttendance(cur, { arrived_at: null }, { editedBy: 2 }), 'queued')
+        Object.assign(s.db.daycare_attendance[0], AUTO_LEAVE)
+        off = false
+        await DB.flushQueue(true)
+        const [st] = DB.listStoppedOps()
+        const seen = await DB.fetchQueuedOpTarget(st.qid)
+        for (const role of ['field', 'office']) assert.equal(SO.stoppedOpStuck(st, seen, T, role), 'leaveFirst', role)
+        return { s, row: s.db.daycare_attendance[0], st, seen }
+      }
+      // 出していないボタンを、もし押していたら: サーバーが本当に断る（だから出さない）
+      const hidden = await stop()
+      assert.deepEqual([await DB.resendQueuedOp(hidden.st.qid, { rev: hidden.seen.rev }), hidden.s.db.refused], ['rejected', 1])
+      await reset()
+      // 文のとおり: 〔時刻を直す〕→〔帰宅を取り消す〕。止まった件が残っていても、いまの記録の方に届く
+      const { s, row, st } = await stop()
+      const now = (await DB.fetchDaycareAttendance(T)).find((a) => a.id === 86)
+      const back = await DB.updateDaycareAttendance(now, { left_at: null }, { editedBy: 2 })
+      assert.notEqual(back, 'queued')
+      assert.deepEqual([row.arrived_at, row.left_at, DB.listStoppedOps().length], ['09:30:00', null, 1])
+      const again = await DB.fetchQueuedOpTarget(st.qid)
+      for (const role of ['field', 'office']) assert.equal(SO.stoppedOpStuck(DB.listStoppedOps()[0], again, T, role), null, role)
+      assert.equal(await DB.resendQueuedOp(st.qid, { rev: again.rev }), 'sent')
+      assert.deepEqual([row.arrived_at, row.left_at, DB.listStoppedOps().length, s.db.refused ?? 0], [null, null, 0, 0])
+      await reset()
+    })
     it('前の版で拒否（23514）のまま止まっている分も、起動し直した時の1回で競合へ移る（〔もう一度送る〕が残らない）', async () => {
       let off = false
       const s = fakeServer({ offline: () => off, checks: true })

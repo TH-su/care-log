@@ -532,6 +532,29 @@ if (D === null) {
       srv.db.outings.length = 0
       assert.equal(await D.fetchQueuedOpTarget('q-up'), null, 'ログイン中の0行は、本当に行が無い')
     })
+    it('ほかの記録と重なっているかを読む時も、ログインの控えが無い間は言い切らない（queuedOpTaken。「重なっていない」とも「重なっている」とも言わない・2026-12-24 本人指示）', async () => {
+      const auth = { session: { access_token: 'x' } }
+      const srv = server({ auth, anon: () => auth.session === null })
+      const person = { id: 1, source_id: 's1', name: '利用者01', kana: null, room: '101', gender: null, care_level: null, active: true, needs_review: false, note_alias: null }
+      const visit = { id: 70, resident_id: 1, visited_on: '2026-10-21', purpose: 'periodic', rev: 1, deleted_at: null }
+      srv.db.residents.push(person, { ...person, id: 2, source_id: 's2', name: '利用者02', note_alias: '表示名X' })
+      srv.db.daycare_home_visits = [visit, { ...visit, id: 71, visited_on: '2026-10-20' }]
+      const stopped = { at: 1, tries: 10, nextAt: 0 }
+      lsStore.set('cl_sendQueue', JSON.stringify({ ops: [
+        { ...stopped, qid: 'al', table: 'residents', kind: 'alias', payload: { id: 1, note_alias: '表示名X', base: null }, blocked: 'conflict' },
+        { ...stopped, qid: 'hv', table: 'daycare_home_visits', kind: 'update', rowId: 70, rev: 1, payload: { visited_on: '2026-10-20', edited_by: 1 }, blocked: 'rejected', errCode: '23505', rejects: 10, authRetried: true },
+      ] }))
+      await D.__testHooks.restartQueue()
+      D.__testHooks.setClient(srv.client)
+      const seen = [['al', await D.fetchQueuedOpTarget('al')], ['hv', await D.fetchQueuedOpTarget('hv')]]
+      for (const [qid, row] of seen) assert.equal(await D.queuedOpTaken(qid, row), true, qid)
+      auth.session = null
+      for (const [qid, row] of seen) assert.equal(await D.queuedOpTaken(qid, row), undefined, qid)
+      auth.session = { access_token: 'x' }
+      srv.db.residents[1].note_alias = null
+      srv.db.daycare_home_visits[1].deleted_at = '2026-10-22T00:00:00+00:00'
+      for (const [qid, row] of seen) assert.equal(await D.queuedOpTaken(qid, row), false, qid)
+    })
     it('取り消された記録への修正は、見せた版を渡して何度送り直しても止まる（設定の画面が〔この端末の内容で直す〕を出さない理由・2026-12-24）', async () => {
       const srv = server({ auth: { session: { access_token: 'x' } } })
       srv.db.outings.push(outingRow({ rev: 5, deleted_at: '2026-10-01T05:00:00+00:00' }))

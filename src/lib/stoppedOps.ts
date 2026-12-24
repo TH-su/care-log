@@ -90,13 +90,14 @@ const fieldPastDay = (table: string, day: unknown, today: string, role: string |
 /**
  * 押しても必ず断られる理由。cannotFix＝誰が送っても直せない（cannotFixPast＝同じ。今の記録を直すのも、現場のログインではできない過去の日）／
  * pastDay＝現場のログインでは直せない（事務所のログインなら直せる）／leaveFirst＝到着の取り消しの間に帰宅が入った（先に帰宅を取り消して、
- * くらべ直せば送れる）
+ * くらべ直せば送れる）／taken＝ほかの記録と重なっている（表示名・居宅訪問。相手が変われば送れる）
  */
-export type StoppedOpStuck = 'cannotFix' | 'cannotFixPast' | 'pastDay' | 'leaveFirst'
+export type StoppedOpStuck = 'cannotFix' | 'cannotFixPast' | 'pastDay' | 'leaveFirst' | 'taken'
 
 /**
  * 〔この端末の内容で直す〕〔もう一度送る〕を押しても必ず断られる件か（ボタンを出さずに、理由と次にする事を出す。null＝押してよい）。
  * row は〔いまの記録とくらべる〕で読んだ行（undefined＝まだ読んでいない・null＝行が無い）。today は今日（'YYYY-MM-DD'）。
+ * taken は、その時に一緒に確かめた「ほかの記録と重なっているか」（db.ts の queuedOpTaken）。
  * 必ず断られると言い切れる時だけ止める: 役割が分からない・日付が読めない・まだくらべていない時は null（送れる件のボタンを隠さない）
  */
 export function stoppedOpStuck(
@@ -104,6 +105,7 @@ export function stoppedOpStuck(
   row: Record<string, unknown> | null | undefined,
   today: string,
   role: string | null | undefined,
+  taken?: boolean,
 ): StoppedOpStuck | null {
   const cannot = stoppedOpCannotFix(op, row)
   const plain: StoppedOpStuck = fieldPastDay(op.table, row?.day, today, role) ? 'cannotFixPast' : 'cannotFix'
@@ -111,7 +113,7 @@ export function stoppedOpStuck(
   if (cannot && (isDeletedRow(row) || row?.absent === true)) return plain
   // 時刻がぶつかっている分は、事務所のログインなら今の記録の方を直せるので、現場での過去の日は、事務所の案内を先に出す
   if (pastDayRefused(op, row, today, role)) return 'pastDay'
-  if (!cannot) return null
+  if (!cannot) return taken === true ? 'taken' : null
   return op.table === 'daycare_attendance' && op.payload.arrived_at === null ? 'leaveFirst' : plain
 }
 
@@ -139,39 +141,43 @@ export function stoppedOpStuckText(op: Pick<StoppedOpLike, 'table'>, why: Stoppe
     // 〔時刻を直す〕の小窓の〔帰宅を取り消す〕（DaycareAttendanceOps。当日は誰でも・過去の日は事務所のログインだけ）
     return '帰宅の時刻が入っているので、到着だけは取り消せません。今の記録が正しければ、取り下げてください。来ていない時は、デイのその方の画面の〔時刻を直す〕で帰宅を取り消し、ここに戻ってもう一度くらべると送れます。'
   }
+  if (why === 'taken') {
+    return op.table === 'residents'
+      ? 'この表示名は、ほかの方のお名前・表示名と同じなので使えません。この画面の「申し送りでの表示名」で別の名前に決め直してから、取り下げてください。'
+      : '同じ方・同じ日・同じ目的の記録がほかにあるので、このままでは直せません。ほかの記録を残す時は、取り下げてください。この端末の内容を残す時は、デイの〔機能訓練〕の画面の「居宅訪問の期限」でほかの記録を取り消し、ここに戻ってもう一度くらべると送れます。'
+  }
   const look = `この端末の内容では直せません。${op.table.startsWith('daycare_') ? 'デイの画面' : '記録の画面'}で今の記録を確かめ、違っていれば`
   if (why === 'cannotFixPast') return `${look}事務所に伝え、直してもらってから、取り下げてください（過去の日は、事務所のログインで直せます）。`
   return `${look}そこで直してから、取り下げてください。`
 }
 
-/** 居宅訪問の訪問日・目的の修正が、同じ方の別の記録と重なって止まった件か（部分 unique uq_daycare_home_visit・0046） */
+/** 居宅訪問の訪問日・目的の修正が、同じ方の別の記録と重なって止まった件か（部分 unique uq_daycare_home_visit・0046）。中身には方も今の日付も無い */
 const homeVisitTaken = (op: { table?: string; errCode: string | null }): boolean => op.table === 'daycare_home_visits' && op.errCode === '23505'
 
 /**
- * 送り直して、また止まった時の知らせ（op は送った後の件）。ほかの記録と重なって止まる種類は、相手が変わらない限り同じ理由で止まるので、
- * 出ないボタンへ案内せず、どこで直すかを書く
+ * 送り直して、また止まった時の知らせ（op は送った後の件）。申送の出勤者には〔いまの記録とくらべる〕が無く、相手が変わらない限り同じ理由で
+ * 止まるので、出ないボタンへ案内せず、どこで直すかを書く。表示名と居宅訪問は、くらべ直すと重なりが出る（stoppedOpStuck の taken）
  */
 export function stoppedOpAgainText(op: Pick<StoppedOpLike, 'table' | 'kind' | 'errCode'>, r: 'conflict' | 'rejected'): string {
   if (r === 'rejected') {
     return homeVisitTaken(op)
-      ? '▲ また受け付けられませんでした。デイの〔機能訓練〕の画面の「居宅訪問の期限」でその方の記録を確かめ、違っていればそこで直してから、取り下げてください。'
+      ? '▲ 同じ方・同じ日・同じ目的の記録がほかにあるため、また受け付けられませんでした。〔いまの記録とくらべる〕からもう一度選んでください。'
       : '▲ また受け付けられませんでした。中身を確かめて、取り下げるか管理者に連絡してください。'
   }
   if (op.table === 'attendance') {
     return '▲ この日の施設長は、ほかの端末で別の職員が選ばれています。申送の画面で今の出勤者を確かめ、違っていればそこで選び直してから、取り下げてください。'
   }
-  if (op.kind === 'alias') {
-    return '▲ 送れませんでした。ほかの端末でまた変わったか、ほかの方のお名前・表示名と同じです。この画面の「申し送りでの表示名」で、いまの表示名を確かめて決め直してから、取り下げてください。'
-  }
   return '▲ その間に、さらに他の端末で変わりました。〔いまの記録とくらべる〕からもう一度選んでください。'
 }
 
 /**
- * 受け付けられずに止まった件のうち、送り直す前にいまの行を見せる件か（現場のログインで、過去の日を断る表だけ。ほかは今までどおり〔もう一度送る〕）。
- * 修正の中身には対象も日付も入らないので、行を読まないと、どなたの何日の記録か・また断られるかが分からない
+ * 受け付けられずに止まった件のうち、送り直す前にいまの行を見せる件か（現場のログインで過去の日を断る表と、居宅訪問の重なりだけ。ほかは今までどおり
+ * 〔もう一度送る〕）。修正の中身には対象も日付も入らないので、行を読まないと、どなたの何日の記録か・また断られるかが分からない
  */
 export function stoppedOpLookFirst(op: StoppedOpLike, today: string, role: string | null | undefined): boolean {
-  if (op.state !== 'rejected' || role !== 'field' || PAST_DAY_OFFICE[op.table] === undefined) return false
+  if (op.state !== 'rejected') return false
+  if (homeVisitTaken(op)) return op.kind === 'update'
+  if (role !== 'field' || PAST_DAY_OFFICE[op.table] === undefined) return false
   // 理由の控えが無い分（前の版が残した件）も、過去の日で断られたのかもしれないので、先にくらべる
   return op.kind === 'update' ? op.errCode === '42501' || op.errCode === null : stoppedOpStuck(op, undefined, today, role) !== null
 }
@@ -461,7 +467,8 @@ export function stoppedOpLines(
       hidden += 1
       continue
     }
-    const v = ff.fmt(src[k] ?? null)
+    // 表示名が空: この端末の中身は「（外す）」という操作、いまの記録は「（なし）」という状態
+    const v = op.table === 'residents' && row !== undefined && row !== null ? (text(src[k]) ?? '（なし）') : ff.fmt(src[k] ?? null)
     out.push({ label: ff.label, value: v ?? '未入力' })
   }
   if (op.table === 'residents' && row === undefined && Object.prototype.hasOwnProperty.call(op.payload, 'base')) {

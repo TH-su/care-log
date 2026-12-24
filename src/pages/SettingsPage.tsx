@@ -37,6 +37,7 @@ import {
   isQueueBroken,
   listStoppedOps,
   listUnsentNotes,
+  queuedOpTaken,
   queueSubscribe,
   queueUnreadableCount,
   resendQueuedOp,
@@ -225,11 +226,12 @@ function SyncResultBlock({ title, result }: { title: string; result: SyncResult 
 // 競合（他の端末が先に記録・変更した）・拒否（サーバーが受け付けなかった）で自動では送らなくなった入浴・与薬・事故・
 // 水分・外出などの記録は、以前は件数にだけ残り、中身を見る・送り直す・取り下げる手段が無かった。
 // ここに1件ずつ中身を出し、記録した端末で次のどれかを選べるようにする（本人回答: 記録した端末で選ぶ）:
-//   〔いまの記録とくらべる〕 … 送り先のいまの行を読み、この端末の中身と並べる（くらべた版の上にだけ書く）
+//   〔いまの記録とくらべる〕 … 送り先のいまの行を読み、この端末の中身と並べる（くらべた版の上にだけ書く）。送るボタンを出さない件は、ほかの所で
+//                              直した後に読み直せるように〔もう一度くらべる〕を残す
 //   〔この端末の内容で直す〕 … くらべた後にだけ出す。見せた版（rev・表示名）を渡して送り直す＝見せていない変更を上書きしない
 //   〔もう一度送る〕         … 拒否で止まった件・送り先の行が無い件。1回だけ送り直す（また止まれば止まる）
 //   〔取り下げ〕             … 確認の後。この端末（同じ端末のほかのタブを含む）から外す。見せた中身だけ
-// 押しても必ず断られる件（取り消された記録の修正・現場のログインでの過去の日の到着と帰宅の時刻など）は、送るボタンを出さずに、理由と次にする事を
+// 押しても必ず断られる件（取り消された記録の修正・現場のログインでの過去の日・ほかの方と同じ表示名など）は、送るボタンを出さずに、理由と次にする事を
 // 出す（stoppedOpStuck・2026-12-24 本人指示）。必ずと言い切れない件（役割が分からない時など）は、今までどおりボタンを出す
 // 与薬の食い違い（拒否と服用済み等）は、人が選ぶまで送らない（自動では解かない）。
 // 規律: 氏名は名簿から引くだけ（送信待ちには持たない）。中身は画面の state だけに持ち、localStorage・console に出さない
@@ -258,8 +260,8 @@ function StoppedOpsList({
 }) {
   const [open, setOpen] = useState(false)
   const [busy, setBusy] = useState<string | null>(null)
-  /** くらべるために読んだ、いまの行（qid → 行。null＝送り先の行が無い） */
-  const [targets, setTargets] = useState<Record<string, Record<string, unknown> | null>>({})
+  /** くらべるために読んだ、いまの行（qid → 行。null＝送り先の行が無い）と、ほかの記録と重なっているか（読めなければ undefined） */
+  const [targets, setTargets] = useState<Record<string, { row: Record<string, unknown> | null; taken?: boolean }>>({})
   const [msgs, setMsgs] = useState<Record<string, StoppedMsg>>({})
   const [askDrop, setAskDrop] = useState<StoppedOp | null>(null)
 
@@ -281,7 +283,8 @@ function StoppedOpsList({
         setMsg(op.qid, { tone: 'danger', text: 'いまの記録を読めませんでした。電波状態を確認して、もう一度押してください。' })
         return
       }
-      setTargets((cur) => ({ ...cur, [op.qid]: row }))
+      const taken = await queuedOpTaken(op.qid, row)
+      setTargets((cur) => ({ ...cur, [op.qid]: { row, taken } }))
     } finally {
       setBusy(null)
     }
@@ -306,15 +309,15 @@ function StoppedOpsList({
       else {
         // また止まった理由は、送った後の件から決める（送り直しで、止まった理由も種類も変わることがある）
         const now = listStoppedOps().find((o) => o.qid === op.qid) ?? op
-        if (r === 'conflict') {
-          // くらべた後に、さらに他の端末で変わった（またはくらべる前に押せない種類だった）: 読み直して出し直す
+        if (stoppedOpNeedsCompare(now) || stoppedOpLookFirst(now, todayIso(), role)) {
+          // くらべた後に、さらに他の端末で変わった・重なる記録が入った: 読み直して出し直す
           setTargets((cur) => {
             const next = { ...cur }
             delete next[op.qid]
             return next
           })
-          setMsg(op.qid, { tone: 'warn', text: stoppedOpAgainText(now, r) })
-        } else setMsg(op.qid, { tone: 'danger', text: stoppedOpAgainText(now, r) })
+        }
+        setMsg(op.qid, { tone: r === 'conflict' ? 'warn' : 'danger', text: stoppedOpAgainText(now, r) })
       }
       onChanged()
     } catch (e) {
@@ -366,13 +369,13 @@ function StoppedOpsList({
           {ops.map((op) => {
             const isBusy = busy === op.qid
             const hasTarget = Object.prototype.hasOwnProperty.call(targets, op.qid)
-            const target = hasTarget ? targets[op.qid] : undefined
+            const target = hasTarget ? targets[op.qid].row : undefined
             const needsCompare = stoppedOpNeedsCompare(op) || stoppedOpLookFirst(op, today, role)
             // 取り消しを送ろうとした記録が、いまはもう取り消されている＝目的は果たされている
             const alreadyDeleted =
               isStoppedDelete(op) && target !== undefined && target !== null && typeof target.deleted_at === 'string' && target.deleted_at !== ''
             // 押しても必ず断られる件（取り消された記録・休みに変わったデイの出欠・現場のログインでの過去の日など）は、送るボタンを出さない
-            const stuck = stoppedOpStuck(op, target, today, role)
+            const stuck = stoppedOpStuck(op, target, today, role, targets[op.qid]?.taken)
             const msg = msgs[op.qid]
             return (
               <li key={op.qid} className="rounded border border-border bg-surface p-3">
@@ -410,14 +413,14 @@ function StoppedOpsList({
                 </dl>
                 {stuck !== null ? <p className="mt-2 text-base text-ink">{stoppedOpStuckText(op, stuck)}</p> : null}
                 <div className="mt-2 flex flex-wrap gap-gap">
-                  {needsCompare && !hasTarget ? (
+                  {needsCompare && (!hasTarget || stuck !== null) ? (
                     <button
                       type="button"
                       disabled={isBusy}
                       onClick={() => void compare(op)}
-                      className={`${btn} border-primary font-bold text-primary`}
+                      className={`${btn} ${hasTarget ? 'border-border-strong text-ink' : 'border-primary font-bold text-primary'}`}
                     >
-                      いまの記録とくらべる
+                      {hasTarget ? 'もう一度くらべる' : 'いまの記録とくらべる'}
                     </button>
                   ) : null}
                   {needsCompare && hasTarget && target !== null && target !== undefined && !alreadyDeleted ? (

@@ -257,6 +257,25 @@ export const TRAINING_CASES = [
     },
   },
   {
+    id: 'T7b',
+    name: '居宅訪問: 訪問日・目的を、同じ方の別の記録と同じにする書き換えは 23505（役割を問わない）。相手が取り消されていれば通る（設定の画面が送るボタンを出さない理由）',
+    async run(h) {
+      const d1 = await dayOf(h, -3)
+      const d2 = await dayOf(h, -2)
+      const [a] = await addVisit(h, { on: d1, ck: 't7b-1' })
+      const [b] = await addVisit(h, { on: d2, ck: 't7b-2' })
+      const [c] = await addVisit(h, { on: d2, purpose: 'initial', ck: 't7b-3' })
+      const move = (id, set, args, who) => h.as(who, (q) => q(`update public.daycare_home_visits set ${set} where id = $1 and deleted_at is null returning id`, [id, ...args]))
+      const dayField = await move(a.id, 'visited_on = $2::date', [d2], { appRole: 'field' })
+      const dayOffice = await move(a.id, 'visited_on = $2::date', [d2], {})
+      const purpose = await move(c.id, 'purpose = $2', ['periodic'], {})
+      const gone = await move(b.id, 'deleted_at = now()', [], {})
+      const after = await move(a.id, 'visited_on = $2::date', [d2], { appRole: 'field' })
+      return { dayField: res(dayField), dayOffice: res(dayOffice), purpose: res(purpose), gone: res(gone), after: res(after) }
+    },
+    expect: { dayField: '23505', dayOffice: '23505', purpose: '23505', gone: 'ok', after: 'ok' },
+  },
+  {
     id: 'T8',
     name: '配置: 同じ方の同じ役割を2つの時間帯に書ける。時間帯なしの2件目は 23505。役割は2つだけ。時間帯は前後が逆なら不可',
     async run(h) {

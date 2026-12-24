@@ -7585,6 +7585,44 @@ export async function fetchQueuedOpTarget(qid: string): Promise<Record<string, u
 }
 
 /**
+ * 止まっている退避 op が、ほかの記録と重なっていて、いま送っても必ず断られるか（くらべて選ぶ時に、読んだ行 row と一緒に確かめる）。
+ * true＝重なる相手がいる／false＝いない・重なりで断られる種類ではない／undefined＝読めなかった（言い切らない＝ボタンを隠さない）。
+ * 断る側と同じ決まりで見る: 申し送りでの表示名＝ほかの方のお名前・表示名と同じ（sendQueuedAlias が validateNoteAlias で止める）／
+ * 居宅訪問の訪問日・目的の修正＝直した後と同じ方・同じ日・同じ目的の生きている行がほかにある（uq_daycare_home_visit・0046）
+ */
+export async function queuedOpTaken(qid: string, row: Record<string, unknown> | null): Promise<boolean | undefined> {
+  const op = queue.find((o) => o.qid === qid) ?? storedOps().find((o) => o.qid === qid)
+  if (op === undefined || row === null) return false
+  try {
+    if (op.kind === 'alias') {
+      const id = idNum(op.payload.id)
+      const alias = str(op.payload.note_alias)
+      if (id === null || alias === null) return false // 表示名を外す分は、重ならない
+      const sb = await getClient()
+      const all = await bounded(sb.from('residents').select(RESIDENT_COLS).order('id', { ascending: true }).limit(MAX_ROWS))
+      if (all.error !== null) return undefined
+      const residents = list(all.data, normalizeResident)
+      const self = residents.find((r) => r.id === id)
+      if (self === undefined) return undefined // 読めていない（ログインの控えが無い間の0行など）
+      if ((self.note_alias ?? '').trim() === alias.trim()) return false // もう同じ表示名（送れば済む）
+      return !validateNoteAlias(alias, id, residents).ok
+    }
+    if (op.kind === 'update' && op.table === 'daycare_home_visits' && row.deleted_at === null) {
+      const key = naturalKeyOf('daycare_home_visits', { ...row, ...op.payload })
+      if (key === null) return undefined
+      const sb = await getClient()
+      const found = await findByKeyResult(sb, 'daycare_home_visits', key, 'id,rev', true)
+      if (found === 'error') return undefined
+      if (found === 'none') return (await sessionMissing(sb)) ? undefined : false
+      return found.id !== op.rowId
+    }
+    return false
+  } catch {
+    return undefined
+  }
+}
+
+/**
  * 止まっている退避 op を、利用者の選択でもう一度送る（1回だけ。また拒否・競合になれば止まる）。
  * 他の端末が先に変えていた update（conflict）は、いまの行を見せてから選ばせること: seen.rev＝見せた行の版を渡すと、
  * その版の上にこの端末の中身を書く（見せていない変更を黙って上書きしない＝渡さなければ送らずに 'conflict'）。

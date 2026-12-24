@@ -496,6 +496,56 @@ if (DB === null) {
       assert.deepEqual(DB.pendingHomeVisitOps(), [])
       await done()
     })
+    describe('止まった訪問日・目的の修正が、同じ方の別の記録と重なっている時（2026-12-24 本人指示）', () => {
+      const stop = async (rows, payload, over = {}) => {
+        const st = await fresh({ daycare_home_visits: rows, app_settings: [{ key: 'input_enabled_daycare', value: 'true' }] })
+        lsStore.set('cl_sendQueue', JSON.stringify({ ops: [{ qid: 'hv', table: 'daycare_home_visits', kind: 'update', rowId: 70, rev: 1, payload: { ...payload, edited_by: 4 }, at: 1, tries: 10, rejects: 10, nextAt: 0, blocked: 'rejected', errCode: '23505', authRetried: true, ...over }] }))
+        await DB.__testHooks.restartQueue()
+        DB.__testHooks.setClient(fakeClient(st))
+        return st
+      }
+      const other = (over = {}) => visitRow({ id: 71, visited_on: '2026-10-20', client_key: 'other-71', life_status: 'ほかの記録（見本）', ...over })
+      it('くらべる → 重なっている（送っても断られる）→ 相手を取り消してくらべ直す → 1回で送れる', async () => {
+        const st = await stop([visitRow(), other()], { visited_on: '2026-10-20' })
+        const op = DB.listStoppedOps()[0]
+        for (const role of ['field', 'office', null]) assert.equal(SO.stoppedOpLookFirst(op, '2026-12-24', role), true, '役割を問わず、先にくらべる')
+        const row = await DB.fetchQueuedOpTarget('hv')
+        // どなたの・何日の記録かが、くらべた側に出る（中身には訪問日しか無い）
+        const shown = SO.stoppedOpLines(op, (id) => `利用者${id}`, row).map((l) => `${l.label}：${l.value}`)
+        assert.deepEqual(shown.slice(0, 2), ['対象：利用者1', '日付：10/21'])
+        assert.equal(await DB.queuedOpTaken('hv', row), true)
+        assert.equal(SO.stoppedOpStuck(op, row, '2026-12-24', 'field', true), 'taken')
+        assert.equal(await DB.resendQueuedOp('hv', { rev: row.rev }), 'rejected', '隠したボタンを押しても、本当に断られる')
+        // 文のとおりに、重なっている記録を取り消してから、くらべ直す
+        assert.notEqual(await DB.softDeleteHomeVisit(st.daycare_home_visits[1], { editedBy: 4 }), 'conflict')
+        const again = await DB.fetchQueuedOpTarget('hv')
+        assert.equal(await DB.queuedOpTaken('hv', again), false)
+        assert.equal(SO.stoppedOpStuck(DB.listStoppedOps()[0], again, '2026-12-24', 'field', false), null)
+        assert.equal(await DB.resendQueuedOp('hv', { rev: again.rev }), 'sent')
+        assert.equal(st.daycare_home_visits[0].visited_on, '2026-10-20')
+        await done()
+      })
+      it('答えは、実際に送り直した結果と合う（目的だけの修正・取り消された相手・別の方・自分の行）。読めない時は言い切らない', async () => {
+        for (const [name, rows, payload, want] of [
+          ['目的だけの修正が重なる', [visitRow({ purpose: 'initial' }), other({ visited_on: '2026-10-21' })], { purpose: 'periodic' }, true],
+          ['相手が取り消されている', [visitRow(), other({ deleted_at: '2026-10-22T00:00:00Z' })], { visited_on: '2026-10-20' }, false],
+          ['目的が違う', [visitRow(), other({ purpose: 'initial' })], { visited_on: '2026-10-20' }, false],
+          ['別の方', [visitRow(), other({ resident_id: 2 })], { visited_on: '2026-10-20' }, false],
+          ['訪問日が今と同じ（自分の行だけ）', [visitRow(), other()], { visited_on: '2026-10-21' }, false],
+          ['ほかの欄だけの修正', [visitRow(), other()], { life_status: '直した（見本）' }, false],
+        ]) {
+          await stop(rows, payload)
+          const row = await DB.fetchQueuedOpTarget('hv')
+          assert.equal(await DB.queuedOpTaken('hv', row), want, name)
+          assert.equal(await DB.resendQueuedOp('hv', { rev: row.rev }), want ? 'rejected' : 'sent', name)
+        }
+        const st = await stop([visitRow(), other()], { visited_on: '2026-10-20' })
+        const row = await DB.fetchQueuedOpTarget('hv')
+        st.selectFail = true
+        assert.equal(await DB.queuedOpTaken('hv', row), undefined)
+        await done()
+      })
+    })
     it('updateHomeVisit: 後日に説明を足す時は、説明の欄だけを送る', async () => {
       const st = await fresh({ daycare_home_visits: [visitRow()] })
       const cur = { ...visitRow(), explained_to: null, explained_on: null }
