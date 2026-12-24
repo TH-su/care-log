@@ -441,6 +441,17 @@ describe('★F02・F37 設定画面の「送れていない記録」', () => {
     assert.match(s, /\{!needsCompare \|\| \(op\.kind === 'insert' && hasTarget && \(target === null \|\| target === undefined\)\) \? \(/)
     // 〔この端末の内容で直す〕はくらべた後にだけ出す
     assert.match(s, /\{needsCompare && hasTarget && target !== null && target !== undefined && !alreadyDeleted \? \(/)
+    // 押しても必ず断られる件には、送るボタンを2つとも出さず、理由と次にする事を出す（2026-12-24 本人指示）。
+    // 判定には、いまのログインの役割と、描くたびの今日の日付を渡す（開いたまま日をまたいでも「過去の日」がずれない）
+    assert.match(s, /<StoppedOpsList\n\s*ops=\{stoppedOps\}\n\s*role=\{role\}/)
+    assert.match(s, /if \(ops\.length === 0\) return null\n\s*const today = todayIso\(\)/)
+    assert.match(s, /const needsCompare = stoppedOpNeedsCompare\(op\) \|\| stoppedOpLookFirst\(op, today, role\)/)
+    assert.match(s, /const stuck = stoppedOpStuck\(op, target, today, role\)/)
+    const guarded = (seen) => new RegExp(String.raw`stuck !== null \? null : \(\n\s*<button\n\s*type="button"\n\s*disabled=\{isBusy\}\n\s*onClick=\{\(\) => void resend\(op, ${seen}\)\}`)
+    assert.match(s, guarded('target'))
+    assert.match(s, guarded('undefined'))
+    assert.equal(s.match(/void resend\(op, /g)?.length, 2, '判定を通らない、送るボタンが増えていないか')
+    assert.match(s, /\{stuck !== null \? <p className="mt-2 text-base text-ink">\{stoppedOpStuckText\(op, stuck\)\}<\/p> : null\}/)
     // 取り下げは確認の後（見せた中身を確認文にも出す）
     assert.match(s, /onClick=\{\(\) => setAskDrop\(op\)\}/)
     assert.match(s, /const r = await discardQueuedOp\(op\.qid\)/)

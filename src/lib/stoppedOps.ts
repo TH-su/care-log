@@ -18,9 +18,9 @@ import {
   MED_STATUS_LABEL,
   OUTING_KIND_LABEL,
 } from './types'
-import { daycareChangedSince, daycareFixRefused } from './daycare'
+import { daycareChangedSince, daycareFixRefused, daycarePastTimesRefused } from './daycare'
 import { ACTIVITY_PARTICIPATION_LABEL } from './daycareActivity'
-import { STAFFING_ROLE_LABEL, TRAINING_CANCEL_REASON_LABEL, TRAINING_RESULT_LABEL } from './daycareTraining'
+import { STAFFING_ROLE_LABEL, TRAINING_CANCEL_REASON_LABEL, TRAINING_RESULT_LABEL, trainingFixRefused } from './daycareTraining'
 import { EXPLAINED_TO_LABEL, HOME_VISIT_PURPOSE_LABEL } from './daycareHomeVisit'
 
 /** listStoppedOps の1件のうち、言葉にするのに使う分（db.ts の StoppedOp と同じ形） */
@@ -56,10 +56,73 @@ export function isStoppedDelete(op: Pick<StoppedOpLike, 'kind' | 'payload'>): bo
   return op.kind === 'update' && Object.prototype.hasOwnProperty.call(op.payload, 'deleted_at') && op.payload.deleted_at !== null
 }
 
-/** 〔いまの記録とくらべる〕の後、〔この端末の内容で直す〕を出しても直せない件か（取り下げだけを出す） */
+/** 行が取り消されているか */
+const isDeletedRow = (row: Record<string, unknown> | null | undefined): boolean =>
+  row !== null && row !== undefined && row.deleted_at !== null && row.deleted_at !== undefined
+
+/**
+ * 〔いまの記録とくらべる〕の後、〔この端末の内容で直す〕を出しても、誰が送っても直せない件か（取り下げだけを出す）。
+ * ・ほかの端末で取り消された記録の修正（どの表も。書き換えは取り消されていない行にしか当たらず、押すたびに「さらに他の端末で変わりました」と
+ *   出て終わらなかった）
+ * ・いまの行に重ねると、データベースの決まりに当たる修正（デイの到着・欠席と、機能訓練。どちらも変えた欄だけを送るため）
+ */
 export function stoppedOpCannotFix(op: Pick<StoppedOpLike, 'table' | 'kind' | 'payload'>, row: Record<string, unknown> | null | undefined): boolean {
-  if (op.table !== 'daycare_attendance' || op.kind !== 'update' || row === null || row === undefined) return false
-  return daycareChangedSince(op.payload, row) || daycareFixRefused(op.payload, row)
+  if (op.kind !== 'update' || row === null || row === undefined) return false
+  if (op.table === 'daycare_attendance') return daycareChangedSince(op.payload, row) || daycareFixRefused(op.payload, row)
+  if (isDeletedRow(row)) return !isStoppedDelete(op)
+  return op.table === 'daycare_training_sessions' && trainingFixRefused(op.payload, row)
+}
+
+/**
+ * 過去の日の書き込みを、サーバーが現場のログインでは断る表と、その中身の呼び名（到着・帰宅の時刻＝0042・0043／機能訓練と配置＝0046・0074）。
+ * 送信待ちに載るほかの表には、日付で現場を断る決まりは無い。決まりの表は tests/daycare-past-day-table.mjs（サーバーの試験と同じ表）
+ */
+const PAST_DAY_OFFICE: Readonly<Record<string, string | undefined>> = {
+  daycare_attendance: '到着・帰宅の時刻',
+  daycare_training_sessions: '機能訓練の記録',
+  daycare_staffing: '機能訓練の配置',
+}
+
+/** 押しても必ず断られる理由。cannotFix＝誰が送っても直せない／pastDay＝現場のログインでは直せない（事務所のログインなら直せる） */
+export type StoppedOpStuck = 'cannotFix' | 'pastDay'
+
+/**
+ * 〔この端末の内容で直す〕〔もう一度送る〕を押しても必ず断られる件か（ボタンを出さずに、理由と次にする事を出す。null＝押してよい）。
+ * row は〔いまの記録とくらべる〕で読んだ行（undefined＝まだ読んでいない・null＝行が無い）。today は今日（'YYYY-MM-DD'）。
+ * 必ず断られると言い切れる時だけ止める: 役割が分からない・日付が読めない・まだくらべていない時は null（送れる件のボタンを隠さない）
+ */
+export function stoppedOpStuck(
+  op: Pick<StoppedOpLike, 'table' | 'kind' | 'state' | 'payload'>,
+  row: Record<string, unknown> | null | undefined,
+  today: string,
+  role: string | null | undefined,
+): StoppedOpStuck | null {
+  if (stoppedOpCannotFix(op, row)) return 'cannotFix'
+  if (role !== 'field' || PAST_DAY_OFFICE[op.table] === undefined) return null
+  if (isStoppedDelete(op) && isDeletedRow(row)) return null // 取り消しはもう済んでいる（外すだけ）
+  // 受け付けられなかった追加・先の記録が無い追加は、追加のまま送る（中身だけで決まる）。修正と、先の記録とぶつかった追加は、いまの行を書き換える
+  const target = op.kind === 'insert' && op.state === 'rejected' ? null : row
+  if (target === undefined || (target === null && op.kind !== 'insert')) return null
+  const day = target === null ? op.payload.day : target.day
+  if (typeof day !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(day) || day >= today) return null
+  return op.table !== 'daycare_attendance' || daycarePastTimesRefused(op.payload, target) ? 'pastDay' : null
+}
+
+/** 押しても断られる件に、ボタンの代わりに出す文（理由と、次にする事。取り下げると中身は消えるので、先に確かめる・伝える事を書く） */
+export function stoppedOpStuckText(op: Pick<StoppedOpLike, 'table'>, why: StoppedOpStuck): string {
+  if (why === 'pastDay') {
+    return `過去の日の${PAST_DAY_OFFICE[op.table] ?? '記録'}は、事務所のログインで直せます（現場の端末は当日だけ）。お名前・日付と「この端末の中身」を事務所に伝え、直してもらってから取り下げてください。`
+  }
+  return `この端末の内容では直せません。${op.table.startsWith('daycare_') ? 'デイの画面' : '記録の画面'}で今の記録を確かめてから、取り下げてください。`
+}
+
+/**
+ * 受け付けられずに止まった件のうち、送り直す前にいまの行を見せる件か（現場のログインで、過去の日を断る表だけ。ほかは今までどおり〔もう一度送る〕）。
+ * 修正の中身には対象も日付も入らないので、行を読まないと、どなたの何日の記録か・また断られるかが分からない
+ */
+export function stoppedOpLookFirst(op: StoppedOpLike, today: string, role: string | null | undefined): boolean {
+  if (op.state !== 'rejected' || role !== 'field' || PAST_DAY_OFFICE[op.table] === undefined) return false
+  return op.kind === 'update' ? op.errCode === '42501' : stoppedOpStuck(op, undefined, today, role) !== null
 }
 
 /** 「与薬の追加」「入浴（デイ）の取り消し」などの見出し */
@@ -281,6 +344,13 @@ export function stoppedOpLines(
   if (row === undefined && isStoppedDelete(op)) out.push({ label: '操作', value: 'この記録を取り消す' })
   if (row !== undefined && row !== null && typeof row.deleted_at === 'string' && row.deleted_at !== '') {
     out.push({ label: '状態', value: '取り消されています' })
+  } else if (op.table === 'daycare_training_sessions' && stoppedOpCannotFix(op, row)) {
+    // 時間だけ・理由だけの修正では、いまの結果（中止か・その理由）が欄に並ばないので、何に変わったために直せないのかを出す
+    const why = labelOf(TRAINING_CANCEL_REASON_LABEL)(row?.cancel_reason)
+    out.push({
+      label: '状態',
+      value: row?.result !== 'cancelled' ? '中止ではなくなっています' : `中止になっています${why === null ? '' : `（理由：${why}）`}`,
+    })
   } else if (stoppedOpCannotFix(op, row)) {
     // 送ろうとした欄だけを並べると、何に変わったために直せないのかが分からない（休みに変わった時は、時刻の欄が両方とも「未入力」になる）。
     // 休みの印・理由だけの修正が残るのは、押した時に休みだった方なので、いま休みでなければ「休みではなくなっています」。
@@ -298,8 +368,10 @@ export function stoppedOpLines(
   }
   const fields = FIELDS[op.table] ?? {}
   let hidden = 0
-  // 並べる欄は「この端末が送ろうとした欄」にそろえる（いまの記録も同じ欄だけ出す＝くらべやすくする）
-  for (const k of Object.keys(op.payload)) {
+  // 並べる欄は「この端末が送ろうとした欄」にそろえる（いまの記録も同じ欄だけ出す＝くらべやすくする）。
+  // 配置の取り消しだけは、送る中身に職員も時間帯も無く、利用者もいない。どの配置のことかが分からないので、いまの記録の側に出す
+  const staffingGone = op.table === 'daycare_staffing' && isStoppedDelete(op) && row !== undefined && row !== null
+  for (const k of staffingGone ? ['staff_id', 'role', 'from_time', 'to_time'] : Object.keys(op.payload)) {
     if (HIDDEN.has(k)) continue
     if (op.table === 'incidents' && k === 'detail') {
       // 事故の詳細: この端末が送ろうとした文の欄を、同じ欄の値で出す（いまの記録も同じ欄）。それ以外の欄は数だけ

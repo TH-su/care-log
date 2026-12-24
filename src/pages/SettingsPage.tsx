@@ -53,10 +53,12 @@ import { addDays, fmtDayLabel, todayIso } from '../lib/format'
 import { buildLabel, CLIENT_BUILD } from '../lib/appVersion'
 import {
   isStoppedDelete,
-  stoppedOpCannotFix,
   stoppedOpLines,
+  stoppedOpLookFirst,
   stoppedOpNeedsCompare,
   stoppedOpReason,
+  stoppedOpStuck,
+  stoppedOpStuckText,
   stoppedOpTitle,
 } from '../lib/stoppedOps'
 import { UnsentNotes } from '../components/UnsentNotes'
@@ -226,6 +228,8 @@ function SyncResultBlock({ title, result }: { title: string; result: SyncResult 
 //   〔この端末の内容で直す〕 … くらべた後にだけ出す。見せた版（rev・表示名）を渡して送り直す＝見せていない変更を上書きしない
 //   〔もう一度送る〕         … 拒否で止まった件・送り先の行が無い件。1回だけ送り直す（また止まれば止まる）
 //   〔取り下げ〕             … 確認の後。この端末（同じ端末のほかのタブを含む）から外す。見せた中身だけ
+// 押しても必ず断られる件（取り消された記録の修正・現場のログインでの過去の日の到着と帰宅の時刻など）は、送るボタンを出さずに、理由と次にする事を
+// 出す（stoppedOpStuck・2026-12-24 本人指示）。必ずと言い切れない件（役割が分からない時など）は、今までどおりボタンを出す
 // 与薬の食い違い（拒否と服用済み等）は、人が選ぶまで送らない（自動では解かない）。
 // 規律: 氏名は名簿から引くだけ（送信待ちには持たない）。中身は画面の state だけに持ち、localStorage・console に出さない
 
@@ -234,12 +238,15 @@ type StoppedMsg = { tone: 'ok' | 'warn' | 'danger'; text: string }
 /** 止まっている記録の一覧（設定画面の「未送信データ」の中に出す） */
 function StoppedOpsList({
   ops,
+  role,
   residentName,
   staffName,
   onChanged,
   notify,
 }: {
   ops: StoppedOp[]
+  /** いまのログインの役割（分からない・確かめ中は null・undefined＝ボタンを隠さない） */
+  role: MyRole | null | undefined
   residentName: (id: number) => string
   /** 職員の氏名（指導員・補助など。引けなければ「職員ID n」） */
   staffName: (id: number) => string
@@ -329,6 +336,8 @@ function StoppedOpsList({
   }
 
   if (ops.length === 0) return null
+  // 開いたまま日をまたいでも、いまの日付で「過去の日」を決める（親の today は画面を開いた日で固定）
+  const today = todayIso()
   const btn = 'min-h-tap rounded border px-3 text-base disabled:border-border disabled:text-ink3'
 
   return (
@@ -353,12 +362,12 @@ function StoppedOpsList({
             const isBusy = busy === op.qid
             const hasTarget = Object.prototype.hasOwnProperty.call(targets, op.qid)
             const target = hasTarget ? targets[op.qid] : undefined
-            const needsCompare = stoppedOpNeedsCompare(op)
+            const needsCompare = stoppedOpNeedsCompare(op) || stoppedOpLookFirst(op, today, role)
             // 取り消しを送ろうとした記録が、いまはもう取り消されている＝目的は果たされている
             const alreadyDeleted =
               isStoppedDelete(op) && target !== undefined && target !== null && typeof target.deleted_at === 'string' && target.deleted_at !== ''
-            // ほかの端末で取り消された・休みに変わったデイの出欠は、この端末の内容では直せない（押しても変わらないボタンを出さない）
-            const cannotFix = stoppedOpCannotFix(op, target)
+            // 押しても必ず断られる件（取り消された記録・休みに変わったデイの出欠・現場のログインでの過去の日など）は、送るボタンを出さない
+            const stuck = stoppedOpStuck(op, target, today, role)
             const msg = msgs[op.qid]
             return (
               <li key={op.qid} className="rounded border border-border bg-surface p-3">
@@ -379,7 +388,9 @@ function StoppedOpsList({
                       {target === null || target === undefined ? (
                         <dd className="text-base text-ink">
                           {op.kind === 'insert'
-                            ? '先の記録は見つかりません（取り消された可能性があります）。「もう一度送る」で、この端末の内容を新しく記録できます。'
+                            ? stuck !== null
+                              ? 'この日の記録は見つかりません。'
+                              : '先の記録は見つかりません（取り消された可能性があります）。「もう一度送る」で、この端末の内容を新しく記録できます。'
                             : '記録が見つかりません（取り消された可能性があります）。この端末の内容は送れないので、中身を確かめてから取り下げてください。'}
                         </dd>
                       ) : (
@@ -392,11 +403,7 @@ function StoppedOpsList({
                     </div>
                   ) : null}
                 </dl>
-                {cannotFix ? (
-                  <p className="mt-2 text-base text-ink">
-                    この端末の内容では直せません。デイの画面で今の記録を確かめてから、取り下げてください。
-                  </p>
-                ) : null}
+                {stuck !== null ? <p className="mt-2 text-base text-ink">{stoppedOpStuckText(op, stuck)}</p> : null}
                 <div className="mt-2 flex flex-wrap gap-gap">
                   {needsCompare && !hasTarget ? (
                     <button
@@ -409,7 +416,7 @@ function StoppedOpsList({
                     </button>
                   ) : null}
                   {needsCompare && hasTarget && target !== null && target !== undefined && !alreadyDeleted ? (
-                    cannotFix ? null : (
+                    stuck !== null ? null : (
                       <button
                         type="button"
                         disabled={isBusy}
@@ -423,14 +430,16 @@ function StoppedOpsList({
                   {/* 送り直してよいのは、くらべる必要が無い件（拒否・自然キーの無い追加）と、自然キーで止まった追加の
                       相手が取り消されていた時だけ。修正・表示名で行が見つからない時は送れない（版を渡せない）ので取り下げだけ */}
                   {!needsCompare || (op.kind === 'insert' && hasTarget && (target === null || target === undefined)) ? (
-                    <button
-                      type="button"
-                      disabled={isBusy}
-                      onClick={() => void resend(op, undefined)}
-                      className={`${btn} border-border-strong text-ink`}
-                    >
-                      もう一度送る
-                    </button>
+                    stuck !== null ? null : (
+                      <button
+                        type="button"
+                        disabled={isBusy}
+                        onClick={() => void resend(op, undefined)}
+                        className={`${btn} border-border-strong text-ink`}
+                      >
+                        もう一度送る
+                      </button>
+                    )
                   ) : null}
                   {alreadyDeleted ? (
                     // 取り消しはもう済んでいる（他の端末が先に取り消した）。外しても何も失わない
@@ -1774,6 +1783,7 @@ export function SettingsPage() {
         {/* 止まっている記録（申し送り以外。F02・F37） */}
         <StoppedOpsList
           ops={stoppedOps}
+          role={role}
           residentName={(id) => {
             const r = (residents ?? []).find((x) => x.id === id)
             return r ? `${r.room ? `${r.room} ` : ''}${r.name}` : `利用者ID ${id}`

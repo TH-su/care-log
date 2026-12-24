@@ -514,6 +514,35 @@ if (D === null) {
       assert.deepEqual(D.listStoppedOps().map((o) => o.qid), ['q-real'], '本当の競合まで外した／偽の競合を残した')
       assert.equal(srv.db.outings[1].end_at, null)
     })
+
+    const stoppedUpdate = async (srv) => {
+      const payload = { end_on: '2026-10-01', end_at: '14:00', edited_by: 1 }
+      lsStore.set('cl_sendQueue', JSON.stringify({ ops: [{ qid: 'q-up', table: 'outings', kind: 'update', rowId: 40, rev: 4, payload, at: 1, tries: 1, nextAt: 0, blocked: 'conflict' }] }))
+      await D.__testHooks.restartQueue()
+      D.__testHooks.setClient(srv.client)
+    }
+    it('止まった修正の送り先を読む時も、ログインの控えが無い間の0行を「行が無い」と言い切らない（見つからないと出すと、残っている記録を取り下げてしまう）', async () => {
+      const auth = { session: null }
+      const srv = server({ auth, anon: () => auth.session === null })
+      srv.db.outings.push(outingRow({ rev: 5 }))
+      await stoppedUpdate(srv)
+      assert.equal(await D.fetchQueuedOpTarget('q-up'), undefined, '読めなかっただけなのに「行が無い」とした')
+      auth.session = { access_token: 'x' }
+      assert.equal((await D.fetchQueuedOpTarget('q-up'))?.rev, 5)
+      srv.db.outings.length = 0
+      assert.equal(await D.fetchQueuedOpTarget('q-up'), null, 'ログイン中の0行は、本当に行が無い')
+    })
+    it('取り消された記録への修正は、見せた版を渡して何度送り直しても止まる（設定の画面が〔この端末の内容で直す〕を出さない理由・2026-12-24）', async () => {
+      const srv = server({ auth: { session: { access_token: 'x' } } })
+      srv.db.outings.push(outingRow({ rev: 5, deleted_at: '2026-10-01T05:00:00+00:00' }))
+      await stoppedUpdate(srv)
+      for (let i = 0; i < 2; i++) {
+        const target = await D.fetchQueuedOpTarget('q-up')
+        assert.ok(target?.deleted_at, '取り消された行も、くらべる時に読める')
+        assert.equal(await D.resendQueuedOp('q-up', { rev: target.rev }), 'conflict')
+      }
+      assert.equal(srv.db.outings[0].end_at, null)
+    })
   })
 
 

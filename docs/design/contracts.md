@@ -163,7 +163,7 @@ listStoppedOps(): StoppedOp[]                                  // 止まって�
 fetchQueuedOpTarget(qid: string): Promise<Record<string, unknown> | null | undefined>
                                                                // 止まった op の送り先のいまの行（くらべて見せる用）。update は行（取り消し済みも deleted_at 付き）、
                                                                // 自然キーで止まった追加（入浴・与薬の時間帯・服薬の時間帯）は先に記録された相手の行、表示名は { id, note_alias }、
-                                                               // それ以外は null。読めなければ undefined
+                                                               // それ以外は null。読めなければ undefined（ログインの控えが無い間に0行だった時も。「行が無い」と言い切らない）
 resendQueuedOp(qid: string, seen?: { rev?: number; alias?: string | null; id?: number }):
   Promise<'sent' | 'queued' | 'conflict' | 'rejected' | 'missing'>
                                                                // 人の選択でもう一度送る（1回だけ。また止まれば止まる）。conflict の update は見せた行の rev を、
@@ -526,6 +526,11 @@ clientBuildAllowed(minBuild: string | null, build?): boolean       // app_settin
 
 // src/lib/stoppedOps.ts（F02・F37）: listStoppedOps の中身を「何の記録の・どの日の・どんな値か」の文へ直す（読むだけ・氏名は呼び出し側が名簿から渡す・列名は出さない）
 STOPPED_TABLE_LABEL / isStoppedDelete(op) / stoppedOpTitle(op) / stoppedOpReason(op) / stoppedOpLines(...) / stoppedOpNeedsCompare(op)
+// 押しても必ず断られる件に、送るボタンを出さないための判定（2026-12-24。決まりは concurrent-entry.md 10.2。最後に決めるのはサーバー）
+stoppedOpCannotFix(op, row): boolean                              // 誰が送っても直せない（取り消された記録の修正・いまの行に重ねると check に当たる修正）
+stoppedOpStuck(op, row, today, role): 'cannotFix' | 'pastDay' | null   // null＝ボタンを出す。row は undefined＝くらべる前・null＝行が無い。pastDay＝現場のログインでの過去の日
+stoppedOpStuckText(op, why): string                               // ボタンの代わりに出す文
+stoppedOpLookFirst(op, today, role): boolean                      // 拒否で止まった件のうち、先に〔いまの記録とくらべる〕件
 
 // src/lib/presence.ts（F21〜F26。concurrent-entry.md §8）
 PRESENCE_IDLE_MS = 180000（3分） / PRESENCE_SELF_OTHER = 'あなたの別の端末'

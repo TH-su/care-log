@@ -97,7 +97,7 @@ import { matchBathPlan, monthDays, monthRange, validateBathInput } from './bath'
 import type { BathPlanEntry, BathPlanRow } from './bath'
 import { normalizeMedSlots, validateMedAdminInput } from './med'
 // デイ（せせらぎ）の記録 段階1（2026-10-22・0041）。純ロジックは daycare.ts
-import { DAYCARE_VITAL_FIELDS, absentBathAction, daycareArrivalKeys, daycareChangedSince, hmOf, isAutoOnlyAttendance, isDaycareVitalKey, validateAttendance } from './daycare'
+import { DAYCARE_VITAL_FIELDS, absentBathAction, daycareArrivalKeys, daycareChangedSince, daycareFixRefused, hmOf, isAutoOnlyAttendance, isDaycareVitalKey, validateAttendance } from './daycare'
 import type { DaycareVitalField, KeyedVital } from './daycare'
 import { DAYCARE_STATE_OFF } from './daycareChanges'
 import type { DaycareChangeKind, DaycareDayChange, DaycareDayState, DaycarePendingChange } from './daycareChanges'
@@ -3762,7 +3762,11 @@ async function verifyLandedUpdate(sb: SupabaseClient, op: RowQueueOp, cols: stri
   if (!payloadLanded(op.payload, row)) {
     // デイの到着・帰宅: 退避した後に、定時の処理の自動の帰宅（0047 の UPDATE）だけで版が1つ進んだ時は、いまの版に乗せ替えて送る
     // （圏外で押した〔帰宅〕・時刻の直し・〔休み〕が計画の時刻に負けて止まらないように＝反証 中2）
-    if (op.table === 'daycare_attendance' && rev === (op.rev as number) + 1 && row.deleted_at === null) return rebaseOverAutoLeave(sb, op, cols, rev)
+    // いまの行に重ねると必ず断られる形（圏外で押した到着の取り消しの間に、定時の処理の帰宅が入った）は、送らずに競合で止める。送ると拒否で
+    // 止まり、「未送信」に、何度押しても断られる〔もう一度送る〕が残っていた。競合なら〔いまの記録とくらべる〕から、直せない理由を出せる
+    if (op.table === 'daycare_attendance' && rev === (op.rev as number) + 1 && row.deleted_at === null && !daycareFixRefused(op.payload, row)) {
+      return rebaseOverAutoLeave(sb, op, cols, rev)
+    }
     return 'conflict'
   }
   lastLandedRev = rev
@@ -7563,7 +7567,10 @@ export async function fetchQueuedOpTarget(qid: string): Promise<Record<string, u
     }
     if (op.kind === 'update' && op.rowId !== undefined) {
       const res = await bounded(sb.from(op.table).select(`${colsOf(op.table)},deleted_at`).eq('id', op.rowId).limit(1).maybeSingle())
-      return res.error !== null ? undefined : asRecord(res.data)
+      if (res.error !== null) return undefined
+      // ログインの控えが無い間は、行があっても0行で返る（追加の側と同じ）。「見つかりません」と出すと、残っている記録を取り下げてしまう
+      if (res.data === null && (await sessionMissing(sb))) return undefined
+      return asRecord(res.data)
     }
     if (op.kind === 'alias') {
       const id = idNum(op.payload.id)

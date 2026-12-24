@@ -12,6 +12,7 @@ import { describe, it } from 'node:test'
 import assert from 'node:assert/strict'
 import { registerLoadFailure } from './ts-load.mjs'
 import { BATH_CHANGES, serverGivesBath } from './daycare-bath-table.mjs'
+import { PAST_DAY_CASES, TRAINING_PATCHES, TRAINING_REFUSED, TRAINING_ROWS } from './daycare-past-day-table.mjs'
 
 let CH = null
 let DC = null
@@ -149,15 +150,129 @@ else {
       assert.equal(SO.stoppedOpCannotFix(op({ note: '見本' }), rest), false)
       assert.equal(SO.stoppedOpCannotFix(op({ note: '見本' }), here), false)
     })
-    it('直せる時（時刻が違うだけ・休みの付け外し）と、ほかの表・取り消し・くらべる前は、今までどおり', () => {
+    it('直せる時（時刻が違うだけ・休みの付け外し）と、取り消し・くらべる前は、今までどおり', () => {
       assert.equal(SO.stoppedOpCannotFix(op({ left_at: '15:30' }), row({ left_at: '15:00' })), false)
       assert.equal(SO.stoppedOpCannotFix(op({ absent: false, absent_reason: null, arrived_at: '10:00', left_at: null }), rest), false)
       assert.equal(SO.stoppedOpCannotFix(op({ absent: true, absent_reason: 'later', arrived_at: null, left_at: null }), row()), false)
       assert.equal(SO.stoppedOpCannotFix(op({ deleted_at: '2026-12-23T05:00:00Z' }), gone), false)
-      assert.equal(SO.stoppedOpCannotFix(op({ result: 'full' }, { table: 'bath_records' }), gone), false)
       assert.equal(SO.stoppedOpCannotFix(op({ absent: true }, { kind: 'insert' }), gone), false)
       assert.equal(SO.stoppedOpCannotFix(op({ absent: true }), undefined), false)
       assert.equal(lines(op({ left_at: '15:30' }), row({ left_at: '15:00' })).some((l) => l.startsWith('状態')), false)
+    })
+    // 2026-12-24（本人指示「押しても断られるボタンの直し」）: 前は出欠だけを見ていて、ほかの記録では「直せる」としていた。書き換えはどの表でも
+    // 取り消されていない行にしか当たらない（db.ts の sendQueuedUpdate）ので、何度押しても「さらに他の端末で変わりました」と出て終わらなかった
+    it('ほかの端末で取り消された記録の修正は、どの表でも直せない。取り消しどうしが重なった時は、外すだけでよいので数えない', () => {
+      for (const [table, payload] of [
+        ['bath_records', { result: 'full' }],
+        ['med_admin', { status: 'taken' }],
+        ['fluid_intake', { amount_ml: 200 }],
+        ['daycare_training_sessions', { note: '見本' }],
+        ['daycare_home_visits', { life_status: '見本' }],
+      ]) {
+        const live = { ...TRAINING_ROWS.done, id: 1, rev: 3, resident_id: 2, day: D, deleted_at: null }
+        assert.equal(SO.stoppedOpCannotFix(op(payload, { table }), { ...live, deleted_at: '2026-12-23T05:00:00Z' }), true, table)
+        assert.equal(SO.stoppedOpCannotFix(op(payload, { table }), live), false, `${table}: 取り消されていなければ直せる`)
+        const del = op({ deleted_at: '2026-12-23T05:00:00Z' }, { table })
+        assert.equal(SO.stoppedOpCannotFix(del, { ...live, deleted_at: '2026-12-23T04:00:00Z' }), false, `${table}: 取り消しどうし`)
+      }
+      // 次にする事は、デイの記録ならデイの画面、ほかは記録の画面で確かめる
+      assert.match(SO.stoppedOpStuckText({ table: 'daycare_training_sessions' }, 'cannotFix'), /^この端末の内容では直せません。デイの画面で/)
+      assert.match(SO.stoppedOpStuckText({ table: 'fluid_intake' }, 'cannotFix'), /^この端末の内容では直せません。記録の画面で/)
+    })
+    it('機能訓練の時間だけ・理由だけの修正が、ほかの端末の中止・実施と重なって必ず断られるのは、サーバーと同じ組み合わせだけ', () => {
+      for (const [rk, r] of Object.entries(TRAINING_ROWS)) {
+        for (const [pk, patch] of Object.entries(TRAINING_PATCHES)) {
+          const o = op(patch, { table: 'daycare_training_sessions' })
+          const now = { ...r, id: 1, rev: 3, resident_id: 2, day: D, deleted_at: null }
+          assert.equal(SO.stoppedOpCannotFix(o, now), TRAINING_REFUSED.includes(`${rk}/${pk}`), `${rk}/${pk}`)
+        }
+      }
+      // 何に変わったために直せないのかを出す（時間だけの修正では、いまの結果が欄に並ばない）
+      const t = (patch, r) => lines(op(patch, { table: 'daycare_training_sessions' }), { ...r, resident_id: 2, day: D, deleted_at: null })
+      assert.ok(t({ duration_min: 30 }, TRAINING_ROWS.cancel).includes('状態：中止になっています（理由：体調不良）'), t({ duration_min: 30 }, TRAINING_ROWS.cancel).join(' / '))
+      assert.ok(t({ cancel_reason: 'time' }, TRAINING_ROWS.done).includes('状態：中止ではなくなっています'))
+    })
+  })
+  describe('現場のログインで、過去の日の書き込みが止まった時（設定の「送れていない記録」・2026-12-24 本人指示）', () => {
+    const YDAY = '2026-12-22'
+    const name = (id) => `利用者${id}`
+    const staff = (id) => `職員${id}`
+    /** 表の1件を、止まった送信待ちと「いまの行」にする（時刻は、サーバーが返す秒つきの形） */
+    const made = (c, state) => {
+      const day = c.day < 0 ? YDAY : D
+      const who = c.table === 'daycare_staffing' ? {} : { resident_id: 1 }
+      if (c.before === null) return { op: { table: c.table, kind: 'insert', state, errCode: '42501', payload: { ...who, day, ...c.send, recorded_by: 1, client_key: 'k' } }, row: null }
+      const sec = Object.fromEntries(Object.entries(c.before).map(([k, v]) => [k, typeof v === 'string' && /^\d\d:\d\d$/.test(v) ? `${v}:00` : v]))
+      return { op: { table: c.table, kind: 'update', state, errCode: '42501', payload: { ...c.send, edited_by: 1 } }, row: { id: 1, rev: 3, ...who, day, ...sec, deleted_at: null } }
+    }
+    it('ボタンを出さないのは、サーバーが必ず断る形だけ（サーバーの試験と同じ表）。事務所・管理者・役割が分からない時は、どれも出す', () => {
+      for (const c of PAST_DAY_CASES) {
+        for (const state of ['rejected', 'conflict']) {
+          const { op, row } = made(c, state)
+          assert.equal(SO.stoppedOpStuck(op, row, D, 'field'), c.refused ? 'pastDay' : null, `${c.table} ${c.name}（${state}）`)
+          for (const role of ['office', 'admin', null, undefined]) assert.equal(SO.stoppedOpStuck(op, row, D, role), null, `${c.table} ${c.name}（${role}）`)
+        }
+      }
+    })
+    it('必ず断られると言い切れない間は、ボタンを隠さない（くらべる前・行が無い修正・日付が読めない・先の記録とぶつかった追加のくらべる前）', () => {
+      const leave = made(PAST_DAY_CASES.find((c) => c.name === '前の日の帰宅を入れる'), 'rejected')
+      assert.equal(SO.stoppedOpStuck(leave.op, leave.row, D, 'field'), 'pastDay')
+      assert.equal(SO.stoppedOpStuck(leave.op, undefined, D, 'field'), null)
+      assert.equal(SO.stoppedOpStuck(leave.op, null, D, 'field'), null)
+      for (const day of [undefined, null, '', '12/22']) assert.equal(SO.stoppedOpStuck(leave.op, { ...leave.row, day }, D, 'field'), null, String(day))
+      const add = made(PAST_DAY_CASES.find((c) => c.name === '前の日の到着を追加'), 'conflict')
+      assert.equal(SO.stoppedOpStuck(add.op, undefined, D, 'field'), null)
+      // 先の記録と時刻が同じなら、その行の書き換えは通る。違えば断られる
+      const same = { id: 1, rev: 3, resident_id: 1, day: YDAY, arrived_at: '09:30:00', left_at: null, absent: false, absent_reason: null, note: null }
+      assert.equal(SO.stoppedOpStuck(add.op, same, D, 'field'), null)
+      assert.equal(SO.stoppedOpStuck(add.op, { ...same, arrived_at: '09:00:00' }, D, 'field'), 'pastDay')
+    })
+    it('受け付けられずに止まった修正は、先に〔いまの記録とくらべる〕（どなたの何日か分からないまま送り直させない）。事務所・ほかの表・ほかの理由は、今までどおり', () => {
+      const f = (over) => ({ table: 'daycare_attendance', kind: 'update', state: 'rejected', errCode: '42501', payload: { left_at: '15:30', edited_by: 1 }, ...over })
+      assert.equal(SO.stoppedOpLookFirst(f({}), D, 'field'), true)
+      assert.equal(SO.stoppedOpLookFirst(f({ table: 'daycare_training_sessions', payload: { note: '見本' } }), D, 'field'), true)
+      for (const role of ['office', 'admin', null, undefined]) assert.equal(SO.stoppedOpLookFirst(f({}), D, role), false, String(role))
+      assert.equal(SO.stoppedOpLookFirst(f({ errCode: '23514' }), D, 'field'), false)
+      assert.equal(SO.stoppedOpLookFirst(f({ errCode: null }), D, 'field'), false, '前の版が残した分は、1回送ると理由が分かる')
+      assert.equal(SO.stoppedOpLookFirst(f({ table: 'bath_records', payload: { result: 'full' } }), D, 'field'), false)
+      assert.equal(SO.stoppedOpLookFirst(f({ state: 'conflict' }), D, 'field'), false, '競合は、前からくらべてから送る')
+      // 追加は中身に日付があるので、断られる形の時だけ
+      const add = (payload) => f({ kind: 'insert', payload })
+      assert.equal(SO.stoppedOpLookFirst(add({ resident_id: 1, day: YDAY, arrived_at: '09:30', left_at: null, absent: false }), D, 'field'), true)
+      assert.equal(SO.stoppedOpLookFirst(add({ resident_id: 1, day: D, arrived_at: '09:30', left_at: null, absent: false }), D, 'field'), false)
+      assert.equal(SO.stoppedOpLookFirst(add({ resident_id: 1, day: YDAY, arrived_at: null, left_at: null, absent: true, absent_reason: 'later' }), D, 'field'), false)
+    })
+    it('誰が送っても直せない形は、そちらを先に言う（事務所に頼んでも直らない）。取り消しがもう済んでいる時は、外すだけ', () => {
+      const cut = { table: 'daycare_attendance', kind: 'update', state: 'conflict', payload: { arrived_at: null, edited_by: 1 } }
+      const left = { id: 1, rev: 4, resident_id: 1, day: YDAY, arrived_at: '09:30:00', left_at: '15:30:00', absent: false, absent_reason: null, deleted_at: null }
+      for (const role of ['field', 'office', null]) assert.equal(SO.stoppedOpStuck(cut, left, D, role), 'cannotFix')
+      const gone = { ...left, deleted_at: '2026-12-23T05:00:00Z' }
+      for (const table of ['daycare_attendance', 'daycare_training_sessions', 'daycare_staffing']) {
+        assert.equal(SO.stoppedOpStuck({ table, kind: 'update', state: 'conflict', payload: { deleted_at: 'x' } }, gone, D, 'field'), null, table)
+      }
+    })
+    it('出す文: 何が・どこでなら直せるか・次にする事。職員の画面に「自動」とは書かない（代表者の指示 2026-10-01）', () => {
+      const t = (table) => SO.stoppedOpStuckText({ table }, 'pastDay')
+      assert.equal(
+        t('daycare_attendance'),
+        '過去の日の到着・帰宅の時刻は、事務所のログインで直せます（現場の端末は当日だけ）。お名前・日付と「この端末の中身」を事務所に伝え、直してもらってから取り下げてください。',
+      )
+      assert.match(t('daycare_training_sessions'), /^過去の日の機能訓練の記録は、事務所のログインで直せます/)
+      assert.match(t('daycare_staffing'), /^過去の日の機能訓練の配置は、事務所のログインで直せます/)
+      for (const table of ['daycare_attendance', 'daycare_training_sessions', 'daycare_staffing', 'fluid_intake']) {
+        for (const why of ['pastDay', 'cannotFix']) assert.doesNotMatch(SO.stoppedOpStuckText({ table }, why), /自動/)
+      }
+    })
+    it('事務所に伝えるための「どなたの・何日の」が、くらべた後に必ず出る（配置の取り消しは、職員と役割も）', () => {
+      for (const c of PAST_DAY_CASES.filter((x) => x.refused)) {
+        const { op, row } = made(c, 'rejected')
+        const shown = SO.stoppedOpLines(op, name, row ?? undefined, staff).map((l) => `${l.label}：${l.value}`)
+        assert.ok(shown.includes('日付：12/22'), `${c.name}: ${shown.join(' / ')}`)
+        assert.ok(shown.includes(c.table === 'daycare_staffing' ? '職員：職員1' : '対象：利用者1'), `${c.name}: ${shown.join(' / ')}`)
+      }
+      const off = made(PAST_DAY_CASES.find((c) => c.name === '前の日の配置を取り消す'), 'rejected')
+      const now = SO.stoppedOpLines(off.op, name, off.row, staff).map((l) => `${l.label}：${l.value}`)
+      assert.deepEqual(now, ['日付：12/22', '職員：職員1', '役割：機能訓練指導員', 'から：9:00', 'まで：12:00'])
     })
   })
   describe('段1b 重ね方', () => {

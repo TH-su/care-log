@@ -147,6 +147,20 @@ export function trainingInputErrors(v: TrainingInput): TrainingInputErrors {
   return out
 }
 
+/**
+ * 実施記録の修正（payload）をいまの行（row）に重ねると、データベースに必ず断られるか（0046 の check: 中止には時間が無く理由がある・
+ * 中止でなければ時間があり理由が無い・「その他」は一言が要る）。修正は変えた欄だけを送るので、時間だけ・理由だけの修正が、
+ * ほかの端末の中止・実施と重なると当たる。設定の「送れていない記録」で、押しても断られるボタンを出さないために使う
+ */
+export function trainingFixRefused(payload: Record<string, unknown>, row: Record<string, unknown>): boolean {
+  const after = (k: string) => (Object.prototype.hasOwnProperty.call(payload, k) ? payload[k] : row[k]) ?? null
+  const cancelled = after('result') === 'cancelled'
+  const reason = after('cancel_reason')
+  if (cancelled !== (after('duration_min') === null) || cancelled !== (reason !== null)) return true
+  const word = after('cancel_note')
+  return reason === 'other' && (typeof word !== 'string' || word.trim() === '')
+}
+
 /** 送る形（検査を通った入力だけを渡す）。中止は時間を送らず、中止でなければ理由を送らない（DB の両向きの check に合わせる） */
 export function trainingPayload(v: TrainingInput): {
   result: TrainingResult

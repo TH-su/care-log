@@ -690,6 +690,15 @@ if (DC === null) {
       if (q.action === 'update') {
         const r = rows.find((x) => match(q, x))
         if (!r) return { data: null, error: null, status: 200 }
+        // 本物の check（0041: 帰宅には到着が要る・帰宅は到着より前にできない）。書く形が断られるかを見る試験だけで使う（opts.checks）
+        if (opts.checks === true && q.table === 'daycare_attendance') {
+          const after = { ...r, ...q.payload }
+          const [a, l] = [after.arrived_at, after.left_at].map((v) => (typeof v === 'string' ? v.slice(0, 5) : null))
+          if (l !== null && (a === null || l < a)) {
+            db.refused = (db.refused ?? 0) + 1
+            return { data: null, error: { code: '23514', message: 'check' }, status: 400 }
+          }
+        }
         Object.assign(r, q.payload, { rev: r.rev + 1 })
         return { data: { ...r }, error: null, status: 200 }
       }
@@ -1291,6 +1300,54 @@ if (DC === null) {
       await DB.flushQueue(true)
       assert.deepEqual([s3.db.daycare_attendance[0].absent, s3.db.daycare_attendance[0].arrived_at], [false, '09:50:00'], '別の端末の人の直しを黙って上書きしない')
       assert.equal(DB.listStoppedOps().filter((o) => o.table === 'daycare_attendance').length, 1)
+      await reset()
+    })
+    // 2026-12-24（本人指示「押しても断られるボタンの直し」）: 乗せ替えて送ると check（帰宅には到着が要る）に当たって「拒否」で止まり、
+    // 設定の「送れていない記録」に、何度押しても断られる〔もう一度送る〕が残っていた
+    const AUTO_LEAVE = { left_at: '15:30:00', left_auto: true, rev: 4, edited_by: null }
+    const arrivedRow = (id) => ({ id, resident_id: 1, day: T, arrived_at: '09:30:00', left_at: null, absent: false, absent_reason: null, note: null, recorded_by: 2, rev: 3, arrived_auto: false, left_auto: false, deleted_at: null, client_key: `c-${id}` })
+    it('圏外で押した到着の取り消し・直しの間に、定時の処理の帰宅が入って必ず断られる形になった時は、送らずに競合で止める', async () => {
+      for (const patch of [{ arrived_at: null }, { arrived_at: '16:10' }]) {
+        let off = false
+        const s = fakeServer({ offline: () => off, checks: true })
+        DB.__testHooks.setClient(s.client)
+        s.db.daycare_attendance.push(arrivedRow(84))
+        const cur = (await DB.fetchDaycareAttendance(T))[0]
+        off = true
+        assert.equal(await DB.updateDaycareAttendance(cur, patch, { editedBy: 2 }), 'queued')
+        Object.assign(s.db.daycare_attendance[0], AUTO_LEAVE)
+        const now = JSON.stringify(s.db.daycare_attendance[0])
+        off = false
+        await DB.flushQueue(true)
+        const st = DB.listStoppedOps().filter((o) => o.table === 'daycare_attendance')
+        assert.deepEqual(st.map((o) => o.state), ['conflict'], JSON.stringify(patch))
+        assert.equal(s.db.refused ?? 0, 0, '断られると分かっている形を送っていない')
+        assert.equal(JSON.stringify(s.db.daycare_attendance[0]), now, 'サーバーの行は変わらない')
+        await reset()
+      }
+    })
+    it('前の版で拒否（23514）のまま止まっている分も、起動し直した時の1回で競合へ移る（〔もう一度送る〕が残らない）', async () => {
+      let off = false
+      const s = fakeServer({ offline: () => off, checks: true })
+      DB.__testHooks.setClient(s.client)
+      s.db.daycare_attendance.push(arrivedRow(85))
+      const cur = (await DB.fetchDaycareAttendance(T))[0]
+      off = true
+      await DB.updateDaycareAttendance(cur, { arrived_at: null }, { editedBy: 2 })
+      Object.assign(s.db.daycare_attendance[0], AUTO_LEAVE)
+      const now = JSON.stringify(s.db.daycare_attendance[0])
+      // 前の版が残した形にして（拒否・23514）、アプリを開き直す
+      const kept = JSON.parse(lsStore.get('cl_sendQueue'))
+      const ops = Array.isArray(kept) ? kept : kept.ops
+      Object.assign(ops.find((o) => o.table === 'daycare_attendance'), { blocked: 'rejected', errCode: '23514', rejects: 10 })
+      lsStore.set('cl_sendQueue', JSON.stringify(kept))
+      await DB.__testHooks.restartQueue()
+      DB.__testHooks.setClient(s.client)
+      off = false
+      await DB.flushQueue(true)
+      assert.deepEqual(DB.listStoppedOps().filter((o) => o.table === 'daycare_attendance').map((o) => o.state), ['conflict'])
+      assert.equal(s.db.refused ?? 0, 0)
+      assert.equal(JSON.stringify(s.db.daycare_attendance[0]), now)
       await reset()
     })
     it('確認の反証 軽2: 送信待ちの手の〔到着〕が、自動の到着と自動の帰宅まで入った行に届いたら、自動の帰宅は残す（帰宅が到着より前なら外す）', async () => {
