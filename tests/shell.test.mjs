@@ -441,11 +441,12 @@ describe('★F02・F37 止まっている記録の中身を出す言葉（stoppe
     )
     assert.equal(
       S.stoppedOpStuckText(visit, 'taken'),
-      '同じ方・同じ日・同じ目的の記録がほかにあるので、このままでは直せません。ほかの記録を残す時は、取り下げてください。この端末の内容を残す時は、デイの〔機能訓練〕の画面の「居宅訪問の期限」でほかの記録を取り消し、ここに戻ってもう一度くらべると送れます。',
+      '同じ方・同じ日・同じ目的の記録がほかにあるので、このままでは直せません。同じ訪問を2回記録している時は、デイの〔機能訓練〕の画面の「居宅訪問の期限」で前回の記録を開き、要らない方の記録なら取り消して、ここに戻ってもう一度くらべてください。そうでなければ、取り下げてください。',
     )
     // 案内した欄・区画は、その名前で実在する（同じ画面の中の上下は書かない＝欄は一覧より上にあるのに「下の」と書いていた）
     assert.match(code('src/pages/SettingsPage.tsx'), /<SectionCard title="申し送りでの表示名">/)
     assert.match(code('src/components/DaycareHomeVisitSection.tsx'), /<h2 id="h-home-visit"[^>]*>\s*居宅訪問の期限/)
+    assert.match(code('src/components/DaycareHomeVisitSection.tsx'), /前回の記録を開く/)
     assert.match(code('src/components/DaycareHomeVisitSection.tsx'), /記録を取り消す/)
     assert.match(code('src/pages/DaycareTrainingPage.tsx'), /<DaycareHomeVisitSection/)
     for (const op of [alias, visit]) assert.doesNotMatch(S.stoppedOpStuckText(op, 'taken'), /[上下]の「|自動/)

@@ -7576,7 +7576,9 @@ export async function fetchQueuedOpTarget(qid: string): Promise<Record<string, u
       const id = idNum(op.payload.id)
       if (id === null) return null
       const res = await bounded(sb.from('residents').select('id,note_alias').eq('id', id).limit(1).maybeSingle())
-      return res.error !== null ? undefined : asRecord(res.data)
+      if (res.error !== null) return undefined
+      if (res.data === null && (await sessionMissing(sb))) return undefined // 上の修正と同じ
+      return asRecord(res.data)
     }
     return null
   } catch {

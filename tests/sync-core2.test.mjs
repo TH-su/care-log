@@ -532,6 +532,19 @@ if (D === null) {
       srv.db.outings.length = 0
       assert.equal(await D.fetchQueuedOpTarget('q-up'), null, 'ログイン中の0行は、本当に行が無い')
     })
+    it('止まった表示名の送り先を読む時も、ログインの控えが無い間の0行を「見つからない」と言い切らない（取り下げさせてしまう・2026-12-24 反証）', async () => {
+      const auth = { session: null }
+      const srv = server({ auth, anon: () => auth.session === null })
+      srv.db.residents.push({ id: 1, source_id: 's1', name: '利用者01', kana: null, room: '101', gender: null, care_level: null, active: true, needs_review: false, note_alias: '表示名B' })
+      lsStore.set('cl_sendQueue', JSON.stringify({ ops: [{ qid: 'al', table: 'residents', kind: 'alias', payload: { id: 1, note_alias: '表示名A', base: null }, at: 1, tries: 1, nextAt: 0, blocked: 'conflict' }] }))
+      await D.__testHooks.restartQueue()
+      D.__testHooks.setClient(srv.client)
+      assert.equal(await D.fetchQueuedOpTarget('al'), undefined)
+      auth.session = { access_token: 'x' }
+      assert.equal((await D.fetchQueuedOpTarget('al'))?.note_alias, '表示名B')
+      srv.db.residents.length = 0
+      assert.equal(await D.fetchQueuedOpTarget('al'), null, 'ログイン中の0行は、本当に居ない')
+    })
     it('ほかの記録と重なっているかを読む時も、ログインの控えが無い間は言い切らない（queuedOpTaken。「重なっていない」とも「重なっている」とも言わない・2026-12-24 本人指示）', async () => {
       const auth = { session: { access_token: 'x' } }
       const srv = server({ auth, anon: () => auth.session === null })

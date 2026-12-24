@@ -525,6 +525,16 @@ if (DB === null) {
         assert.equal(st.daycare_home_visits[0].visited_on, '2026-10-20')
         await done()
       })
+      it('相手が前の日付の時は、画面で開けるのは直そうとしている方。そちらを取り消してくらべ直すと、取り下げの案内になり、1件だけ残る', async () => {
+        const st = await stop([visitRow(), other()], { visited_on: '2026-10-20' })
+        assert.notEqual(await DB.softDeleteHomeVisit(st.daycare_home_visits[0], { editedBy: 4 }), 'conflict')
+        const again = await DB.fetchQueuedOpTarget('hv')
+        assert.equal(await DB.queuedOpTaken('hv', again), false)
+        for (const role of ['field', 'office', null]) assert.equal(SO.stoppedOpStuck(DB.listStoppedOps()[0], again, '2026-12-24', role, false), 'cannotFix', String(role))
+        assert.equal(await DB.discardQueuedOp('hv'), 'dropped')
+        assert.deepEqual(st.daycare_home_visits.filter((v) => v.deleted_at === null).map((v) => [v.id, v.visited_on]), [[71, '2026-10-20']])
+        await done()
+      })
       it('答えは、実際に送り直した結果と合う（目的だけの修正・取り消された相手・別の方・自分の行）。読めない時は言い切らない', async () => {
         for (const [name, rows, payload, want] of [
           ['目的だけの修正が重なる', [visitRow({ purpose: 'initial' }), other({ visited_on: '2026-10-21' })], { purpose: 'periodic' }, true],
