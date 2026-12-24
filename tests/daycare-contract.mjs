@@ -9,6 +9,8 @@
 // 個人情報は置かない（利用者は架空の「見本」姓・職員は 職員01 と数値IDだけ）。
 // ポリシーの形の確かめは、この移行が置いたものだけを見る（段階4（0054）の施設の守り tenant_only は tests/tenant-stage4-pg.mjs が27表とも確かめる）
 
+import { PAST_DAY_CASES } from './daycare-past-day-table.mjs'
+
 /** 準備: 職員3人・利用者6人（架空）。ID は固定（overriding system value）。氏名の空白の違い（半角・全角）も混ぜる */
 export const DAYCARE_SEED_SQL = [
   `insert into staff (id, name) overriding system value values (1, '職員01'), (2, '職員02'), (3, '職員03') on conflict (id) do nothing`,
@@ -762,6 +764,35 @@ export const DAYCARE_CASES = [
       fn: { auth: false, anon: false, definer: true },
       pol: 'insert_auth,member_only,read_auth,update_auth',
     },
+  },
+  // ── 画面（設定の「送れていない記録」）が、押しても断られるボタンを出さないために写している決まり（2026-12-24） ──
+  {
+    id: 'PD1',
+    name: '現場のログインで過去の日の書き込みを断るのは、tests/daycare-past-day-table.mjs の表のとおり（出欠は時刻が変わる時だけ・機能訓練と配置は全部）。事務所と役割なしはどれも通る',
+    async run(h) {
+      const days = (await h.pg(`select (d - 1)::text as y, d::text as t from (select (now() at time zone 'Asia/Tokyo')::date as d) x`))[0]
+      const put = (q, c, v, ck) => {
+        const row = { ...(c.table === 'daycare_staffing' ? {} : { resident_id: 1 }), day: c.day < 0 ? days.y : days.t, ...v, client_key: ck }
+        const keys = Object.keys(row)
+        return q(`insert into public.${c.table} (${keys.join(', ')}) values (${keys.map((_, n) => `$${n + 1}`).join(', ')}) returning id`, Object.values(row))
+      }
+      const diff = []
+      for (const [i, c] of PAST_DAY_CASES.entries()) {
+        for (const appRole of ['field', 'office', undefined]) {
+          await h.pg('savepoint pd')
+          const id = c.before === null ? null : (await put(h.pg, c, c.before, `pd-${i}`))[0].id
+          const set = Object.keys(c.send).map((k, n) => `${k} = $${n + 2}`)
+          const r = await h.as({ appRole }, (q) =>
+            id === null ? put(q, c, c.send, `pd-${i}`) : q(`update public.${c.table} set ${set.join(', ')} where id = $1 returning id`, [id, ...Object.values(c.send)]),
+          )
+          await h.pg('rollback to savepoint pd')
+          const got = Array.isArray(r) ? (r.length === 1 ? 'ok' : `${r.length}行`) : r.error
+          if (got !== (c.refused && appRole === 'field' ? '42501' : 'ok')) diff.push(`${c.table} ${c.name}（${appRole ?? '役割なし'}）: ${got}`)
+        }
+      }
+      return { diff }
+    },
+    expect: { diff: [] },
   },
 ]
 

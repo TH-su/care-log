@@ -8,6 +8,8 @@
 //
 // 個人情報は置かない（利用者は架空の「見本」姓・職員は 職員01 と数値IDだけ）。
 
+import { TRAINING_PATCHES, TRAINING_REFUSED, TRAINING_ROWS } from './daycare-past-day-table.mjs'
+
 export { checkDaycareCase as checkTrainingCase } from './daycare-contract.mjs'
 
 /** 準備: 職員2人・利用者3人（架空）。ID は固定（overriding system value） */
@@ -71,6 +73,29 @@ const sync = (h, rows, settings, opts = {}) =>
 const res = (r) => (Array.isArray(r) ? 'ok' : r.error)
 
 export const TRAINING_CASES = [
+  {
+    // 画面（設定の「送れていない記録」）が、押しても断られるボタンを出さないために写している決まり（2026-12-24）
+    id: 'TF1',
+    name: '実施記録の、変えた欄だけの修正が check に当たる組み合わせは、tests/daycare-past-day-table.mjs の TRAINING_REFUSED のとおり',
+    async run(h) {
+      const day = await dayOf(h, 0)
+      const diff = []
+      for (const [rk, row] of Object.entries(TRAINING_ROWS)) {
+        for (const [pk, patch] of Object.entries(TRAINING_PATCHES)) {
+          await h.pg('savepoint tf')
+          const v = { resident_id: 1, day, ...row, client_key: `tf-${rk}-${pk}` }
+          const cols = Object.keys(v)
+          const id = (await h.pg(`insert into public.daycare_training_sessions (${cols.join(', ')}) values (${cols.map((_, n) => `$${n + 1}`).join(', ')}) returning id`, Object.values(v)))[0].id
+          const set = Object.keys(patch).map((k, n) => `${k} = $${n + 2}`)
+          const r = await h.as({ appRole: 'office' }, (q) => q(`update public.daycare_training_sessions set ${set.join(', ')} where id = $1 returning id`, [id, ...Object.values(patch)]))
+          await h.pg('rollback to savepoint tf')
+          if (res(r) !== (TRAINING_REFUSED.includes(`${rk}/${pk}`) ? '23514' : 'ok')) diff.push(`${rk}/${pk}: ${res(r)}`)
+        }
+      }
+      return { diff }
+    },
+    expect: { diff: [] },
+  },
   {
     id: 'T1',
     name: '旗 input_enabled_daycare_training が false で入る・職員は書けない（0022）・デイと活動の旗は別の行のまま',
@@ -230,6 +255,25 @@ export const TRAINING_CASES = [
       initialSameDay: 'ok',
       badPurpose: '23514',
     },
+  },
+  {
+    id: 'T7b',
+    name: '居宅訪問: 訪問日・目的を、同じ方の別の記録と同じにする書き換えは 23505（役割を問わない）。相手が取り消されていれば通る（設定の画面が送るボタンを出さない理由）',
+    async run(h) {
+      const d1 = await dayOf(h, -3)
+      const d2 = await dayOf(h, -2)
+      const [a] = await addVisit(h, { on: d1, ck: 't7b-1' })
+      const [b] = await addVisit(h, { on: d2, ck: 't7b-2' })
+      const [c] = await addVisit(h, { on: d2, purpose: 'initial', ck: 't7b-3' })
+      const move = (id, set, args, who) => h.as(who, (q) => q(`update public.daycare_home_visits set ${set} where id = $1 and deleted_at is null returning id`, [id, ...args]))
+      const dayField = await move(a.id, 'visited_on = $2::date', [d2], { appRole: 'field' })
+      const dayOffice = await move(a.id, 'visited_on = $2::date', [d2], {})
+      const purpose = await move(c.id, 'purpose = $2', ['periodic'], {})
+      const gone = await move(b.id, 'deleted_at = now()', [], {})
+      const after = await move(a.id, 'visited_on = $2::date', [d2], { appRole: 'field' })
+      return { dayField: res(dayField), dayOffice: res(dayOffice), purpose: res(purpose), gone: res(gone), after: res(after) }
+    },
+    expect: { dayField: '23505', dayOffice: '23505', purpose: '23505', gone: 'ok', after: 'ok' },
   },
   {
     id: 'T8',

@@ -690,6 +690,17 @@ if (DC === null) {
       if (q.action === 'update') {
         const r = rows.find((x) => match(q, x))
         if (!r) return { data: null, error: null, status: 200 }
+        // 本物の守り（0042・0043: 現場のログインでは、過去の日の時刻を変えられない）。断る形は呼ぶ側が渡す（opts.deny）
+        if (opts.deny?.(q.table, r, q.payload) === true) return { data: null, error: { code: '42501', message: 'past' }, status: 403 }
+        // 本物の check（0041: 帰宅には到着が要る・帰宅は到着より前にできない）。書く形が断られるかを見る試験だけで使う（opts.checks）
+        if (opts.checks === true && q.table === 'daycare_attendance') {
+          const after = { ...r, ...q.payload }
+          const [a, l] = [after.arrived_at, after.left_at].map((v) => (typeof v === 'string' ? v.slice(0, 5) : null))
+          if (l !== null && (a === null || l < a)) {
+            db.refused = (db.refused ?? 0) + 1
+            return { data: null, error: { code: '23514', message: 'check' }, status: 400 }
+          }
+        }
         Object.assign(r, q.payload, { rev: r.rev + 1 })
         return { data: { ...r }, error: null, status: 200 }
       }
@@ -1292,6 +1303,121 @@ if (DC === null) {
       assert.deepEqual([s3.db.daycare_attendance[0].absent, s3.db.daycare_attendance[0].arrived_at], [false, '09:50:00'], '別の端末の人の直しを黙って上書きしない')
       assert.equal(DB.listStoppedOps().filter((o) => o.table === 'daycare_attendance').length, 1)
       await reset()
+    })
+    // 2026-12-24（本人指示「押しても断られるボタンの直し」）: 乗せ替えて送ると check（帰宅には到着が要る）に当たって「拒否」で止まり、
+    // 設定の「送れていない記録」に、何度押しても断られる〔もう一度送る〕が残っていた
+    const AUTO_LEAVE = { left_at: '15:30:00', left_auto: true, rev: 4, edited_by: null }
+    const arrivedRow = (id) => ({ id, resident_id: 1, day: T, arrived_at: '09:30:00', left_at: null, absent: false, absent_reason: null, note: null, recorded_by: 2, rev: 3, arrived_auto: false, left_auto: false, deleted_at: null, client_key: `c-${id}` })
+    it('圏外で押した到着の取り消し・直しの間に、定時の処理の帰宅が入って必ず断られる形になった時は、送らずに競合で止める', async () => {
+      for (const patch of [{ arrived_at: null }, { arrived_at: '16:10' }]) {
+        let off = false
+        const s = fakeServer({ offline: () => off, checks: true })
+        DB.__testHooks.setClient(s.client)
+        s.db.daycare_attendance.push(arrivedRow(84))
+        const cur = (await DB.fetchDaycareAttendance(T))[0]
+        off = true
+        assert.equal(await DB.updateDaycareAttendance(cur, patch, { editedBy: 2 }), 'queued')
+        Object.assign(s.db.daycare_attendance[0], AUTO_LEAVE)
+        const now = JSON.stringify(s.db.daycare_attendance[0])
+        off = false
+        await DB.flushQueue(true)
+        const st = DB.listStoppedOps().filter((o) => o.table === 'daycare_attendance')
+        assert.deepEqual(st.map((o) => o.state), ['conflict'], JSON.stringify(patch))
+        assert.equal(s.db.refused ?? 0, 0, '断られると分かっている形を送っていない')
+        assert.equal(JSON.stringify(s.db.daycare_attendance[0]), now, 'サーバーの行は変わらない')
+        await reset()
+      }
+    })
+    it('到着の取り消しの間に帰宅が入って止まった件: 出す文のとおりに、先に帰宅を取り消してからくらべ直すと、1回で送れる', async () => {
+      const SO = await import('../src/lib/stoppedOps.ts')
+      const stop = async () => {
+        let off = false
+        const s = fakeServer({ offline: () => off, checks: true })
+        DB.__testHooks.setClient(s.client)
+        s.db.daycare_attendance.push(arrivedRow(86))
+        const cur = (await DB.fetchDaycareAttendance(T))[0]
+        off = true
+        assert.equal(await DB.updateDaycareAttendance(cur, { arrived_at: null }, { editedBy: 2 }), 'queued')
+        Object.assign(s.db.daycare_attendance[0], AUTO_LEAVE)
+        off = false
+        await DB.flushQueue(true)
+        const [st] = DB.listStoppedOps()
+        const seen = await DB.fetchQueuedOpTarget(st.qid)
+        for (const role of ['field', 'office']) assert.equal(SO.stoppedOpStuck(st, seen, T, role), 'leaveFirst', role)
+        return { s, row: s.db.daycare_attendance[0], st, seen }
+      }
+      // 出していないボタンを、もし押していたら: サーバーが本当に断る（だから出さない）
+      const hidden = await stop()
+      assert.deepEqual([await DB.resendQueuedOp(hidden.st.qid, { rev: hidden.seen.rev }), hidden.s.db.refused], ['rejected', 1])
+      await reset()
+      // 文のとおり: 〔時刻を直す〕→〔帰宅を取り消す〕。止まった件が残っていても、いまの記録の方に届く
+      const { s, row, st } = await stop()
+      const now = (await DB.fetchDaycareAttendance(T)).find((a) => a.id === 86)
+      const back = await DB.updateDaycareAttendance(now, { left_at: null }, { editedBy: 2 })
+      assert.notEqual(back, 'queued')
+      assert.deepEqual([row.arrived_at, row.left_at, DB.listStoppedOps().length], ['09:30:00', null, 1])
+      const again = await DB.fetchQueuedOpTarget(st.qid)
+      for (const role of ['field', 'office']) assert.equal(SO.stoppedOpStuck(DB.listStoppedOps()[0], again, T, role), null, role)
+      assert.equal(await DB.resendQueuedOp(st.qid, { rev: again.rev }), 'sent')
+      assert.deepEqual([row.arrived_at, row.left_at, DB.listStoppedOps().length, s.db.refused ?? 0], [null, null, 0, 0])
+      await reset()
+    })
+    it('前の版で拒否（23514）のまま止まっている分も、起動し直した時の1回で競合へ移る（〔もう一度送る〕が残らない）', async () => {
+      let off = false
+      const s = fakeServer({ offline: () => off, checks: true })
+      DB.__testHooks.setClient(s.client)
+      s.db.daycare_attendance.push(arrivedRow(85))
+      const cur = (await DB.fetchDaycareAttendance(T))[0]
+      off = true
+      await DB.updateDaycareAttendance(cur, { arrived_at: null }, { editedBy: 2 })
+      Object.assign(s.db.daycare_attendance[0], AUTO_LEAVE)
+      const now = JSON.stringify(s.db.daycare_attendance[0])
+      // 前の版が残した形にして（拒否・23514）、アプリを開き直す
+      const kept = JSON.parse(lsStore.get('cl_sendQueue'))
+      const ops = Array.isArray(kept) ? kept : kept.ops
+      Object.assign(ops.find((o) => o.table === 'daycare_attendance'), { blocked: 'rejected', errCode: '23514', rejects: 10 })
+      lsStore.set('cl_sendQueue', JSON.stringify(kept))
+      await DB.__testHooks.restartQueue()
+      DB.__testHooks.setClient(s.client)
+      off = false
+      await DB.flushQueue(true)
+      assert.deepEqual(DB.listStoppedOps().filter((o) => o.table === 'daycare_attendance').map((o) => o.state), ['conflict'])
+      assert.equal(s.db.refused ?? 0, 0)
+      assert.equal(JSON.stringify(s.db.daycare_attendance[0]), now)
+      await reset()
+    })
+    it('受け付けられずに止まった修正も、くらべた版の上に1回で送る（事務所が違う中身に直した後・同じ中身に直した後）。くらべた後にまた変わっていれば止める', async () => {
+      const hm = (v) => (typeof v === 'string' ? v.slice(0, 5) : null)
+      // 現場のログイン: 過去の日の時刻が変わる書き込みだけを断る
+      const deny = (table, row, p) => table === 'daycare_attendance' && ['arrived_at', 'left_at'].some((k) => k in p && hm(p[k]) !== hm(row[k]))
+      const REST = { absent: true, absent_reason: 'later', arrived_at: null, left_at: null }
+      for (const c of [
+        { name: '違う中身', patch: { absent: true, absent_reason: 'later' }, office: { ...REST, absent_reason: 'condition' }, want: ['sent', true, 'later', null] },
+        { name: '同じ中身', patch: { left_at: '15:30' }, office: { left_at: '15:30:00' }, want: ['sent', false, null, '15:30'] },
+        { name: 'くらべた後にまた変わった', patch: { absent: true, absent_reason: 'later' }, office: { ...REST, absent_reason: 'condition' }, later: { absent_reason: 'family' }, want: ['conflict', true, 'family', null] },
+      ]) {
+        let off = false
+        const s = fakeServer({ offline: () => off, deny })
+        DB.__testHooks.setClient(s.client)
+        s.db.daycare_attendance.push(arrivedRow(87))
+        const row = s.db.daycare_attendance[0]
+        const cur = (await DB.fetchDaycareAttendance(T))[0]
+        off = true
+        assert.equal(await DB.updateDaycareAttendance(cur, c.patch, { editedBy: 2 }), 'queued')
+        off = false
+        for (let i = 0; i < 12; i++) await DB.flushQueue(true)
+        const [st] = DB.listStoppedOps()
+        assert.deepEqual([st?.state, st?.errCode, row.rev], ['rejected', '42501', 3], c.name)
+        // 事務所が先に直した
+        Object.assign(row, c.office, { rev: row.rev + 1, edited_by: 3 })
+        const seen = await DB.fetchQueuedOpTarget(st.qid)
+        assert.equal(seen.rev, 4)
+        if (c.later) Object.assign(row, c.later, { rev: row.rev + 1 })
+        const r = await DB.resendQueuedOp(st.qid, { rev: seen.rev })
+        assert.deepEqual([r, row.absent, row.absent_reason, hm(row.left_at)], c.want, c.name)
+        assert.equal(DB.listStoppedOps().length, r === 'sent' ? 0 : 1, c.name)
+        await reset()
+      }
     })
     it('確認の反証 軽2: 送信待ちの手の〔到着〕が、自動の到着と自動の帰宅まで入った行に届いたら、自動の帰宅は残す（帰宅が到着より前なら外す）', async () => {
       let off = true

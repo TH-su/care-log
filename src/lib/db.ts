@@ -97,7 +97,7 @@ import { matchBathPlan, monthDays, monthRange, validateBathInput } from './bath'
 import type { BathPlanEntry, BathPlanRow } from './bath'
 import { normalizeMedSlots, validateMedAdminInput } from './med'
 // デイ（せせらぎ）の記録 段階1（2026-10-22・0041）。純ロジックは daycare.ts
-import { DAYCARE_VITAL_FIELDS, absentBathAction, daycareArrivalKeys, daycareChangedSince, hmOf, isAutoOnlyAttendance, isDaycareVitalKey, validateAttendance } from './daycare'
+import { DAYCARE_VITAL_FIELDS, absentBathAction, daycareArrivalKeys, daycareChangedSince, daycareFixRefused, hmOf, isAutoOnlyAttendance, isDaycareVitalKey, validateAttendance } from './daycare'
 import type { DaycareVitalField, KeyedVital } from './daycare'
 import { DAYCARE_STATE_OFF } from './daycareChanges'
 import type { DaycareChangeKind, DaycareDayChange, DaycareDayState, DaycarePendingChange } from './daycareChanges'
@@ -3762,7 +3762,11 @@ async function verifyLandedUpdate(sb: SupabaseClient, op: RowQueueOp, cols: stri
   if (!payloadLanded(op.payload, row)) {
     // デイの到着・帰宅: 退避した後に、定時の処理の自動の帰宅（0047 の UPDATE）だけで版が1つ進んだ時は、いまの版に乗せ替えて送る
     // （圏外で押した〔帰宅〕・時刻の直し・〔休み〕が計画の時刻に負けて止まらないように＝反証 中2）
-    if (op.table === 'daycare_attendance' && rev === (op.rev as number) + 1 && row.deleted_at === null) return rebaseOverAutoLeave(sb, op, cols, rev)
+    // いまの行に重ねると必ず断られる形（圏外で押した到着の取り消しの間に、定時の処理の帰宅が入った）は、送らずに競合で止める。送ると拒否で
+    // 止まり、「未送信」に、何度押しても断られる〔もう一度送る〕が残っていた。競合なら〔いまの記録とくらべる〕から、直せない理由を出せる
+    if (op.table === 'daycare_attendance' && rev === (op.rev as number) + 1 && row.deleted_at === null && !daycareFixRefused(op.payload, row)) {
+      return rebaseOverAutoLeave(sb, op, cols, rev)
+    }
     return 'conflict'
   }
   lastLandedRev = rev
@@ -7563,15 +7567,58 @@ export async function fetchQueuedOpTarget(qid: string): Promise<Record<string, u
     }
     if (op.kind === 'update' && op.rowId !== undefined) {
       const res = await bounded(sb.from(op.table).select(`${colsOf(op.table)},deleted_at`).eq('id', op.rowId).limit(1).maybeSingle())
-      return res.error !== null ? undefined : asRecord(res.data)
+      if (res.error !== null) return undefined
+      // ログインの控えが無い間は、行があっても0行で返る（追加の側と同じ）。「見つかりません」と出すと、残っている記録を取り下げてしまう
+      if (res.data === null && (await sessionMissing(sb))) return undefined
+      return asRecord(res.data)
     }
     if (op.kind === 'alias') {
       const id = idNum(op.payload.id)
       if (id === null) return null
       const res = await bounded(sb.from('residents').select('id,note_alias').eq('id', id).limit(1).maybeSingle())
-      return res.error !== null ? undefined : asRecord(res.data)
+      if (res.error !== null) return undefined
+      if (res.data === null && (await sessionMissing(sb))) return undefined // 上の修正と同じ
+      return asRecord(res.data)
     }
     return null
+  } catch {
+    return undefined
+  }
+}
+
+/**
+ * 止まっている退避 op が、ほかの記録と重なっていて、いま送っても必ず断られるか（くらべて選ぶ時に、読んだ行 row と一緒に確かめる）。
+ * true＝重なる相手がいる／false＝いない・重なりで断られる種類ではない／undefined＝読めなかった（言い切らない＝ボタンを隠さない）。
+ * 断る側と同じ決まりで見る: 申し送りでの表示名＝ほかの方のお名前・表示名と同じ（sendQueuedAlias が validateNoteAlias で止める）／
+ * 居宅訪問の訪問日・目的の修正＝直した後と同じ方・同じ日・同じ目的の生きている行がほかにある（uq_daycare_home_visit・0046）
+ */
+export async function queuedOpTaken(qid: string, row: Record<string, unknown> | null): Promise<boolean | undefined> {
+  const op = queue.find((o) => o.qid === qid) ?? storedOps().find((o) => o.qid === qid)
+  if (op === undefined || row === null) return false
+  try {
+    if (op.kind === 'alias') {
+      const id = idNum(op.payload.id)
+      const alias = str(op.payload.note_alias)
+      if (id === null || alias === null) return false // 表示名を外す分は、重ならない
+      const sb = await getClient()
+      const all = await bounded(sb.from('residents').select(RESIDENT_COLS).order('id', { ascending: true }).limit(MAX_ROWS))
+      if (all.error !== null) return undefined
+      const residents = list(all.data, normalizeResident)
+      const self = residents.find((r) => r.id === id)
+      if (self === undefined) return undefined // 読めていない（ログインの控えが無い間の0行など）
+      if ((self.note_alias ?? '').trim() === alias.trim()) return false // もう同じ表示名（送れば済む）
+      return !validateNoteAlias(alias, id, residents).ok
+    }
+    if (op.kind === 'update' && op.table === 'daycare_home_visits' && row.deleted_at === null) {
+      const key = naturalKeyOf('daycare_home_visits', { ...row, ...op.payload })
+      if (key === null) return undefined
+      const sb = await getClient()
+      const found = await findByKeyResult(sb, 'daycare_home_visits', key, 'id,rev', true)
+      if (found === 'error') return undefined
+      if (found === 'none') return (await sessionMissing(sb)) ? undefined : false
+      return found.id !== op.rowId
+    }
+    return false
   } catch {
     return undefined
   }
@@ -7582,6 +7629,7 @@ export async function fetchQueuedOpTarget(qid: string): Promise<Record<string, u
  * 他の端末が先に変えていた update（conflict）は、いまの行を見せてから選ばせること: seen.rev＝見せた行の版を渡すと、
  * その版の上にこの端末の中身を書く（見せていない変更を黙って上書きしない＝渡さなければ送らずに 'conflict'）。
  * 表示名（alias）の conflict は seen.alias＝見せたいまの表示名を渡すと、それを基準にして送る（重複の確認はやり直す）。
+ * 受け付けられずに止まった update（rejected）も、くらべてから送る時は見せた版の上に書く（渡さなければ、積んだ時の版のまま）。
  * 戻り値: 'sent'＝届いた／'queued'＝まだ届いていない（送信待ちに残る）／'conflict'・'rejected'＝また止まった／'missing'＝見当たらない
  */
 export async function resendQueuedOp(
@@ -7618,6 +7666,10 @@ export async function resendQueuedOp(
       const a = seen.alias
       op.payload = { ...op.payload, base: typeof a === 'string' && a.trim() !== '' ? a.trim() : null }
     }
+  } else if (op.kind === 'update') {
+    // 積んだ時の版のまま送ると、くらべて見せた変更（事務所が先に直した分など）で必ず1回止まり、「さらに変わりました」と出ていた
+    const rev = num(seen?.rev)
+    if (rev !== null) op.rev = rev
   }
   delete op.blocked
   delete op.netFail

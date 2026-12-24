@@ -683,6 +683,21 @@ export function daycareFixRefused(payload: Record<string, unknown>, row: Record<
   }).ok
 }
 
+/**
+ * 過去の日のデイの到着・欠席の書き込みが、現場のログインでは必ず断られる形か（サーバーの守り 0042・0043 と同じ決まり。設定の「送れていない記録」の
+ * 出し分けだけに使う＝最後に決めるのはサーバー）。過去の日の行だと分かっている時に呼ぶ。
+ * ・追加（row が null）: 到着・帰宅の時刻が入っている時
+ * ・修正: 到着・帰宅の時刻が変わる時（消す時も）・時刻の入った行を取り消す時。時刻の無い休み・理由や備考だけの修正・時刻が同じままの修正は通る
+ * 決まりの表は tests/daycare-past-day-table.mjs（サーバーの試験と同じ表。条件を足す時は、先に表を直す）
+ */
+export function daycarePastTimesRefused(payload: Record<string, unknown>, row: Record<string, unknown> | null): boolean {
+  if (row === null) return hmOf(payload.arrived_at) !== null || hmOf(payload.left_at) !== null
+  const has = (k: string) => Object.prototype.hasOwnProperty.call(payload, k)
+  if (['arrived_at', 'left_at'].some((k) => has(k) && hmOf(payload[k]) !== hmOf(row[k]))) return true
+  const dead = (v: unknown) => v !== null && v !== undefined
+  return has('deleted_at') && dead(payload.deleted_at) && !dead(row.deleted_at) && (hmOf(row.arrived_at) !== null || hmOf(row.left_at) !== null)
+}
+
 // ══════════════════════════════════════════════════════════════
 // デイの画面の入浴の状態（2026-10-22 親セッション経由の本番の実測: 12:30 の自動の「全身浴」は誰も確かめないまま残っていた）
 // 自動の記録（auto=true）は「確かめていない予定値」として見分け、〔予定どおり実施〕の1タップで人の記録にする。
