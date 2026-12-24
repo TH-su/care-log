@@ -448,6 +448,12 @@ describe('★F02・F37 止まっている記録の中身を出す言葉（stoppe
     assert.equal(S.stoppedOpStuckText({ ...visit, payload: { purpose: 'initial' } }, 'taken', row), visitText('訪問日が 10/8 で、'), '目的だけを直す時')
     assert.equal(S.stoppedOpStuckText({ ...visit, payload: { purpose: 'initial', visited_on: '2026-10-08' } }, 'taken', row), visitText('訪問日が 10/8 で、'), '同じ日は1回だけ書く')
     assert.equal(S.stoppedOpStuckText({ ...visit, payload: {} }, 'taken', null), visitText(''), '日付を読めない時')
+    assert.equal(S.stoppedOpStuckText({ ...visit, payload: { visited_on: '2027-10-08' } }, 'taken', row), visitText('訪問日が 2026/10/8 か 2027/10/8 で、'), '年だけを直す時は、年も書く')
+    // 取り下げると、一緒に直した説明なども消えるので、先に書き足してもらう（訪問日・目的だけの時は出さない）
+    const moreText = '「この端末の中身」には、訪問日・目的のほかの内容もあります。取り下げると消えるので、要る時は、先に残す方の記録に書き足してください（その記録を開けない時は、取り下げずに管理者に連絡してください）。'
+    for (const more of [{ explained_to: 'family' }, { explained_on: '2026-10-09' }, { explanation: 'x' }, { life_status: 'x' }, { visitor_id: 2 }, { plan_revised: true }]) {
+      assert.equal(S.stoppedOpStuckText({ ...visit, payload: { ...visit.payload, ...more } }, 'taken', row), visitText('訪問日が 10/8 か 10/9 で、') + moreText, Object.keys(more)[0])
+    }
     need(TD, 'trainingDue')
     const opened = TD.latestVisit([row, { ...row, id: 8, visited_on: '2026-10-09' }, { ...row, id: 9, visited_on: '2026-10-20' }], 1)
     assert.equal(opened.id, 9, '関係の無い、もっと新しい訪問が開く')

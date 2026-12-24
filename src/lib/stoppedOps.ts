@@ -132,6 +132,9 @@ function pastDayRefused(
   return op.table !== 'daycare_attendance' || daycarePastTimesRefused(op.payload, target)
 }
 
+/** 居宅訪問の修正の中身のうち、重なりを決める訪問日・目的のほかの欄（db.ts の updateHomeVisit が送る欄） */
+const HOME_VISIT_MORE: ReadonlySet<string> = new Set(['visitor_id', 'life_status', 'explained_to', 'explained_on', 'explanation', 'plan_revised'])
+
 /** 押しても断られる件に、ボタンの代わりに出す文（理由と、次にする事。取り下げると中身は消えるので、先に直す・伝える事を書く）。row は、くらべて読んだ行 */
 export function stoppedOpStuckText(
   op: Pick<StoppedOpLike, 'table'> & Partial<Pick<StoppedOpLike, 'payload'>>,
@@ -152,9 +155,16 @@ export function stoppedOpStuckText(
     // 居宅訪問の画面から開けるのは、その方のいちばん新しい訪問の記録だけ（latestVisit）。直そうとしている方・重なっている相手・関係の無い別の
     // 訪問のどれが開くかは日付しだいなので、見分ける日付を書き、残す方を決めつけない。2件のどちらを取り消しても、くらべ直せば次にする事が
     // 出る（相手を取り消した→送れる・直す方を取り消した→取り下げ）
-    const days = [...new Set([row?.visited_on, op.payload?.visited_on].filter((v): v is string => md(v) !== null))].sort().map(md)
+    const raw = [...new Set([row?.visited_on, op.payload?.visited_on].filter((v): v is string => md(v) !== null).map((v) => v.slice(0, 10)))].sort()
+    // 年だけを直す時は、月日が同じになって見分けられないので、年も書く
+    const years = new Set(raw.map((v) => v.slice(0, 4))).size > 1
+    const days = raw.map((v) => (years ? `${v.slice(0, 4)}/${md(v)}` : md(v)))
     const which = days.length > 0 ? `訪問日が ${days.join(' か ')} で、` : ''
-    return `同じ方・同じ日・同じ目的の記録がほかにあるので、このままでは直せません。同じ訪問を2回記録している時は、デイの〔機能訓練〕の画面の「居宅訪問の期限」で前回の記録を開き、${which}要らない方の記録なら取り消して、ここに戻ってもう一度くらべてください。それ以外の時は、開いた記録はそのままにして、ここで取り下げてください。`
+    // 修正には変えた欄だけが入る。訪問日・目的のほかの欄（後から足した説明など）は、取り下げると消えるので、先に写してもらう
+    const more = Object.keys(op.payload ?? {}).some((k) => HOME_VISIT_MORE.has(k))
+      ? '「この端末の中身」には、訪問日・目的のほかの内容もあります。取り下げると消えるので、要る時は、先に残す方の記録に書き足してください（その記録を開けない時は、取り下げずに管理者に連絡してください）。'
+      : ''
+    return `同じ方・同じ日・同じ目的の記録がほかにあるので、このままでは直せません。同じ訪問を2回記録している時は、デイの〔機能訓練〕の画面の「居宅訪問の期限」で前回の記録を開き、${which}要らない方の記録なら取り消して、ここに戻ってもう一度くらべてください。それ以外の時は、開いた記録はそのままにして、ここで取り下げてください。${more}`
   }
   const look = `この端末の内容では直せません。${op.table.startsWith('daycare_') ? 'デイの画面' : '記録の画面'}で今の記録を確かめ、違っていれば`
   if (why === 'cannotFixPast') return `${look}事務所に伝え、直してもらってから、取り下げてください（過去の日は、事務所のログインで直せます）。`
