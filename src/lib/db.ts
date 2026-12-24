@@ -97,7 +97,7 @@ import { matchBathPlan, monthDays, monthRange, validateBathInput } from './bath'
 import type { BathPlanEntry, BathPlanRow } from './bath'
 import { normalizeMedSlots, validateMedAdminInput } from './med'
 // デイ（せせらぎ）の記録 段階1（2026-10-22・0041）。純ロジックは daycare.ts
-import { DAYCARE_VITAL_FIELDS, absentBathAction, daycareArrivalKeys, hmOf, isAutoOnlyAttendance, isDaycareVitalKey, validateAttendance } from './daycare'
+import { DAYCARE_VITAL_FIELDS, absentBathAction, daycareArrivalKeys, daycareChangedSince, hmOf, isAutoOnlyAttendance, isDaycareVitalKey, validateAttendance } from './daycare'
 import type { DaycareVitalField, KeyedVital } from './daycare'
 import { DAYCARE_STATE_OFF } from './daycareChanges'
 import type { DaycareChangeKind, DaycareDayChange, DaycareDayState, DaycarePendingChange } from './daycareChanges'
@@ -3758,6 +3758,7 @@ async function verifyLandedUpdate(sb: SupabaseClient, op: RowQueueOp, cols: stri
   const row = asRecord(res.data)
   const rev = num(row?.rev)
   if (row === null || rev === null || rev <= (op.rev as number)) return 'conflict'
+  if (op.table === 'daycare_attendance' && daycareChangedSince(op.payload, row)) return 'conflict'
   if (!payloadLanded(op.payload, row)) {
     // デイの到着・帰宅: 退避した後に、定時の処理の自動の帰宅（0047 の UPDATE）だけで版が1つ進んだ時は、いまの版に乗せ替えて送る
     // （圏外で押した〔帰宅〕・時刻の直し・〔休み〕が計画の時刻に負けて止まらないように＝反証 中2）

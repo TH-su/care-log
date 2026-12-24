@@ -22,6 +22,7 @@ import {
 } from './types.ts'
 import type {
   BathRecord,
+  BathResult,
   DaycareAbsentReason,
   DaycareAttendance,
   DaycarePlanRow,
@@ -653,6 +654,35 @@ export function absentBathAction(existing: BathRecord | null, bathingPlanned: bo
   return { kind: 'update', record: existing, confirm: !existing.auto }
 }
 
+/**
+ * デイの到着・欠席の修正（payload）を送る前に、行（row）がほかの端末で取り消された・休みに変わっているか。
+ * 取り消した行にも休みの印や時刻が残り、休みの行は時刻が空なので、送った列だけを見ると「届いていた」と同じ形になる
+ * （〔休みのままにする〕〔帰りを取り消す〕が知らせずに捨てられていた・段1b の反証4回目 重1）。
+ * ・db.ts の再送: この時は「届いていた」とせず、止めて知らせる（届いた後に他の端末が変えた時も区別できないので、残す側へ倒す）
+ * ・設定の「送れていない記録」: この端末の内容では直せない（取り消した行は直せない・休みの行には時刻だけを書けない）ので、取り下げだけを出す
+ */
+export function daycareChangedSince(payload: Record<string, unknown>, row: Record<string, unknown>): boolean {
+  const has = (k: string) => Object.prototype.hasOwnProperty.call(payload, k)
+  if (!has('deleted_at') && row.deleted_at !== null && row.deleted_at !== undefined) return true
+  // 時刻だけを直す書き込みは、休みでない行にしか出さない（休みの付け外しは absent を必ず一緒に送る）
+  return !has('absent') && (has('arrived_at') || has('left_at')) && row.absent === true
+}
+
+/**
+ * デイの到着・欠席の修正（payload）をいまの行（row）に重ねると、データベースに必ず断られるか（決まりは保存前の検証 validateAttendance と同じ1つ）。
+ * 例: 休みの印だけを送る〔休みのままにする〕や休みの理由だけの修正が、ほかの端末の〔到着〕と重なった時（見直し6回目 中2）・
+ * 〔帰宅〕が、ほかの端末の到着の取り消しと重なった時
+ */
+export function daycareFixRefused(payload: Record<string, unknown>, row: Record<string, unknown>): boolean {
+  const after = (k: string) => (Object.prototype.hasOwnProperty.call(payload, k) ? payload[k] : row[k]) ?? null
+  return !validateAttendance({
+    absent: after('absent') === true,
+    absent_reason: after('absent_reason') as DaycareAbsentReason | null,
+    arrived_at: hmOf(after('arrived_at')),
+    left_at: hmOf(after('left_at')),
+  }).ok
+}
+
 // ══════════════════════════════════════════════════════════════
 // デイの画面の入浴の状態（2026-10-22 親セッション経由の本番の実測: 12:30 の自動の「全身浴」は誰も確かめないまま残っていた）
 // 自動の記録（auto=true）は「確かめていない予定値」として見分け、〔予定どおり実施〕の1タップで人の記録にする。
@@ -664,14 +694,30 @@ export function absentBathAction(existing: BathRecord | null, bathingPlanned: bo
 /** 12:30 の自動の入浴（0015・0016 の care_auto_bath）の時刻（日本時間 'HH:MM'） */
 export const DAYCARE_AUTO_BATH_AT = '12:30'
 
-/** その日の変更で、来るのが 12:30 の自動の入浴より後になった方か */
+/** その日の変更（時間の変更・追加）で、来るのが 12:30 の自動の入浴より後になった方か */
 export function comesAfterAutoBath(c: DaycareBoardRow['change']): boolean {
-  return c?.kind === 'time' && c.start !== null && c.start > DAYCARE_AUTO_BATH_AT
+  return (c?.kind === 'time' || c?.kind === 'extra') && c.start !== null && c.start > DAYCARE_AUTO_BATH_AT
 }
 
-/** その日の変更で、12:30 の自動の入浴が入らない方か（承認済みの休み・12:30 より後に来る方。変更の無い方・旗が切の時は false） */
-export function noAutoBath(c: DaycareBoardRow['change']): boolean {
-  return c?.kind === 'absent' || comesAfterAutoBath(c)
+/**
+ * その日の変更で、12:30 の自動の入浴が入らない方か（承認済みの休み・12:30 より後に来る方。変更の無い方・旗が切の時は false）。
+ * 休業日の「訪問介護で入浴」（visit）は、デイに来る時刻と関係が無いので、休みの承認の時だけ入らない。
+ * サーバー（移行 0077）は、12:30 の時に人が到着を入れていた方には変更があっても入れるが、端末の値からは「12:30 の時」が分からない
+ * （14:10 に入れた到着・印の列が返らない行）。分からない時は入浴を「未」にする＝入浴していないのに「済」を残さない側へ倒す。
+ * 決まりの表は tests/daycare-bath-table.mjs（サーバーの試験と同じ表。条件を足す時は、先に表を直す）
+ */
+export function noAutoBath(c: DaycareBoardRow['change'], result: BathResult = 'full'): boolean {
+  return c?.kind === 'absent' || (result !== 'visit' && comesAfterAutoBath(c))
+}
+
+/**
+ * この方に 12:30 の自動の入浴が入るかを、画面では決められないか（段1b の旗が入の時だけ。切の時は false＝今までどおり）。
+ * 当日の変更は、どなたの分か決められた方にしか付かない。週間計画に記録が2つある方・氏名の食い違いなどで照合できない方・変更を読めない時は、
+ * 「変更が無い」のか「分からない」のか区別できない。サーバーは記録の番号と利用者No で見て入れないことがあるので、
+ * 〔休み〕→〔元に戻す〕で入浴を「済」にせず「未」に戻す（見直し6回目 中1・noAutoBath と同じ側へ倒す）
+ */
+export function autoBathUnknown(row: Pick<DaycareBoardRow, 'dup' | 'planned'>, s: { on: boolean; unread: boolean }): boolean {
+  return s.unread || (s.on && (row.dup || !row.planned))
 }
 
 export type DaycareBathStatus =
