@@ -411,7 +411,7 @@ function StoppedOpsList({
                     </div>
                   ) : null}
                 </dl>
-                {stuck !== null ? <p className="mt-2 text-base text-ink">{stoppedOpStuckText(op, stuck)}</p> : null}
+                {stuck !== null ? <p className="mt-2 text-base text-ink">{stoppedOpStuckText(op, stuck, target)}</p> : null}
                 <div className="mt-2 flex flex-wrap gap-gap">
                   {needsCompare && (!hasTarget || stuck !== null) ? (
                     <button

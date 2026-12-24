@@ -23,6 +23,7 @@ const UNSUPPORTED = 'この Node では TypeScript・解決フックを使えな
 
 let V = null // src/lib/appVersion.ts
 let S = null // src/lib/stoppedOps.ts
+let TD = null // src/lib/trainingDue.ts
 let VC = null // vite.config.ts
 /** 読み込めなかった理由（解決フックはあるのに読めない＝直す前の版・壊れた時は、試験を飛ばさずに赤にする） */
 const loadErrors = {}
@@ -58,6 +59,7 @@ const load = async (name, url) => {
 if (hooksOk) {
   V = await load('appVersion', '../src/lib/appVersion.ts')
   S = await load('stoppedOps', '../src/lib/stoppedOps.ts')
+  TD = await load('trainingDue', '../src/lib/trainingDue.ts')
   VC = await load('vite.config', '../vite.config.ts')
 }
 // 解決フックが無い古い Node だけ飛ばす（読めないのは失敗として出す）
@@ -439,10 +441,17 @@ describe('★F02・F37 止まっている記録の中身を出す言葉（stoppe
       S.stoppedOpStuckText(alias, 'taken'),
       'この表示名は、ほかの方のお名前・表示名と同じなので使えません。この画面の「申し送りでの表示名」で別の名前に決め直してから、取り下げてください。',
     )
-    assert.equal(
-      S.stoppedOpStuckText(visit, 'taken'),
-      '同じ方・同じ日・同じ目的の記録がほかにあるので、このままでは直せません。同じ訪問を2回記録している時は、デイの〔機能訓練〕の画面の「居宅訪問の期限」で前回の記録を開き、要らない方の記録なら取り消して、ここに戻ってもう一度くらべてください。そうでなければ、取り下げてください。',
-    )
+    // 居宅訪問の画面から開けるのは、いちばん新しい訪問だけ。それが重なっている2件のどちらでもない事もあるので、見分ける日付を文に入れる
+    const visitText = (which) => `同じ方・同じ日・同じ目的の記録がほかにあるので、このままでは直せません。同じ訪問を2回記録している時は、デイの〔機能訓練〕の画面の「居宅訪問の期限」で前回の記録を開き、${which}要らない方の記録なら取り消して、ここに戻ってもう一度くらべてください。それ以外の時は、開いた記録はそのままにして、ここで取り下げてください。`
+    assert.equal(S.stoppedOpStuckText(visit, 'taken', row), visitText('訪問日が 10/8 か 10/9 で、'))
+    assert.equal(S.stoppedOpStuckText({ ...visit, payload: { visited_on: '2026-10-01' } }, 'taken', row), visitText('訪問日が 10/1 か 10/8 で、'), '前の日へ直す時')
+    assert.equal(S.stoppedOpStuckText({ ...visit, payload: { purpose: 'initial' } }, 'taken', row), visitText('訪問日が 10/8 で、'), '目的だけを直す時')
+    assert.equal(S.stoppedOpStuckText({ ...visit, payload: { purpose: 'initial', visited_on: '2026-10-08' } }, 'taken', row), visitText('訪問日が 10/8 で、'), '同じ日は1回だけ書く')
+    assert.equal(S.stoppedOpStuckText({ ...visit, payload: {} }, 'taken', null), visitText(''), '日付を読めない時')
+    need(TD, 'trainingDue')
+    const opened = TD.latestVisit([row, { ...row, id: 8, visited_on: '2026-10-09' }, { ...row, id: 9, visited_on: '2026-10-20' }], 1)
+    assert.equal(opened.id, 9, '関係の無い、もっと新しい訪問が開く')
+    assert.doesNotMatch(S.stoppedOpStuckText(visit, 'taken', row), /10\/20/)
     // 案内した欄・区画は、その名前で実在する（同じ画面の中の上下は書かない＝欄は一覧より上にあるのに「下の」と書いていた）
     assert.match(code('src/pages/SettingsPage.tsx'), /<SectionCard title="申し送りでの表示名">/)
     assert.match(code('src/components/DaycareHomeVisitSection.tsx'), /<h2 id="h-home-visit"[^>]*>\s*居宅訪問の期限/)
@@ -539,7 +548,7 @@ describe('★F02・F37 設定画面の「送れていない記録」', () => {
     assert.match(s, guarded('target'))
     assert.match(s, guarded('undefined'))
     assert.equal(s.match(/void resend\(op, /g)?.length, 2, '判定を通らない、送るボタンが増えていないか')
-    assert.match(s, /\{stuck !== null \? <p className="mt-2 text-base text-ink">\{stoppedOpStuckText\(op, stuck\)\}<\/p> : null\}/)
+    assert.match(s, /\{stuck !== null \? <p className="mt-2 text-base text-ink">\{stoppedOpStuckText\(op, stuck, target\)\}<\/p> : null\}/)
     // 取り下げは確認の後（見せた中身を確認文にも出す）
     assert.match(s, /onClick=\{\(\) => setAskDrop\(op\)\}/)
     assert.match(s, /const r = await discardQueuedOp\(op\.qid\)/)
