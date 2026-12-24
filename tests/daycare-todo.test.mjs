@@ -257,7 +257,16 @@ else {
       // 取り消された・休みに変わった記録は、中身がもう当てはまらないかもしれない。過去の日でも、先に今の記録を確かめてもらう
       const gone = { ...left, deleted_at: '2026-12-23T05:00:00Z' }
       const rest = { ...left, absent: true, absent_reason: 'later', arrived_at: null, left_at: null }
-      for (const role of ['field', 'office', null]) for (const row of [gone, rest]) assert.equal(SO.stoppedOpStuck(leave, row, D, role), 'cannotFix')
+      for (const row of [gone, rest]) {
+        for (const role of ['office', 'admin', null]) assert.equal(SO.stoppedOpStuck(leave, row, D, role), 'cannotFix')
+        // 現場のログインでは、過去の日の記録をそこで直せない（事務所に伝える文にする）。当日は現場でも直せる
+        assert.equal(SO.stoppedOpStuck(leave, row, D, 'field'), 'cannotFixPast')
+        assert.equal(SO.stoppedOpStuck(leave, { ...row, day: D }, D, 'field'), 'cannotFix')
+      }
+      const minutes = { table: 'daycare_training_sessions', kind: 'update', state: 'conflict', payload: { duration_min: 30 } }
+      assert.equal(SO.stoppedOpStuck(minutes, gone, D, 'field'), 'cannotFixPast')
+      // 日付で断らない表は、過去の日でも現場でそこで直せる
+      assert.equal(SO.stoppedOpStuck({ table: 'bath_records', kind: 'update', state: 'conflict', payload: { note: 'x' } }, { id: 1, bath_on: YDAY, deleted_at: 'x' }, D, 'field'), 'cannotFix')
       for (const table of ['daycare_attendance', 'daycare_training_sessions', 'daycare_staffing']) {
         assert.equal(SO.stoppedOpStuck({ table, kind: 'update', state: 'conflict', payload: { deleted_at: 'x' } }, gone, D, 'field'), null, table)
       }
@@ -271,7 +280,7 @@ else {
       assert.match(t('daycare_training_sessions'), /^過去の日の機能訓練の記録は、事務所のログインで直せます/)
       assert.match(t('daycare_staffing'), /^過去の日の機能訓練の配置は、事務所のログインで直せます/)
       for (const table of ['daycare_attendance', 'daycare_training_sessions', 'daycare_staffing', 'fluid_intake']) {
-        for (const why of ['pastDay', 'leaveFirst', 'cannotFix']) assert.doesNotMatch(SO.stoppedOpStuckText({ table }, why), /自動/)
+        for (const why of ['pastDay', 'leaveFirst', 'cannotFix', 'cannotFixPast']) assert.doesNotMatch(SO.stoppedOpStuckText({ table }, why), /自動/)
       }
       // 書いてあるとおりにしても、記録がなくならない: 取り下げる前に「直す」が必ず入る
       assert.equal(
@@ -281,6 +290,10 @@ else {
       assert.equal(
         SO.stoppedOpStuckText({ table: 'daycare_attendance' }, 'cannotFix'),
         'この端末の内容では直せません。デイの画面で今の記録を確かめ、違っていればそこで直してから、取り下げてください。',
+      )
+      assert.equal(
+        SO.stoppedOpStuckText({ table: 'daycare_attendance' }, 'cannotFixPast'),
+        'この端末の内容では直せません。デイの画面で今の記録を確かめ、違っていれば事務所に伝え、直してもらってから、取り下げてください（過去の日は、事務所のログインで直せます）。',
       )
     })
     it('案内に書いた〔時刻を直す〕〔帰宅を取り消す〕は、その名前のボタンがその方の画面にあり、止まった記録がある方でも押せる', () => {

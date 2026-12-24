@@ -398,6 +398,8 @@ describe('★F02・F37 止まっている記録の中身を出す言葉（stoppe
     )
     assert.match(S.stoppedOpReason({ table: 'daycare_home_visits', state: 'rejected', errCode: '22023' }), /^▲ サーバーに受け付けられず/)
     assert.match(S.stoppedOpReason({ table: 'bath_records', state: 'conflict', errCode: null }), /他の端末で先に/)
+    // 表示名は、ほかの方と同じ時も競合で止まる。押した後の知らせは〔いまの記録とくらべる〕で消えるので、消えない理由の行にも書く
+    assert.equal(S.stoppedOpReason({ table: 'residents', state: 'conflict', errCode: null }), '▲ 他の端末で先に変更されたか、ほかの方のお名前・表示名と同じため止まっています')
   })
   it('送り直してまた止まった時の知らせ: 出ないボタンを案内しない・事実と違う理由を書かない・どこで直すかを書く（2026-12-24 本人指示）', () => {
     const t = (table, kind, r, errCode = null) => S.stoppedOpAgainText({ table, kind, errCode }, r)
@@ -408,9 +410,15 @@ describe('★F02・F37 止まっている記録の中身を出す言葉（stoppe
       '▲ この日の施設長は、ほかの端末で別の職員が選ばれています。申送の画面で今の出勤者を確かめ、違っていればそこで選び直してから、取り下げてください。',
     )
     // 表示名は、ほかの方と同じ名前の時も競合で止まる（「さらに変わりました」とは限らない）
-    assert.match(t('residents', 'alias', 'conflict'), /^▲ 送れませんでした。ほかの端末でまた変わったか、ほかの方のお名前・表示名と同じです。/)
-    assert.match(t('residents', 'alias', 'conflict'), /「申し送りでの表示名」/)
-    assert.match(t('daycare_home_visits', 'update', 'rejected', '23505'), /^▲ また受け付けられませんでした。居宅訪問の画面で/)
+    assert.match(t('residents', 'alias', 'conflict'), /^▲ 送れませんでした。ほかの端末でまた変わったか、ほかの方のお名前・表示名と同じです。この画面の「申し送りでの表示名」で/)
+    assert.match(t('daycare_home_visits', 'update', 'rejected', '23505'), /^▲ また受け付けられませんでした。デイの〔機能訓練〕の画面の「居宅訪問の期限」で/)
+    // 案内した欄・区画は、その名前で実在する（同じ画面の中の上下は書かない＝欄は一覧より上にあるのに「下の」と書いていた）
+    assert.match(code('src/pages/SettingsPage.tsx'), /<SectionCard title="申し送りでの表示名">/)
+    assert.match(code('src/components/DaycareHomeVisitSection.tsx'), /<h2 id="h-home-visit"[^>]*>\s*居宅訪問の期限/)
+    assert.match(code('src/pages/DaycareTrainingPage.tsx'), /<DaycareHomeVisitSection/)
+    for (const [table, kind, r, c] of [['attendance', 'attendance', 'conflict'], ['residents', 'alias', 'conflict'], ['daycare_home_visits', 'update', 'rejected', '23505']]) {
+      assert.doesNotMatch(t(table, kind, r, c), /[上下]の「/, table)
+    }
     // ほかは今までどおり
     assert.equal(t('bath_records', 'update', 'conflict'), '▲ その間に、さらに他の端末で変わりました。〔いまの記録とくらべる〕からもう一度選んでください。')
     for (const [table, code] of [['outings', '42501'], ['daycare_home_visits', '22023']]) {
