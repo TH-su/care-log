@@ -59,11 +59,12 @@ async function inTx(title, fn) {
   }
 }
 
-/** 日本時間の今日・曜日（0=月）・今の時刻の5分前（00:00 より前にはしない）を DB の時計で */
+/** 日本時間の今日・曜日（0=月）・今の時刻の5分前（00:00 より前にはしない。引き算は前の日の 23:55 へ回り込むので、0:05 より前は 00:00 と決める）を DB の時計で */
 async function clock() {
   const r = (await q(`select to_char((now() at time zone 'Asia/Tokyo')::date, 'YYYY-MM-DD') as day,
                              (extract(isodow from (now() at time zone 'Asia/Tokyo')::date)::int - 1) as dow,
-                             to_char(greatest((now() at time zone 'Asia/Tokyo')::time - interval '5 minutes', time '00:00'), 'HH24:MI') as st`))[0]
+                             to_char(case when (now() at time zone 'Asia/Tokyo')::time < time '00:05' then time '00:00'
+                                          else (now() at time zone 'Asia/Tokyo')::time - interval '5 minutes' end, 'HH24:MI') as st`))[0]
   return r
 }
 
