@@ -38,7 +38,13 @@ export function BoardCell({ cell, label, pending = false }: BoardCellProps) {
     )
   }
   if (cell.unavailable) {
-    return <span className="text-sm text-ink3">{cell.text}</span>
+    // 画面は「—」だけを1行で（「（カルテで確認）」が縦に折れて行が高くなり、1画面に入る方が減っていた・2026-12-25）。
+    // 意味は表の上の説明と読み上げに出す。紙は今までどおり文字まで刷る
+    return (
+      <span className="text-sm text-ink3">
+        —<span className="sr-only print:not-sr-only">{cell.text.replace(/^—/, '')}</span>
+      </span>
+    )
   }
   if (cell.text === '') {
     return (

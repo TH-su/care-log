@@ -59,6 +59,7 @@ import {
   isOtherBuildPublished,
   notePreloadError,
 } from './lib/appVersion'
+import { CARE_TOOLS_MENU_HREF } from './lib/careToolsMenu'
 import { deviceTimeZoneWarning } from './lib/format'
 import { installUserActivity, waitUserQuiet } from './lib/userActivity'
 import { clearDaycareHandoff } from './lib/daycareHandoffKey'
@@ -148,6 +149,7 @@ const loadIncidentSummaryPage = () => import('./pages/IncidentSummaryPage')
 const IncidentSummaryPage = lazy(() => loadIncidentSummaryPage().then((m) => ({ default: m.IncidentSummaryPage })))
 const loadKartePage = () => import('./pages/KartePage')
 const KartePage = lazy(() => loadKartePage().then((m) => ({ default: m.KartePage })))
+const KarteByMasterPage = lazy(() => loadKartePage().then((m) => ({ default: m.KarteByMasterPage })))
 // 今日の要注意（A5・2026-10-16 追加）。下部タブ「その他」と左レールから入る
 const loadAlertsPage = () => import('./pages/AlertsPage')
 const AlertsPage = lazy(() => loadAlertsPage().then((m) => ({ default: m.AlertsPage })))
@@ -1772,6 +1774,7 @@ function Authenticated({ deps, returnTo }: { deps: Deps; returnTo: string }) {
             <Route path="/incident/:id" element={<IncidentFormPage actorId={actorId} staff={staff} />} />
             <Route path="/karte" element={<KartePage staff={staff} />} />
             <Route path="/karte/:id" element={<KartePage staff={staff} />} />
+            <Route path="/karte/m/:masterId" element={<KarteByMasterPage />} />
             <Route path="/alerts" element={<AlertsPage actorId={actorId} />} />
             {/* ひと目ボード・見守りボード（2026-10-29 追加・読み取りだけ） */}
             <Route path="/glance" element={<GlanceBoardPage />} />
@@ -1841,6 +1844,16 @@ function Authenticated({ deps, returnTo }: { deps: Deps; returnTo: string }) {
             <span className="w-full truncate text-center text-2xs leading-tight">{item.label}</span>
           </Link>
         ))}
+        {/* 介護ツールのメニューへ戻る（2026-12-25 本人の指示）。止まっている入力がある時は beforeunload の警告が出る */}
+        <a
+          href={CARE_TOOLS_MENU_HREF}
+          className="flex h-14 min-h-tap shrink-0 flex-col items-center justify-center gap-1 border-l-2 border-transparent text-ink2"
+        >
+          <svg className="h-6 w-6" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.8} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" focusable="false">
+            <path d="M4 11l8-7 8 7M6 10v10h12V10" />
+          </svg>
+          <span className="w-full truncate text-center text-2xs leading-tight">メニュー</span>
+        </a>
       </nav>
 
       <ui.StaffPickerModal
