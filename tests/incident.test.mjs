@@ -1145,25 +1145,34 @@ describe('事故・ヒヤリハットの配線（静的検査）', () => {
     for (const t of ["'事故・ヒヤリハット'", "'事故・ヒヤリ 月次集計'", "'incident'", "'incidentSummary'"]) assert.ok(app.includes(t), t)
   })
 
-  it('記録ハブは事故だけ input_enabled_incident で封鎖を判定し（入浴・与薬・その他の判定は変えない）、その他に一覧と月次集計がある', () => {
+  it('事故・ヒヤリの入口は1つで、書く所は介護ツールの事故報告書（2026-12-25 本人の指示）', () => {
     const hub = read('../src/pages/RecordHubPage.tsx')
-    assert.match(hub, /getKindInputGate\('incident'\)/)
-    // 2026-10-24 入浴（デイ）の項目を外したので、入浴の判定（bathLocked）が抜けた
-    assert.match(hub, /key === 'incident' \? incidentLocked : key === 'med' \? medLocked : locked/)
+    assert.match(hub, /key === 'incident' \? false : key === 'med' \? medLocked : locked/)
     assert.match(hub, /to: '\/incident'/)
     const more = read('../src/pages/MorePage.tsx')
     assert.match(more, /to: '\/incident'/)
-    assert.match(more, /to: '\/incident\/summary'/)
+    assert.equal(/\/incident\/summary/.test(more), false)
     // 「記録」の入口の封鎖の判定は変えない
     assert.match(more, /const recordLocked = locked && !bathEnabled && !medEnabled/)
+    const app = read('../src/App.tsx')
+    for (const p of ['/incident', '/incident/new', '/incident/summary']) assert.ok(app.includes(`<Route path="${p}" element={<IncidentEntryPage />} />`), p)
+    // 入口の画面は記録を読まない・保存しない
+    assert.equal(/insertIncident|fetchIncidents|localStorage/.test(read('../src/pages/IncidentEntryPage.tsx')), false)
   })
 
-  it('与薬チェックの落薬・誤薬は /incident/new へ利用者 id・日付・種別だけを渡す（氏名を URL に載せない）', () => {
+  it('その方の事故報告書の住所は入居者マスタの番号だけを載せ、確認待ち・番号なしの方は方を選ぶ所から開く', async () => {
+    const { accidentReportHref, ACCIDENT_REPORT_HREF } = await import('../src/lib/accidentLinks.ts')
+    assert.equal(accidentReportHref({ source_id: 'R01', needs_review: false }), `${ACCIDENT_REPORT_HREF}?resident=R01`)
+    assert.equal(accidentReportHref({ source_id: 'R01', needs_review: true }), ACCIDENT_REPORT_HREF)
+    assert.equal(accidentReportHref({ source_id: 'x y', needs_review: false }), ACCIDENT_REPORT_HREF)
+    assert.equal(accidentReportHref(null), ACCIDENT_REPORT_HREF)
+  })
+
+  it('与薬チェックの落薬・誤薬は入口の画面へ利用者 id だけを渡す（氏名を URL に載せない）', () => {
     const med = read('../src/pages/MedRecordPage.tsx')
     assert.match(med, /事故・ヒヤリハットを記録する/)
-    assert.match(med, /new URLSearchParams\(\{ resident: String\(target\.residentId\), date: target\.day, type: 'med_error' \}\)/)
-    assert.match(med, /navigate\(`\/incident\/new\?\$\{q\.toString\(\)\}`\)/)
-    assert.equal(/今は紙の事故報告書へ/.test(med), false)
+    assert.match(med, /navigate\(`\/incident\?resident=\$\{target\.residentId\}`\)/)
+    assert.equal(/事故報告書（紙）|今は紙の事故報告書へ/.test(med), false)
   })
 
   it('月次集計は名簿を読まない（氏名を出さない）・事故の画面は日付・入力を localStorage に保存しない・console に出さない', () => {
@@ -1202,15 +1211,6 @@ describe('事故・ヒヤリハットの配線（静的検査）', () => {
     assert.equal(HV.fmtHistoryValue('incidents', 'detail', { subject_name: '利用者A' }, () => null), '（様式の欄）')
     assert.equal(HV.fmtHistoryValue('incidents', 'closed_at', null, () => null), '（空）')
     assert.match(read('../src/pages/KartePage.tsx'), /incidentDetailChangeLabels\(c\.before, c\.after\)/)
-  })
-
-  it('M2 与薬の落薬・誤薬: 事故の入力が解禁ならボタン、封鎖・確かめられない時は「事故報告書（紙）に記録してください」', () => {
-    const med = read('../src/pages/MedRecordPage.tsx')
-    assert.match(med, /getKindInputGate\('incident'\)/)
-    assert.match(med, /setIncidentEnabled\(g\.observed && g\.value === true\)/)
-    assert.match(med, /const MSG_INCIDENT_PAPER = '事故報告書（紙）に記録してください'/)
-    assert.match(med, /if \(!enabled\) \{/)
-    assert.match(med, /enabled=\{incidentEnabled\}/)
   })
 
   it('L3 集計の注記: 完了後に対応中へ戻した記録は、最後に完了した日時で判定', () => {

@@ -72,6 +72,7 @@ import {
 import { addDays, fmtDayLabel, fmtTimeHM, isoDate, todayIso } from '../lib/format'
 import { fmtRecordTime, noteIsNextMorning, timeSortKey, vitalIsNextMorning } from '../lib/nextMorning'
 import { typesText } from '../lib/incident'
+import { accidentReportHref } from '../lib/accidentLinks'
 import { BATH_SHOWN_LABEL, bathShownOf } from '../lib/bath'
 import {
   chartDomain,
@@ -2959,11 +2960,12 @@ function MedSection({ meds }: MedSectionProps) {
 // ══════════════════════════════════════════════════════════════
 
 interface IncidentSectionProps {
+  resident: Pick<Resident, 'source_id' | 'needs_review'> | null | undefined
   incidents: Incident[]
 }
 
 /** 表示期間の事故・ヒヤリハットを新しい順に（日付・区分・種別・状態） */
-function IncidentSection({ incidents }: IncidentSectionProps) {
+function IncidentSection({ resident, incidents }: IncidentSectionProps) {
   const sorted = useMemo(
     () =>
       incidents.slice().sort((a, b) => {
@@ -2976,7 +2978,13 @@ function IncidentSection({ incidents }: IncidentSectionProps) {
     <FoldCard title="事故・ヒヤリ" className="mt-4" id="karte-incident" scroll>
       {sorted.length === 0 ? (
         <div className="mt-2">
-          <EmptyBlock message="この期間の事故・ヒヤリハットの記録はありません。期間を広げてお試しください。" />
+          {/* 記録は介護ツールの事故報告書に一本化した（2026-12-25）。ここに「ありません」と出すと、事故が無いと読み違えるため行き先を出す */}
+          <a
+            href={accidentReportHref(resident)}
+            className="flex min-h-tap items-center rounded-md border border-border-strong bg-surface px-3 text-base text-link"
+          >
+            この方の事故報告書を開く（介護ツール）<span aria-hidden="true"> ›</span>
+          </a>
         </div>
       ) : (
         <ul className="mt-2 space-y-2">
@@ -4185,7 +4193,7 @@ function KarteDetail({ residentId, state, staff }: KarteDetailProps) {
             <div>
               <BathSection baths={data.baths} staffById={staffById} />
               <MedSection meds={data.meds} />
-              <IncidentSection incidents={data.incidents} />
+              <IncidentSection resident={resident} incidents={data.incidents} />
             </div>
           </div>
         </>
