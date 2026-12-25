@@ -48,6 +48,7 @@ import type { HbSnapshot } from '../lib/excretionClient'
 import type { AlertReason, ResidentTargets } from '../lib/vitalAlerts'
 import { vitalThresholds } from '../lib/vitalThresholds'
 import { fmtDayLabel, todayIso } from '../lib/format'
+import { writeMenuAlertCount } from '../lib/menuAlertCount'
 import type { FluidIntake, Meal, MedAdmin, MedSlot, MedSlotsSetting, Note, Resident, Vital } from '../lib/types'
 import { EmptyBlock, ErrorBlock, LoadingBlock, SegmentPicker } from '../components/ui'
 import {
@@ -376,6 +377,12 @@ export function AlertsPage({ actorId = null }: Props) {
 
   const fromHour = vitalThresholds().fluidShort.fromHour
   const dangerCount = alerts.filter((a) => a.reasons.some((x) => x.severity === 'danger')).length
+
+  // 介護ツールのメニューの「今日の数字」の控え（2026-12-25）。全員を見ている時の数と時刻だけを端末に残す（氏名・番号は残さない）
+  const countable = data !== null && data.day === clock.day && ordered.length > 0 && floor === FLOOR_ALL && stool.status !== 'loading'
+  useEffect(() => {
+    if (countable) writeMenuAlertCount({ day: clock.day, nowMin: clock.nowMin, count: alerts.length, danger: dangerCount })
+  }, [countable, clock, alerts.length, dangerCount])
 
   const about = `基準を外れたバイタル（平熱との差・個別の下限を含む）、摂取低下、水分不足（${fromHour}時から）、最重要の申し送り、与薬の「未」を出します。 押すとカルテのその欄へ移ります。`
   const aboutStool = '排便記録のアプリの記録から「排便なし◯日」（注意・危険。数え方は排便記録のアプリと同じ）も出します。'
