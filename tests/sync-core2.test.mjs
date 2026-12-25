@@ -514,6 +514,71 @@ if (D === null) {
       assert.deepEqual(D.listStoppedOps().map((o) => o.qid), ['q-real'], '本当の競合まで外した／偽の競合を残した')
       assert.equal(srv.db.outings[1].end_at, null)
     })
+
+    const stoppedUpdate = async (srv) => {
+      const payload = { end_on: '2026-10-01', end_at: '14:00', edited_by: 1 }
+      lsStore.set('cl_sendQueue', JSON.stringify({ ops: [{ qid: 'q-up', table: 'outings', kind: 'update', rowId: 40, rev: 4, payload, at: 1, tries: 1, nextAt: 0, blocked: 'conflict' }] }))
+      await D.__testHooks.restartQueue()
+      D.__testHooks.setClient(srv.client)
+    }
+    it('止まった修正の送り先を読む時も、ログインの控えが無い間の0行を「行が無い」と言い切らない（見つからないと出すと、残っている記録を取り下げてしまう）', async () => {
+      const auth = { session: null }
+      const srv = server({ auth, anon: () => auth.session === null })
+      srv.db.outings.push(outingRow({ rev: 5 }))
+      await stoppedUpdate(srv)
+      assert.equal(await D.fetchQueuedOpTarget('q-up'), undefined, '読めなかっただけなのに「行が無い」とした')
+      auth.session = { access_token: 'x' }
+      assert.equal((await D.fetchQueuedOpTarget('q-up'))?.rev, 5)
+      srv.db.outings.length = 0
+      assert.equal(await D.fetchQueuedOpTarget('q-up'), null, 'ログイン中の0行は、本当に行が無い')
+    })
+    it('止まった表示名の送り先を読む時も、ログインの控えが無い間の0行を「見つからない」と言い切らない（取り下げさせてしまう・2026-12-24 反証）', async () => {
+      const auth = { session: null }
+      const srv = server({ auth, anon: () => auth.session === null })
+      srv.db.residents.push({ id: 1, source_id: 's1', name: '利用者01', kana: null, room: '101', gender: null, care_level: null, active: true, needs_review: false, note_alias: '表示名B' })
+      lsStore.set('cl_sendQueue', JSON.stringify({ ops: [{ qid: 'al', table: 'residents', kind: 'alias', payload: { id: 1, note_alias: '表示名A', base: null }, at: 1, tries: 1, nextAt: 0, blocked: 'conflict' }] }))
+      await D.__testHooks.restartQueue()
+      D.__testHooks.setClient(srv.client)
+      assert.equal(await D.fetchQueuedOpTarget('al'), undefined)
+      auth.session = { access_token: 'x' }
+      assert.equal((await D.fetchQueuedOpTarget('al'))?.note_alias, '表示名B')
+      srv.db.residents.length = 0
+      assert.equal(await D.fetchQueuedOpTarget('al'), null, 'ログイン中の0行は、本当に居ない')
+    })
+    it('ほかの記録と重なっているかを読む時も、ログインの控えが無い間は言い切らない（queuedOpTaken。「重なっていない」とも「重なっている」とも言わない・2026-12-24 本人指示）', async () => {
+      const auth = { session: { access_token: 'x' } }
+      const srv = server({ auth, anon: () => auth.session === null })
+      const person = { id: 1, source_id: 's1', name: '利用者01', kana: null, room: '101', gender: null, care_level: null, active: true, needs_review: false, note_alias: null }
+      const visit = { id: 70, resident_id: 1, visited_on: '2026-10-21', purpose: 'periodic', rev: 1, deleted_at: null }
+      srv.db.residents.push(person, { ...person, id: 2, source_id: 's2', name: '利用者02', note_alias: '表示名X' })
+      srv.db.daycare_home_visits = [visit, { ...visit, id: 71, visited_on: '2026-10-20' }]
+      const stopped = { at: 1, tries: 10, nextAt: 0 }
+      lsStore.set('cl_sendQueue', JSON.stringify({ ops: [
+        { ...stopped, qid: 'al', table: 'residents', kind: 'alias', payload: { id: 1, note_alias: '表示名X', base: null }, blocked: 'conflict' },
+        { ...stopped, qid: 'hv', table: 'daycare_home_visits', kind: 'update', rowId: 70, rev: 1, payload: { visited_on: '2026-10-20', edited_by: 1 }, blocked: 'rejected', errCode: '23505', rejects: 10, authRetried: true },
+      ] }))
+      await D.__testHooks.restartQueue()
+      D.__testHooks.setClient(srv.client)
+      const seen = [['al', await D.fetchQueuedOpTarget('al')], ['hv', await D.fetchQueuedOpTarget('hv')]]
+      for (const [qid, row] of seen) assert.equal(await D.queuedOpTaken(qid, row), true, qid)
+      auth.session = null
+      for (const [qid, row] of seen) assert.equal(await D.queuedOpTaken(qid, row), undefined, qid)
+      auth.session = { access_token: 'x' }
+      srv.db.residents[1].note_alias = null
+      srv.db.daycare_home_visits[1].deleted_at = '2026-10-22T00:00:00+00:00'
+      for (const [qid, row] of seen) assert.equal(await D.queuedOpTaken(qid, row), false, qid)
+    })
+    it('取り消された記録への修正は、見せた版を渡して何度送り直しても止まる（設定の画面が〔この端末の内容で直す〕を出さない理由・2026-12-24）', async () => {
+      const srv = server({ auth: { session: { access_token: 'x' } } })
+      srv.db.outings.push(outingRow({ rev: 5, deleted_at: '2026-10-01T05:00:00+00:00' }))
+      await stoppedUpdate(srv)
+      for (let i = 0; i < 2; i++) {
+        const target = await D.fetchQueuedOpTarget('q-up')
+        assert.ok(target?.deleted_at, '取り消された行も、くらべる時に読める')
+        assert.equal(await D.resendQueuedOp('q-up', { rev: target.rev }), 'conflict')
+      }
+      assert.equal(srv.db.outings[0].end_at, null)
+    })
   })
 
 

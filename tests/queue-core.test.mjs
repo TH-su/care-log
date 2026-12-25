@@ -1035,6 +1035,47 @@ if (A === null) {
       assert.equal(A.listStoppedOps()[0]?.state, 'conflict')
     })
 
+    it('くらべる時に、ほかの方のお名前・表示名と重なっているかが分かる（queuedOpTaken）。答えは、実際に送り直した結果と合う（2026-12-24 本人指示）', async () => {
+      const queued = async (note_alias, over = {}) => {
+        await reset()
+        const srv = legacyServer({ offline: () => over.offline?.() ?? false })
+        residents(srv)
+        srv.db.residents.push({ ...srv.db.residents[1], id: 3, source_id: 'S3', name: '利用者03', active: false, note_alias: '退居の方' })
+        Object.assign(srv.db.residents[1], { note_alias: '表示名X' })
+        Object.assign(srv.db.residents[0], over.self)
+        lsStore.set('cl_sendQueue', JSON.stringify({ ops: [{ qid: 'al', table: 'residents', kind: 'alias', payload: { id: 1, note_alias, base: '前の値' }, at: 1, tries: 1, nextAt: 0, blocked: 'conflict' }] }))
+        await A.__testHooks.restartQueue()
+        A.__testHooks.setClient(srv.client)
+        return srv
+      }
+      for (const [name, value, want, self] of [
+        ['ほかの方の表示名と同じ', '表示名X', true],
+        ['空白だけ違う', ' 表示名　X ', true],
+        ['ほかの方のお名前と同じ', '利用者02', true],
+        ['退居された方の表示名と同じ', '退居の方', true],
+        ['重ならない', '表示名Y', false],
+        ['重ならない（ほかの端末が別の名前を付けていた）', '表示名Y', false, { note_alias: '表示名B' }],
+        ['もう同じ表示名になっている', '表示名Z', false, { note_alias: '表示名Z' }],
+        ['もう同じ表示名になっている（ほかの方とも同じ。送れば済む）', '表示名X', false, { note_alias: '表示名X' }],
+        ['表示名を外す', null, false, { note_alias: '表示名B' }],
+      ]) {
+        const srv = await queued(value, { self })
+        const row = await A.fetchQueuedOpTarget('al')
+        assert.equal(await A.queuedOpTaken('al', row), want, name)
+        assert.equal(await A.resendQueuedOp('al', { alias: row.note_alias }), want ? 'conflict' : 'sent', name)
+        if (!want) assert.equal(srv.db.residents[0].note_alias, value, name)
+      }
+      // 読めない時は言い切らない（ボタンを隠さない）。送り先の行が無い件は、重なりを見ない
+      let off = false
+      await queued('表示名X', { offline: () => off })
+      const row = await A.fetchQueuedOpTarget('al')
+      off = true
+      assert.equal(await A.queuedOpTaken('al', row), undefined)
+      off = false
+      assert.equal(await A.queuedOpTaken('al', null), false)
+      assert.equal(await A.queuedOpTaken('無い件', row), false)
+    })
+
     it('基準のままなら送る（2回目の退避でも基準は最初の値のまま）', async () => {
       let off = true
       const srv = legacyServer({ offline: () => off })

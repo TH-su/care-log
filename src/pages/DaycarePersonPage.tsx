@@ -598,6 +598,7 @@ export function DaycarePersonPage({ staff = undefined, actorId = null }: Daycare
     show,
     resetKey: `${residentId}:${reloadKey}`,
     todoOn: dayState.state?.on === true,
+    changesUnread: dayState.unread,
     arriveAt: dayState.state?.arrive,
   })
 

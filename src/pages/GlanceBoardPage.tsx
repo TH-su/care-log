@@ -266,25 +266,23 @@ export function GlanceBoardPage() {
   const awayCount = rows.filter((r) => r.away !== null).length
 
   return (
-    <div className="mx-auto w-full max-w-7xl p-4">
-      <h1 className="text-xl font-heavy text-ink">見守りボード</h1>
+    <div className="mx-auto w-full max-w-7xl p-4 lg:pt-0 print:pt-4">
+      {/* 画面では題名を上の帯に1回だけ出す（ほかの一覧と同じ）。紙は今までどおり見出しと説明を刷る。
+          広い画面では時点・並び・読み直しを1行にし、説明は畳む（1画面で見える方を増やす・2026-12-25 本人の指示） */}
+      <h1 className="hidden text-xl font-heavy text-ink print:block">見守りボード</h1>
       {data ? (
-        <p className="tabular mt-1 text-sm text-ink2">
+        <p className="tabular text-sm text-ink2 print:mt-1">
           {fmtDayLabel(data.day)} {hm(data.nowMin)} 時点（日本時間）
         </p>
       ) : null}
-      <p className="mt-1 text-sm text-ink2">
-        全員の直近7日の様子を、その前の28日とくらべて1行ずつ出します。行を押すとその方のひと目ボードへ移ります。
-      </p>
-      <p className="mt-1 text-sm text-ink2">
-        <span className="font-bold text-danger">!!</span> 要注意・<span className="font-bold text-warn">!</span> 注意・
-        <span aria-hidden="true">·</span> なし・{BOARD_UNAVAILABLE_TEXT}＝この端末では読めない（カルテで確かめてください）。
-        排便は排便記録のアプリの直近14日、体重は体重管理アプリの記録です。入院中・外泊中の方は印を数えません。
+      <p className="mt-1 text-sm text-ink2 lg:hidden print:block">{ABOUT}</p>
+      <p className="mt-1 text-sm text-ink2 lg:hidden print:block">
+        <SignLegend /> {ABOUT_SOURCES}
       </p>
 
-      <div className="mt-3 flex flex-wrap items-end gap-gap">
+      <div className="mt-3 flex flex-wrap items-end gap-gap lg:mt-1">
         <div className="min-w-0 flex-1">
-          <h2 className="text-sm text-ink2">並び</h2>
+          <h2 className="text-sm text-ink2 lg:sr-only print:not-sr-only">並び</h2>
           <div className="mt-1">
             <BoardSortToggle value={sort} onChange={onSort} />
           </div>
@@ -298,8 +296,16 @@ export function GlanceBoardPage() {
           最新を読み込む
         </button>
       </div>
+      <details className="hidden text-sm text-ink2 lg:block print:hidden">
+        <summary className="inline-flex min-h-tap cursor-pointer items-center">
+          <SignLegend />
+          <span className="ml-2 text-link">くわしい説明</span>
+        </summary>
+        <p>{ABOUT}</p>
+        <p className="mt-1">{ABOUT_SOURCES}</p>
+      </details>
 
-      <div className="mt-3">
+      <div className="mt-3 lg:mt-1">
         {state.status === 'loading' ? (
           <LoadingBlock label="見守りボードの記録を読み込み中です…" />
         ) : state.status === 'error' ? (
@@ -308,12 +314,14 @@ export function GlanceBoardPage() {
           <EmptyBlock message="在籍の方がいません。名簿（入居者マスタ）を確かめてください。" />
         ) : (
           <>
-            {data?.targets === null ? <PartialNote text={NOTE_TARGETS} /> : null}
-            {limits.failed ? <VitalLimitsFailedNote className="mb-2" onRetry={() => void limits.refresh()} /> : null}
-            {data?.range.meds === null ? <PartialNote text={NOTE_MEDS} /> : data?.medTable === null ? <PartialNote text={NOTE_MED_ROWS} /> : null}
-            {data?.range.incidents === null ? <PartialNote text={NOTE_INCIDENTS} /> : null}
-            <SourceNote what="排便" state={stool} unconfigured={MSG_EXCRETION_UNCONFIGURED} />
-            <SourceNote what="体重" state={weight} unconfigured={MSG_WEIGHT_UNCONFIGURED} />
+            <div className="lg:flex lg:flex-wrap lg:gap-x-6 print:block">
+              {data?.targets === null ? <PartialNote text={NOTE_TARGETS} /> : null}
+              {limits.failed ? <VitalLimitsFailedNote className="mb-2" onRetry={() => void limits.refresh()} /> : null}
+              {data?.range.meds === null ? <PartialNote text={NOTE_MEDS} /> : data?.medTable === null ? <PartialNote text={NOTE_MED_ROWS} /> : null}
+              {data?.range.incidents === null ? <PartialNote text={NOTE_INCIDENTS} /> : null}
+              <SourceNote what="排便" state={stool} unconfigured={MSG_EXCRETION_UNCONFIGURED} />
+              <SourceNote what="体重" state={weight} unconfigured={MSG_WEIGHT_UNCONFIGURED} />
+            </div>
             <p role="status" className="mb-2 text-base text-ink">
               印のある方 <span className="tabular font-bold">{marked}</span> 名
               {dangerCount > 0 ? (
@@ -335,6 +343,20 @@ export function GlanceBoardPage() {
         )}
       </div>
     </div>
+  )
+}
+
+const ABOUT = '全員の直近7日の様子を、その前の28日とくらべて1行ずつ出します。行を押すとその方のひと目ボードへ移ります。'
+const ABOUT_SOURCES =
+  '排便は排便記録のアプリの直近14日、体重は体重管理アプリの記録です。入院中・外泊中の方は印を数えません。'
+
+/** 印の凡例（画面の表では読めないマスを「—」だけで出す） */
+function SignLegend() {
+  return (
+    <span>
+      <span className="font-bold text-danger">!!</span> 要注意・<span className="font-bold text-warn">!</span> 注意・
+      <span aria-hidden="true">·</span> なし・{BOARD_UNAVAILABLE_TEXT}＝この端末では読めない（カルテで確かめてください）。
+    </span>
   )
 }
 

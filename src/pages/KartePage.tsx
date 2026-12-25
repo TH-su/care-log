@@ -37,7 +37,9 @@ import { createContext, useCallback, useContext, useEffect, useId, useLayoutEffe
 import type { ReactNode } from 'react'
 import type { RefObject } from 'react'
 import { flushSync } from 'react-dom'
-import { Link, useParams, useSearchParams } from 'react-router-dom'
+import { Link, Navigate, useParams, useSearchParams } from 'react-router-dom'
+import { PersonScreens } from '../components/PersonScreens'
+import { residentByMasterId } from '../lib/personScreens'
 import {
   cachedMyRole,
   canEditTargets,
@@ -512,6 +514,9 @@ interface ResidentListProps {
   state: ResidentsState
 }
 
+/** 階の列の中の並び（広い画面だけ2列。紙は1列のまま） */
+const FLOOR_LIST = 'mt-2 space-y-2 lg:grid lg:grid-cols-2 lg:gap-1.5 lg:space-y-0 print:block print:space-y-2'
+
 function ResidentList({ state }: ResidentListProps) {
   const { residents, loading, error, reload } = state
   const [q, setQ] = useState('')
@@ -621,32 +626,36 @@ function ResidentList({ state }: ResidentListProps) {
   })
 
   return (
-    <div className={`mx-auto w-full px-4 pb-4 print:pt-4 ${order === 'kana' ? 'max-w-6xl' : 'max-w-4xl'}`}>
+    <div className={`mx-auto w-full px-4 pb-4 print:pt-4 ${order === 'kana' ? 'max-w-6xl' : 'max-w-4xl lg:max-w-7xl print:max-w-4xl'}`}>
       {/* 画面では題名を上の帯（「カルテ」）に1回だけ出す（2026-12-09 本人指示）。紙は今までどおり見出しを刷る */}
       <h1 className="hidden text-xl font-heavy text-ink print:block">カルテ（利用者一覧）</h1>
-      <Link to="/glance" className="inline-flex min-h-tap items-center text-base text-link print:hidden">見守りボード（全員の直近の様子）<span aria-hidden="true"> ›</span></Link>
-      <p className="mt-1 text-sm text-ink2">
-        利用者を選ぶと、その方のバイタル・食事水分・申し送りをまとめて表示します。
-      </p>
+      {/* 広い画面では絞り込み・並び・見守りボードを1行に並べ、階の列の中を2列にする（全員が1画面に入るように・2026-12-25 本人の指示）。
+          狭い画面と紙は今までどおり */}
+      <div className="lg:grid lg:grid-cols-[minmax(0,1fr)_auto_auto] lg:items-end lg:gap-gap print:block">
+        <Link to="/glance" className="inline-flex min-h-tap items-center text-base text-link lg:order-3 print:hidden">見守りボード（全員の直近の様子）<span aria-hidden="true"> ›</span></Link>
+        <p className="mt-1 text-sm text-ink2 lg:hidden print:block">
+          利用者を選ぶと、その方のバイタル・食事水分・申し送りをまとめて表示します。
+        </p>
 
-      <div className="mt-3">
-        <label htmlFor={fieldId} className="block text-sm text-ink2">
-          絞り込み（氏名・かな・居室）
-        </label>
-        <input
-          id={fieldId}
-          type="text"
-          value={q}
-          onChange={(e) => setQ(e.target.value)}
-          autoComplete="off"
-          placeholder="氏名の一部を入力"
-          className="mt-1 min-h-tap w-full rounded border border-border bg-surface px-3 text-base text-ink"
-        />
-      </div>
+        <div className="mt-3 lg:mt-0 print:mt-3">
+          <label htmlFor={fieldId} className="block text-sm text-ink2">
+            絞り込み（氏名・かな・居室）
+          </label>
+          <input
+            id={fieldId}
+            type="text"
+            value={q}
+            onChange={(e) => setQ(e.target.value)}
+            autoComplete="off"
+            placeholder="氏名の一部を入力"
+            className="mt-1 min-h-tap w-full rounded border border-border bg-surface px-3 text-base text-ink"
+          />
+        </div>
 
-      {/* 並び（2026-11-07 本人指示）: 居室順＝今までの1列の一覧／五十音順＝入居者マスタの五十音順のように行ごとにまとめてカードで並べる */}
-      <div className="mt-3 print:hidden">
-        <SegmentPicker options={LIST_ORDER_OPTIONS} value={order} onChange={onOrderChange} ariaLabel="利用者一覧の並び" />
+        {/* 並び（2026-11-07 本人指示）: 居室順＝今までの1列の一覧／五十音順＝入居者マスタの五十音順のように行ごとにまとめてカードで並べる */}
+        <div className="mt-3 lg:mt-0 lg:w-64 print:hidden">
+          <SegmentPicker options={LIST_ORDER_OPTIONS} value={order} onChange={onOrderChange} ariaLabel="利用者一覧の並び" />
+        </div>
       </div>
 
       <div className="mt-3">
@@ -720,7 +729,7 @@ function ResidentList({ state }: ResidentListProps) {
                       <h2 className="rounded border-l-4 border-ink2 bg-surface2 px-3 py-2 text-base font-bold text-ink">
                         {g.floor}階 <span className="tabular text-sm font-normal text-ink2">{g.people.length}名</span>
                       </h2>
-                      <ul className="mt-2 space-y-2">{g.people.map((r) => residentRow(r))}</ul>
+                      <ul className={FLOOR_LIST}>{g.people.map((r) => residentRow(r))}</ul>
                     </section>
                   ))}
                 </div>
@@ -729,7 +738,7 @@ function ResidentList({ state }: ResidentListProps) {
                     <h2 className="rounded border-l-4 border-ink2 bg-surface2 px-3 py-2 text-base font-bold text-ink">
                       階の分からない方 <span className="tabular text-sm font-normal text-ink2">{floorGroups.unknown.length}名</span>
                     </h2>
-                    <ul className="mt-2 space-y-2">{floorGroups.unknown.map((r) => residentRow(r))}</ul>
+                    <ul className={FLOOR_LIST}>{floorGroups.unknown.map((r) => residentRow(r))}</ul>
                   </section>
                 ) : null}
               </>
@@ -4052,6 +4061,7 @@ function KarteDetail({ residentId, state, staff }: KarteDetailProps) {
               マスタ同期で確認待ちの利用者です（名簿の氏名と食い違っています）。設定の「要確認の利用者」で内容を確かめてください。
             </p>
           ) : null}
+          <PersonScreens resident={resident} />
         </header>
 
         <div className="cl-karte-period mt-3">
@@ -4223,6 +4233,31 @@ export function KartePage({ residents, staff }: KartePageProps = {}) {
 
   if (residentId == null) return <ResidentList state={state} />
   return <KarteDetail residentId={residentId} state={state} staff={staff} />
+}
+
+/**
+ * 入居者マスタの番号でカルテを開く（/karte/m/:masterId・2026-12-25）。介護ツール・訪問診療の「この方の画面：」から来る道。
+ * 番号だけを受け取り、名簿の1人に決まった時だけその方のカルテへ移る（決まらない時は開かずに理由を出す）
+ */
+export function KarteByMasterPage() {
+  const { masterId = '' } = useParams<{ masterId: string }>()
+  const { residents, loading, error, reload } = useResidents()
+  const hit = residentByMasterId(residents, masterId)
+  if (hit) return <Navigate to={`/karte/${hit.id}`} replace />
+  return (
+    <div className="mx-auto w-full max-w-2xl p-4">
+      {loading ? (
+        <LoadingBlock label="この方のカルテを探しています…" />
+      ) : error ? (
+        <ErrorBlock message={error} onRetry={reload} />
+      ) : (
+        <ErrorBlock message="この方をケアログの名簿で確かめられませんでした（マスタ同期の前・確認待ち・退去の方など）。一覧から選んでください。" />
+      )}
+      <Link to="/karte" className="mt-3 inline-flex min-h-tap items-center text-base text-link">
+        利用者一覧を開く<span aria-hidden="true"> ›</span>
+      </Link>
+    </div>
+  )
 }
 
 export default KartePage
