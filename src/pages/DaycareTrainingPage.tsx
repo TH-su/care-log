@@ -82,6 +82,7 @@ import {
   dualRoleWithoutTime,
   instructorFor,
   previousProgram,
+  programItems,
   sessionOf,
   sessionText,
   sessionsOutsideTargets,
@@ -758,6 +759,19 @@ export function DaycareTrainingPage({ staff = undefined, actorId = null }: Dayca
     </p>
   )
 
+  /** 内容を1項目1行で出す（1項目なら今までどおりの1行） */
+  const programLines = (program: string) => programItems(program).map((x, i) => (
+    <Fragment key={i}>
+      {i > 0 ? (
+        <>
+          <span className="sr-only">、</span>
+          <br />
+        </>
+      ) : null}
+      {x}
+    </Fragment>
+  ))
+
   // 上の段は詰める（2026-11-09 代表者の指示「一括入力の画面で、もっと多くの行が出るように」）
   const header = (
     <div className="space-y-2">
@@ -925,7 +939,7 @@ export function DaycareTrainingPage({ staff = undefined, actorId = null }: Dayca
                     <th scope="col" className={`sticky top-0 z-20 ${DAYCARE_CATEGORY_CLS.training.band} px-2 py-2 text-sm font-bold text-ink`}>
                       結果
                     </th>
-                    {/* 2026-11-10 計画D: 申し送りの列（見出しの帯は今の灰＝分類の色の外。iPad 横 1180px で横に送らずに入る＝実測 1001px／枠 1034px） */}
+                    {/* 2026-11-10 計画D: 申し送りの列（見出しの帯は今の灰＝分類の色の外。iPad 横 1180px で横に送らずに入る＝2026-12-26 に長い内容・長い職員名を入れて実測 953px／枠 1034px） */}
                     <th scope="col" className="sticky top-0 z-20 bg-surface2 px-1 py-2 text-sm font-bold text-ink2">
                       申し送り
                     </th>
@@ -993,17 +1007,17 @@ export function DaycareTrainingPage({ staff = undefined, actorId = null }: Dayca
                             </div>
                           </th>
                           <td className="px-2 py-1">
-                            {/* 内容と指導員の列は上限の幅で折り返す（ふつうの文字の大きさで、結果のボタンまで横スクロールなしで見えるように）。
-                                折り返した2行が押せる高さ（44px）に収まるよう行の間を詰める（2026-11-09） */}
-                            <div className="max-w-36 leading-tight">
+                            {/* 2026-12-26 本人の指示: 決まった文（前回の記録なし・〔完了〕で選ぶ）は1行に収める。内容が複数項目の時は1項目1行。
+                                長い自由文だけ上限の幅で折り返す */}
+                            <div className="max-w-44 leading-tight">
                               {s !== null ? (
-                                <span className="text-base leading-tight text-ink">{s.program}</span>
+                                <span className="text-base leading-tight text-ink">{programLines(s.program)}</span>
                               ) : fresh === null ? (
                                 <span className="text-base leading-tight text-ink2">—</span>
                               ) : prev !== null ? (
-                                <span className="text-base leading-tight text-ink2">前回: {prev}</span>
+                                <span className="text-base leading-tight text-ink2">前回: {programLines(prev)}</span>
                               ) : (
-                                <span className="text-base leading-tight text-ink2">—（前回の記録なし）</span>
+                                <span className="whitespace-nowrap text-sm leading-tight text-ink2">—（前回の記録なし）</span>
                               )}
                             </div>
                           </td>
@@ -1021,7 +1035,7 @@ export function DaycareTrainingPage({ staff = undefined, actorId = null }: Dayca
                             )}
                           </td>
                           <td className="px-2 py-1">
-                            <div className="max-w-32 leading-tight">
+                            <div className="max-w-44 leading-tight">
                               {s !== null ? (
                                 <span className="text-base leading-tight text-ink">{staffName(s.instructor_id)}</span>
                               ) : fresh === null ? (
@@ -1029,7 +1043,7 @@ export function DaycareTrainingPage({ staff = undefined, actorId = null }: Dayca
                               ) : fresh.instructor_id !== null ? (
                                 <span className="text-base leading-tight text-ink2">予定: {staffName(fresh.instructor_id)}</span>
                               ) : (
-                                <span className="text-base leading-tight text-ink2">—（〔完了〕で選ぶ）</span>
+                                <span className="whitespace-nowrap text-sm leading-tight text-ink2">—（〔完了〕で選ぶ）</span>
                               )}
                             </div>
                           </td>

@@ -75,6 +75,9 @@ export default {
       spacing: {
         tap: 'var(--tap-min)',
         gap: 'var(--tap-gap)',
+        // デイの「バイタル・食事」の表の列（2026-12-26: 〔完食〕を入れても iPad 横で横に送らずに収める幅。既定の目盛りは 20 の次が 24）
+        22: '5.5rem',
+        23: '5.75rem',
       },
       fontWeight: {
         normal: 'var(--fw-normal)',

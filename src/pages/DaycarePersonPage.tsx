@@ -107,6 +107,8 @@ import {
   fluidAmountError,
   fluidTotalOf,
   haibenAppHref,
+  isLunchFull,
+  lunchFullPatch,
   lunchLabel,
   mealSourceLabel,
   personNav,
@@ -935,18 +937,24 @@ export function DaycarePersonPage({ staff = undefined, actorId = null }: Daycare
   // ── 描画 ──
   const goDay = (d: string) => navigate(personPath(residentId, d, today), { replace: true })
   const header = (
-    <div className="space-y-3">
-      <div className="flex flex-wrap items-center justify-between gap-gap">
+    <div className="space-y-2">
+      {/* 一覧へ・日付・更新・記録者を1段に並べる（入らない時だけ折り返す・2026-12-26 本人の指示） */}
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
         {/* 表示中の日が今日でない時は、その日の今日の画面へ戻る（?day=・2026-11-10 計画E 反証 軽5。今日の画面は ?day= を1回だけ読んで消す） */}
         <Link
           to={daycareDayPath(day, today)}
-          className="inline-flex min-h-tap items-center rounded border border-border-strong bg-surface px-4 text-base text-ink"
+          className="inline-flex min-h-tap items-center rounded border border-border-strong bg-surface px-3 text-base text-ink"
         >
           <span aria-hidden="true">‹ </span>デイの一覧へ
         </Link>
-        <RecorderBar actorId={actorId} staff={staff ?? null} />
-      </div>
-      <div className="flex flex-wrap items-center gap-gap" role="group" aria-label="日付">
+        <button
+          type="button"
+          onClick={() => setReloadKey((n) => n + 1)}
+          className="min-h-tap rounded border border-border-strong bg-surface px-3 text-base text-ink"
+        >
+          最新に更新
+        </button>
+        <div className="flex flex-wrap items-center gap-gap" role="group" aria-label="日付">
         <button
           type="button"
           onClick={() => goDay(addDays(day, -1))}
@@ -968,23 +976,18 @@ export function DaycarePersonPage({ staff = undefined, actorId = null }: Daycare
         >
           <span aria-hidden="true">›</span>
         </button>
-        <button
-          type="button"
-          onClick={() => setReloadKey((n) => n + 1)}
-          className="min-h-tap rounded border border-border-strong bg-surface px-4 text-base text-ink"
-        >
-          最新に更新
-        </button>
+        </div>
+        <RecorderBar actorId={actorId} staff={staff ?? null} className="ml-auto" />
       </div>
       {gate !== null && !(gate.observed && gate.value === true) ? (
-        <p role="status" className="rounded-lg border border-warn bg-warn-bg p-3 text-base text-ink">
+        <p role="status" className="rounded-lg border border-warn bg-warn-bg px-3 py-1.5 text-base text-ink">
           <span aria-hidden="true">▲ </span>
           {gate.forbidden ? FORBIDDEN_REASON : gate.outdated ? OUTDATED_REASON : gate.observed ? `${kindBlockedMessage('daycare')}。記録の閲覧はできます。` : MSG_GATE_UNKNOWN}
         </p>
       ) : null}
       {data !== null && data.memoAt !== null ? (
         // 電波が無く、今日の画面が読んだ控えで開いた（親の検収 中1）。押した記録は送信待ちに積み、電波が戻ると送って読み直す
-        <p role="status" className="rounded-lg border border-warn bg-warn-bg p-3 text-base text-ink">
+        <p role="status" className="rounded-lg border border-warn bg-warn-bg px-3 py-1.5 text-base text-ink">
           <span aria-hidden="true">▲ </span>
           サーバーに届かないため、今日の一覧で読んだ時点（{new Date(data.memoAt).toTimeString().slice(0, 5)}）の内容です。押した記録は送信待ちに積みます（つながると自動で送信します）。
         </p>
@@ -999,7 +1002,7 @@ export function DaycarePersonPage({ staff = undefined, actorId = null }: Daycare
 
   if (!validId) {
     return (
-      <div className="mx-auto w-full max-w-3xl space-y-4 p-4">
+      <div className="mx-auto w-full max-w-6xl space-y-2">
         {header}
         <ErrorBlock message="開く方が分かりませんでした。デイの一覧から開き直してください。" />
       </div>
@@ -1007,7 +1010,7 @@ export function DaycarePersonPage({ staff = undefined, actorId = null }: Daycare
   }
   if ((loading && data === null) || (data !== null && data.day !== day && error === null)) {
     return (
-      <div className="mx-auto w-full max-w-3xl space-y-4 p-4">
+      <div className="mx-auto w-full max-w-6xl space-y-2">
         {header}
         <LoadingBlock label="この方の記録を読み込んでいます…" />
       </div>
@@ -1015,7 +1018,7 @@ export function DaycarePersonPage({ staff = undefined, actorId = null }: Daycare
   }
   if (error !== null && (data === null || data.day !== day)) {
     return (
-      <div className="mx-auto w-full max-w-3xl space-y-4 p-4">
+      <div className="mx-auto w-full max-w-6xl space-y-2">
         {header}
         <ErrorBlock message={error} onRetry={() => setReloadKey((n) => n + 1)} />
       </div>
@@ -1057,18 +1060,25 @@ export function DaycarePersonPage({ staff = undefined, actorId = null }: Daycare
     dayState.state?.on === true && row !== undefined && !attPending && day <= today && (day === today || canEditPastDaycareTimes(role))
       ? daycareTodoOf(row, { pastDay: day < today, nowHm: clock, arrive: dayState.state.arrive, bathOf: () => bath, recordsOf: () => 'unknown' })
       : null
-  const opBtn = 'min-h-tap min-w-tap rounded border border-border-strong bg-surface px-4 text-base text-ink disabled:text-ink3'
+  const opBtn = 'min-h-tap min-w-tap rounded border border-border-strong bg-surface px-3 text-base text-ink disabled:text-ink3'
   const opPrimary =
-    'min-h-tap min-w-tap rounded border border-primary bg-primary px-4 text-base font-bold text-primary-ink disabled:border-border disabled:bg-surface2 disabled:text-ink3'
-  const opDanger = 'min-h-tap min-w-tap rounded border border-danger bg-surface px-4 text-base text-danger disabled:border-border disabled:text-ink3'
+    'min-h-tap min-w-tap rounded border border-primary bg-primary px-3 text-base font-bold text-primary-ink disabled:border-border disabled:bg-surface2 disabled:text-ink3'
+  // 〔完食〕の塗り（完食の時）。枠だけの時と同じ幅にして、押した時に隣の〔拒食〕を動かさない
+  const opFull =
+    'min-h-tap min-w-tap rounded border-2 border-primary bg-primary px-3 text-base font-bold text-primary-ink disabled:border-border disabled:bg-surface2 disabled:text-ink3'
+  const opPrimaryLine =
+    'min-h-tap min-w-tap rounded border-2 border-primary bg-surface px-3 text-base font-bold text-primary disabled:border-border disabled:text-ink3'
+  const opDanger = 'min-h-tap min-w-tap rounded border border-danger bg-surface px-3 text-base text-danger disabled:border-border disabled:text-ink3'
   const opRest =
-    'min-h-tap min-w-[5rem] rounded border-2 border-border-strong bg-surface px-4 text-base font-bold text-ink disabled:border-border disabled:text-ink3'
+    'min-h-tap min-w-[4rem] rounded border-2 border-border-strong bg-surface px-3 text-base font-bold text-ink disabled:border-border disabled:text-ink3'
   const lunchRow = mealRowOf('lunch')
   const lunch = mealShown('lunch')
   const snack = mealShown('snack')
   const queuedNow = queuedFluids[personKey] ?? null
   const fluidTotal = fluidTotalOf(fluidsOf, residentId, data.day) + (queuedNow?.ml ?? 0)
-  const sectionCls = 'rounded-lg border border-border bg-surface p-3 space-y-2'
+  // 2026-12-26 本人の指示（1画面で多くの情報を見る）: 欄は見出し・いまの値・操作を横に続けて並べる（入らない時だけ折り返す）。
+  // 押す所の高さ 44px と間 8px は変えない。知らせの帯は w-full で1段を使う
+  const sectionCls = 'flex flex-wrap items-center gap-x-3 gap-y-1 rounded-lg border border-border bg-surface px-2.5 py-1.5'
   /** 昼食・おやつ・水分の欄を押せるか（食事・水分を読めていない時は押せない） */
   const intakeWritable = canWrite && data.intakeOk
   const intakeFailedNote = data.intakeOk ? null : (
@@ -1077,26 +1087,26 @@ export function DaycarePersonPage({ staff = undefined, actorId = null }: Daycare
         <span aria-hidden="true">▲ </span>
         {MSG_INTAKE_FAILED}
       </p>
-      <button type="button" onClick={() => setReloadKey((n) => n + 1)} className="min-h-tap rounded border border-border-strong bg-surface px-4 text-base text-ink">
+      <button type="button" onClick={() => setReloadKey((n) => n + 1)} className="min-h-tap rounded border border-border-strong bg-surface px-3 text-base text-ink">
         再試行
       </button>
     </div>
   )
   const chipCls = (on: boolean) =>
     on
-      ? 'min-h-tap min-w-tap rounded border-2 border-primary bg-primary px-2 text-lg font-bold text-primary-ink'
-      : 'min-h-tap min-w-tap rounded border border-border-strong bg-surface px-2 text-lg text-ink disabled:text-ink3'
+      ? 'min-h-tap min-w-tap rounded border-2 border-primary bg-primary px-2 text-base font-bold text-primary-ink'
+      : 'min-h-tap min-w-tap rounded border border-border-strong bg-surface px-2 text-base text-ink disabled:text-ink3'
 
   const exDay = ex.status === 'ok' && ex.view.linked ? (ex.view.days.find((d) => d.day === data.day) ?? null) : null
 
   return (
-    <div className="mx-auto w-full max-w-3xl space-y-4 p-4">
+    <div className="mx-auto w-full max-w-6xl space-y-2">
       {header}
       {limits.failed ? <VitalLimitsFailedNote className="" onRetry={() => void limits.refresh()} /> : null}
 
-      <section aria-label="この方" className="rounded-lg border border-border bg-surface p-3">
+      <section aria-label="この方" className="rounded-lg border border-border bg-surface px-2.5 py-1.5">
         <div className="flex flex-wrap items-center justify-between gap-gap">
-          <div className="min-w-0">
+          <div className="flex min-w-0 flex-wrap items-baseline gap-x-3">
             <h2 className="text-xl font-bold text-ink">{name}</h2>
             {resident?.kana ? <p className="text-sm text-ink2">{resident.kana}</p> : null}
             <p className="text-base text-ink2">
@@ -1109,7 +1119,7 @@ export function DaycarePersonPage({ staff = undefined, actorId = null }: Daycare
               type="button"
               onClick={() => nav.prev !== null && navigate(personPath(nav.prev, day, today))}
               disabled={nav.prev === null}
-              className="min-h-tap rounded border border-border-strong bg-surface px-4 text-base text-ink disabled:text-ink3"
+              className="min-h-tap rounded border border-border-strong bg-surface px-3 text-base text-ink disabled:text-ink3"
             >
               <span aria-hidden="true">‹ </span>前の方
             </button>
@@ -1117,7 +1127,7 @@ export function DaycarePersonPage({ staff = undefined, actorId = null }: Daycare
               type="button"
               onClick={() => nav.next !== null && navigate(personPath(nav.next, day, today))}
               disabled={nav.next === null}
-              className="min-h-tap rounded border border-border-strong bg-surface px-4 text-base text-ink disabled:text-ink3"
+              className="min-h-tap rounded border border-border-strong bg-surface px-3 text-base text-ink disabled:text-ink3"
             >
               次の方<span aria-hidden="true"> ›</span>
             </button>
@@ -1125,8 +1135,12 @@ export function DaycarePersonPage({ staff = undefined, actorId = null }: Daycare
         </div>
       </section>
 
+      {/* 1024px 以上は2列（左＝到着・バイタル・入浴・昼食・おやつ・水分／右＝活動・機能訓練・排泄）。欄の順は今までと同じ（昼食の〔拒食〕は割合の前・いまの値はボタンの後ろ）。
+          左の列の最低 39rem は、主食・副食の 0〜10 が1行に入る幅（幅 1080px の iPad でも折り返さない） */}
+      <div className="space-y-2 lg:grid lg:grid-cols-[minmax(min(39rem,70%),3fr)_minmax(0,2fr)] lg:items-start lg:gap-2 lg:space-y-0">
+      <div className="min-w-0 space-y-2">
       <section aria-labelledby="h-att" className={sectionCls}>
-        <h3 id="h-att" className="text-lg font-bold text-ink">
+        <h3 id="h-att" className="text-base font-bold text-ink">
           到着・帰宅・休み
         </h3>
         {row === undefined ? (
@@ -1145,7 +1159,7 @@ export function DaycarePersonPage({ staff = undefined, actorId = null }: Daycare
               msgs={ops.rowMsg}
               onTodo={ops.onTodo}
             >
-              {(rows) => (rows.length > 0 ? <div className="divide-y divide-border rounded border border-warn bg-warn-bg">{rows}</div> : null)}
+              {(rows) => (rows.length > 0 ? <div className="w-full divide-y divide-border rounded border border-warn bg-warn-bg">{rows}</div> : null)}
             </DaycareTodoRows>
             {row.state === 'absent' ? null : hospitalizedPlanned ? (
               <p className="text-base text-ink2">週間計画で入院中です。</p>
@@ -1233,7 +1247,7 @@ export function DaycarePersonPage({ staff = undefined, actorId = null }: Daycare
         {opsMsg !== undefined ? (
           <p
             role={opsMsg.tone === 'danger' ? 'alert' : 'status'}
-            className={`rounded border p-2 text-sm text-ink ${
+            className={`w-full rounded border p-2 text-sm text-ink ${
               opsMsg.tone === 'danger' ? 'border-danger bg-danger-bg' : opsMsg.tone === 'warn' ? 'border-warn bg-warn-bg' : 'border-border bg-surface2'
             }`}
           >
@@ -1244,28 +1258,47 @@ export function DaycarePersonPage({ staff = undefined, actorId = null }: Daycare
       </section>
 
       <section aria-labelledby="h-vital" className={sectionCls}>
-        <h3 id="h-vital" className="text-lg font-bold text-ink">
+        <h3 id="h-vital" className="text-base font-bold text-ink">
           バイタル
         </h3>
-        <ul className="flex flex-wrap gap-x-4 gap-y-1 text-base text-ink">
+        <ul className="flex flex-wrap gap-x-3 gap-y-1 text-base text-ink">
           {DAYCARE_VITAL_FIELDS.map((f) => {
-            const v = latestOf(f)
-            const lv = vitalLevel(f, v, targets.get(residentId), limits.lookup(residentId, data.day))
+            const value = (x: DaycareVitalField) => {
+              const v = latestOf(x)
+              const lv = vitalLevel(x, v, targets.get(residentId), limits.lookup(residentId, data.day))
+              return (
+                <>
+                  <span className="font-num font-bold">{v === null ? '—' : v}</span>
+                  {lv !== null ? (
+                    <span className="ml-1 font-bold">
+                      {LEVEL_MARK[lv]} {LEVEL_WORD[lv]}
+                    </span>
+                  ) : null}
+                </>
+              )
+            }
+            const unit = (show: boolean) => (show ? <span className="text-sm text-ink2">{DAYCARE_VITAL_UNIT[f]}</span> : null)
+            // 血圧は「血圧 128 / 74 mmHg」と1つにまとめて出し、途中で折り返さない（読み上げは「血圧の上」「血圧の下」のまま・2026-12-26）
+            if (f === 'dia_bp') return null
+            if (f === 'sys_bp')
+              return (
+                <li key={f} className="whitespace-nowrap">
+                  <span aria-hidden="true">血圧</span>
+                  <span className="sr-only">{DAYCARE_VITAL_LABEL.sys_bp}</span> {value('sys_bp')}
+                  <span aria-hidden="true"> / </span>
+                  <span className="sr-only">、{DAYCARE_VITAL_LABEL.dia_bp}</span>
+                  {value('dia_bp')} {unit(latestOf('sys_bp') !== null || latestOf('dia_bp') !== null)}
+                </li>
+              )
             return (
-              <li key={f}>
-                {DAYCARE_VITAL_LABEL[f]} <span className="font-num font-bold">{v === null ? '—' : v}</span>
-                {v === null ? null : <span className="text-sm text-ink2">{DAYCARE_VITAL_UNIT[f]}</span>}
-                {lv !== null ? (
-                  <span className="ml-1 font-bold">
-                    {LEVEL_MARK[lv]} {LEVEL_WORD[lv]}
-                  </span>
-                ) : null}
+              <li key={f} className="whitespace-nowrap">
+                {DAYCARE_VITAL_LABEL[f]} {value(f)} {unit(latestOf(f) !== null)}
               </li>
             )
           })}
         </ul>
         {/* 2026-11-09 計画B3: バイタル一括は食事一括と1つの画面（バイタル・食事）にした（古い道も送るが、名前と道を新しい画面に合わせた） */}
-        <Link to={DAYCARE_VITALS_MEALS_PATH} className="inline-flex min-h-tap items-center rounded border border-border-strong px-4 text-base text-link">
+        <Link to={DAYCARE_VITALS_MEALS_PATH} className="inline-flex min-h-tap items-center rounded border border-border-strong px-3 text-base text-link">
           バイタル・食事で入力する<span aria-hidden="true"> ›</span>
         </Link>
         {marks.button(
@@ -1275,7 +1308,7 @@ export function DaycarePersonPage({ staff = undefined, actorId = null }: Daycare
       </section>
 
       <section aria-labelledby="h-bath" className={sectionCls}>
-        <h3 id="h-bath" className="text-lg font-bold text-ink">
+        <h3 id="h-bath" className="text-base font-bold text-ink">
           入浴
         </h3>
         <p className={absentBathLeft ? 'rounded border-2 border-warn bg-warn-bg p-2 text-base font-bold text-ink' : 'text-base text-ink'}>
@@ -1302,19 +1335,40 @@ export function DaycarePersonPage({ staff = undefined, actorId = null }: Daycare
 
       {intakeFailedNote}
       <section aria-labelledby="h-lunch" className={sectionCls}>
-        <div className="flex flex-wrap items-baseline justify-between gap-gap">
-          <h3 id="h-lunch" className="text-lg font-bold text-ink">
-            昼食
-          </h3>
-          {mealSourceLabel(lunchRow) !== null ? <span className="text-sm text-ink2">{mealSourceLabel(lunchRow)}</span> : null}
+        <h3 id="h-lunch" className="text-base font-bold text-ink">
+          昼食
+        </h3>
+        <div className="flex flex-wrap gap-gap" role="group" aria-label="昼食の状態">
+          {/* 〔完食〕（2026-12-26 本人の指示）: 主食・副食とも 10割で保存する（割合を1つずつ押した時と同じ保存の口） */}
+          <button
+            type="button"
+            aria-pressed={isLunchFull(lunch)}
+            aria-label="完食（主食・副食とも10割）"
+            disabled={!intakeWritable}
+            onClick={() => void saveMeal(targetOf('lunch'), lunchFullPatch(lunch?.status))}
+            className={isLunchFull(lunch) ? opFull : opPrimaryLine}
+          >
+            完食
+          </button>
+          <button
+            type="button"
+            aria-pressed={lunch?.status === 'refused'}
+            disabled={!intakeWritable}
+            onClick={() => void saveMeal(targetOf('lunch'), { status: lunch?.status === 'refused' ? 'eaten' : 'refused' })}
+            className={chipCls(lunch?.status === 'refused')}
+          >
+            {lunch?.status === 'refused' ? '拒食を取り消す' : '拒食'}
+          </button>
         </div>
+        {/* いまの値はボタンの後ろに置く（値の長さでボタンの位置が動き、続けて触った時に隣を押さないように・反証 中1） */}
         <p className="text-base text-ink">
           いま: <span className="font-bold">{data.intakeOk ? lunchLabel(lunch) : '—（読めませんでした）'}</span>
         </p>
+        {mealSourceLabel(lunchRow) !== null ? <span className="text-sm text-ink2">{mealSourceLabel(lunchRow)}</span> : null}
         {(['main_amount', 'side_amount'] as const).map((f) => (
-          <div key={f} role="group" aria-label={f === 'main_amount' ? '昼食 主食の割合' : '昼食 副食の割合'}>
-            <p className="text-sm text-ink2">{f === 'main_amount' ? '主食（割）' : '副食（割）'}</p>
-            <div className="mt-1 flex flex-wrap gap-2">
+          <div key={f} role="group" aria-label={f === 'main_amount' ? '昼食 主食の割合' : '昼食 副食の割合'} className="flex w-full items-center gap-1.5">
+            <p className="shrink-0 text-sm text-ink2">{f === 'main_amount' ? '主食' : '副食'}</p>
+            <div className="flex flex-wrap gap-2">
               {DAYCARE_MEAL_AMOUNTS.map((n) => (
                 <button
                   key={n}
@@ -1331,17 +1385,6 @@ export function DaycarePersonPage({ staff = undefined, actorId = null }: Daycare
             </div>
           </div>
         ))}
-        <div className="flex flex-wrap gap-gap" role="group" aria-label="昼食の状態">
-          <button
-            type="button"
-            aria-pressed={lunch?.status === 'refused'}
-            disabled={!intakeWritable}
-            onClick={() => void saveMeal(targetOf('lunch'), { status: lunch?.status === 'refused' ? 'eaten' : 'refused' })}
-            className={chipCls(lunch?.status === 'refused')}
-          >
-            {lunch?.status === 'refused' ? '拒食を取り消す' : '拒食'}
-          </button>
-        </div>
         <MealStatusLine
           st={mealState[mealKeyOf(targetOf('lunch'))]}
           onTake={(t, fields) => void resolveTake(t, fields)}
@@ -1352,12 +1395,9 @@ export function DaycarePersonPage({ staff = undefined, actorId = null }: Daycare
       </section>
 
       <section aria-labelledby="h-snack" className={sectionCls}>
-        <h3 id="h-snack" className="text-lg font-bold text-ink">
+        <h3 id="h-snack" className="text-base font-bold text-ink">
           おやつ
         </h3>
-        <p className="text-base text-ink">
-          いま: <span className="font-bold">{data.intakeOk ? snackLabel(snack) : '—（読めませんでした）'}</span>
-        </p>
         <div className="flex flex-wrap gap-gap" role="group" aria-label="おやつ">
           {DAYCARE_SNACK_CHOICES.map((c) => (
             <button
@@ -1372,6 +1412,9 @@ export function DaycarePersonPage({ staff = undefined, actorId = null }: Daycare
             </button>
           ))}
         </div>
+        <p className="text-base text-ink">
+          いま: <span className="font-bold">{data.intakeOk ? snackLabel(snack) : '—（読めませんでした）'}</span>
+        </p>
         <MealStatusLine
           st={mealState[mealKeyOf(targetOf('snack'))]}
           onTake={(t, fields) => void resolveTake(t, fields)}
@@ -1381,12 +1424,9 @@ export function DaycarePersonPage({ staff = undefined, actorId = null }: Daycare
       </section>
 
       <section aria-labelledby="h-fluid" className={sectionCls}>
-        <h3 id="h-fluid" className="text-lg font-bold text-ink">
+        <h3 id="h-fluid" className="text-base font-bold text-ink">
           水分
         </h3>
-        <p className="text-base text-ink">
-          この日の合計 <span className="font-num text-xl font-bold">{data.intakeOk ? fmtMl(fluidTotal) : '—（読めませんでした）'}</span>
-        </p>
         <div className="flex flex-wrap items-end gap-gap" role="group" aria-label="水分を足す">
           {DAYCARE_FLUID_STEPS.map((ml) => (
             <button
@@ -1394,19 +1434,19 @@ export function DaycarePersonPage({ staff = undefined, actorId = null }: Daycare
               type="button"
               disabled={!intakeWritable || fluidBusy}
               onClick={() => void addFluid(ml)}
-              className="min-h-tap rounded border border-primary bg-surface px-4 text-lg font-bold text-primary disabled:border-border disabled:text-ink3"
+              className="min-h-tap rounded border border-primary bg-surface px-2 text-base font-bold text-primary disabled:border-border disabled:text-ink3"
             >
               ＋{ml}
             </button>
           ))}
-          <label className="text-sm text-ink2">
-            ほかの量（ml）
+          <label className="flex items-center gap-1 text-sm text-ink2">
+            ほか<span className="sr-only">の量</span>（ml）
             <input
               type="text"
               inputMode="numeric"
               value={fluidOther}
               onChange={(e) => setFluidOther(e.target.value)}
-              className="mt-1 block min-h-tap w-28 rounded border border-border-strong bg-surface px-3 text-lg text-ink"
+              className="block min-h-tap w-16 rounded border border-border-strong bg-surface px-2 text-base text-ink"
             />
           </label>
           <button
@@ -1417,11 +1457,14 @@ export function DaycarePersonPage({ staff = undefined, actorId = null }: Daycare
               setFluidOther('')
               void addFluid(n)
             }}
-            className="min-h-tap rounded border border-border-strong bg-surface px-4 text-base text-ink disabled:text-ink3"
+            className="min-h-tap rounded border border-border-strong bg-surface px-3 text-base text-ink disabled:text-ink3"
           >
             足す
           </button>
         </div>
+        <p className="text-base text-ink">
+          合計 <span className="font-num text-lg font-bold">{data.intakeOk ? fmtMl(fluidTotal) : '—（読めませんでした）'}</span>
+        </p>
         {otherErr !== null ? (
           <p role="alert" className="text-sm text-danger">
             <span aria-hidden="true">▲ </span>
@@ -1434,7 +1477,7 @@ export function DaycarePersonPage({ staff = undefined, actorId = null }: Daycare
             {fluidMsg.text}
           </p>
         ) : null}
-        <ul aria-label="この日の水分の記録" className="space-y-1">
+        <ul aria-label="この日の水分の記録" className="w-full space-y-1">
           {fluidsOf.length === 0 && queuedNow === null ? (
             <li className="text-base text-ink2">{data.intakeOk ? 'まだ記録はありません' : '読めませんでした（上の〔再試行〕を押してください）'}</li>
           ) : null}
@@ -1445,9 +1488,8 @@ export function DaycarePersonPage({ staff = undefined, actorId = null }: Daycare
             </li>
           ) : null}
           {fluidsOf.map((f) => (
-            <li key={f.id} className="space-y-1 text-base text-ink">
-              <div className="flex flex-wrap items-center justify-between gap-gap">
-                <span>
+            <li key={f.id} className="flex flex-wrap items-center gap-gap text-base text-ink">
+                <span className="min-w-32">
                   {f.taken_at === null ? '時刻なし' : f.taken_at.slice(0, 5)}　{fmtMl(f.amount_ml)}
                 </span>
                 <button
@@ -1459,13 +1501,14 @@ export function DaycarePersonPage({ staff = undefined, actorId = null }: Daycare
                 >
                   取り消す
                 </button>
-              </div>
               {marks.button({ kind: 'fluid', id: f.id }, fluidMarkText(f))}
             </li>
           ))}
         </ul>
       </section>
 
+      </div>
+      <div className="min-w-0 space-y-2">
       {/* 活動・レク（段階2b・0044）。活動だけの旗に従う別の部品（昼食・水分の保存とは混ぜない） */}
       <DaycareActivitySection
         residentId={residentId}
@@ -1489,10 +1532,10 @@ export function DaycarePersonPage({ staff = undefined, actorId = null }: Daycare
       />
 
       <section aria-labelledby="h-ex" className={sectionCls}>
-        <h3 id="h-ex" className="text-lg font-bold text-ink">
+        <h3 id="h-ex" className="text-base font-bold text-ink">
           排泄
         </h3>
-        <p className="text-sm text-ink2">排泄ケアアプリの記録です（この画面では読むだけです）。記録は排泄ケアアプリで行います。</p>
+        <p className="text-sm text-ink2">排泄ケアアプリの記録（この画面では見るだけです）</p>
         {ex.status === 'loading' ? (
           <LoadingBlock label="排泄ケアアプリの記録を読み込んでいます…" />
         ) : ex.status === 'unconfigured' ? (
@@ -1543,17 +1586,20 @@ export function DaycarePersonPage({ staff = undefined, actorId = null }: Daycare
           onClick={() => writeDaycareHandoffFor({ rows: board?.rows ?? null, residents, boardDay: data?.day ?? null, today })}
           onAuxClick={() => writeDaycareHandoffFor({ rows: board?.rows ?? null, residents, boardDay: data?.day ?? null, today })}
           onContextMenu={() => writeDaycareHandoffFor({ rows: board?.rows ?? null, residents, boardDay: data?.day ?? null, today })}
-          className="inline-flex min-h-tap items-center rounded border border-border-strong px-4 text-base text-link"
+          className="inline-flex min-h-tap items-center rounded border border-border-strong px-3 text-base text-link"
         >
           排泄ケアアプリで記録する<span aria-hidden="true"> ›</span>
         </a>
         {marks.button({ kind: 'ex' }, excretionMarkText(exDay), ex.status === 'ok' && ex.view.linked && exDay !== null)}
       </section>
 
+      </div>
+      </div>
+
       {/* 2026-11-10 計画F（仮置き・親の決定）: バイタルの推移（直近の回）の小さなグラフ。入力の欄を下げないよう、すべての入力の欄・
           申し送りの印の後に独立した欄で置く。表示中の日の回は上のバイタルの要約と同じ行（data.vitals）・前の日の回と〔未測定〕の印は
           部品が読む。基準はその回の日のその方の基準 */}
-      <section aria-labelledby="h-trend" className={sectionCls}>
+      <section aria-labelledby="h-trend" className="space-y-2 rounded-lg border border-border bg-surface px-2.5 py-1.5">
         <DaycareVitalsTrend
           headingId="h-trend"
           residentId={residentId}
@@ -1613,7 +1659,7 @@ function MealStatusLine({
     )
   if (st.kind === 'held' || st.kind === 'rejected')
     return (
-      <div role="alert" className="space-y-2 rounded border border-warn bg-warn-bg p-2 text-sm text-ink">
+      <div role="alert" className="w-full space-y-2 rounded border border-warn bg-warn-bg p-2 text-sm text-ink">
         <p>
           <span aria-hidden="true">▲ </span>
           {st.kind === 'held'
@@ -1640,7 +1686,7 @@ function MealStatusLine({
               ? '入院'
               : String(v)
   return (
-    <div role="alert" className="space-y-2 rounded border border-warn bg-warn-bg p-2 text-sm text-ink">
+    <div role="alert" className="w-full space-y-2 rounded border border-warn bg-warn-bg p-2 text-sm text-ink">
       <p>
         <span aria-hidden="true">▲ </span>
         他の端末が先に記録しました（上の「いま」はサーバーの値です）。

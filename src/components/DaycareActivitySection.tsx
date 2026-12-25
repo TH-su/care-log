@@ -379,12 +379,12 @@ export function DaycareActivitySection({ residentId, residentName, day, actorId,
   const otherErr = otherText === '' ? null : activityLabelError(otherText)
   const chipCls = (on: boolean) =>
     on
-      ? 'min-h-tap min-w-tap rounded border-2 border-primary bg-primary px-3 text-lg font-bold text-primary-ink disabled:opacity-90'
-      : 'min-h-tap min-w-tap rounded border border-border-strong bg-surface px-3 text-lg text-ink disabled:text-ink3'
+      ? 'min-h-tap min-w-tap rounded border-2 border-primary bg-primary px-2 text-base font-bold text-primary-ink disabled:opacity-90'
+      : 'min-h-tap min-w-tap rounded border border-border-strong bg-surface px-2 text-base text-ink disabled:text-ink3'
   const smallCls = (on: boolean) =>
     on
-      ? 'min-h-tap rounded border-2 border-primary bg-primary px-3 text-base font-bold text-primary-ink'
-      : 'min-h-tap rounded border border-border-strong bg-surface px-3 text-base text-ink disabled:text-ink3'
+      ? 'min-h-tap min-w-tap rounded border-2 border-primary bg-primary px-2 text-base font-bold text-primary-ink'
+      : 'min-h-tap min-w-tap rounded border border-border-strong bg-surface px-2 text-base text-ink disabled:text-ink3'
   const fmtMd = (iso: string) => `${Number(iso.slice(5, 7))}/${Number(iso.slice(8, 10))}`
   const notice =
     gate === null || missing
@@ -400,8 +400,8 @@ export function DaycareActivitySection({ residentId, residentName, day, actorId,
         : null
 
   return (
-    <section aria-labelledby="h-act" className="space-y-2 rounded-lg border border-border bg-surface p-3">
-      <h3 id="h-act" className="text-lg font-bold text-ink">
+    <section aria-labelledby="h-act" className="space-y-1.5 rounded-lg border border-border bg-surface px-2.5 py-1.5">
+      <h3 id="h-act" className="text-base font-bold text-ink">
         活動・レク
       </h3>
       {missing ? (
@@ -434,7 +434,7 @@ export function DaycareActivitySection({ residentId, residentName, day, actorId,
           {shown.list.length === 0 && shown.adds.length === 0 ? (
             <p className="text-base text-ink2">この日の活動の記録はまだありません。</p>
           ) : (
-            <ul className="space-y-2" aria-label="この日の活動">
+            <ul className="space-y-1" aria-label="この日の活動">
               {shown.list.map(({ a, participation, waiting, deleting, stopped }) =>
                 deleting ? (
                   <li key={a.id} className="rounded border border-warn bg-warn-bg p-2 text-base text-ink">
@@ -442,9 +442,9 @@ export function DaycareActivitySection({ residentId, residentName, day, actorId,
                     {' — 取り消しの送信待ち（電波が戻ると自動で送信します。届くまで同じ項目は入れられません）'}
                   </li>
                 ) : (
-                <li key={a.id} className="space-y-1 rounded border border-border p-2">
-                  <div className="flex flex-wrap items-center justify-between gap-gap">
-                    <span className="text-lg font-bold text-ink">
+                <li key={a.id} className="flex flex-wrap items-center gap-x-3 gap-y-1 rounded border border-border px-2 py-1">
+                  <div className="flex flex-wrap items-center gap-gap">
+                    <span className="text-base font-bold text-ink">
                       {a.label}
                       {waiting ? <span className="ml-2 text-sm font-normal text-ink2">（送信待ち）</span> : null}
                     </span>
@@ -473,7 +473,7 @@ export function DaycareActivitySection({ residentId, residentName, day, actorId,
                     ))}
                   </div>
                   {stopped !== null ? (
-                    <p role="alert" className="rounded border border-warn bg-warn-bg p-2 text-sm text-ink">
+                    <p role="alert" className="w-full rounded border border-warn bg-warn-bg p-2 text-sm text-ink">
                       <span aria-hidden="true">▲ </span>
                       {stopped.deleted
                         ? 'この端末の取り消しは、他の端末の変更と食い違って止まっています（送っていません）。'
@@ -535,7 +535,7 @@ export function DaycareActivitySection({ residentId, residentName, day, actorId,
                   onChange={(e) => setOtherText(e.target.value)}
                   aria-invalid={otherErr !== null}
                   aria-describedby={otherErr !== null ? 'act-other-err' : undefined}
-                  className="mt-1 block min-h-tap w-56 rounded border border-border-strong bg-surface px-2 text-lg text-ink"
+                  className="mt-1 block min-h-tap w-56 max-w-full rounded border border-border-strong bg-surface px-2 text-base text-ink"
                 />
               </label>
               <button

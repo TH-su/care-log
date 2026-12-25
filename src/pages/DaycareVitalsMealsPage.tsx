@@ -1665,7 +1665,7 @@ export function DaycareVitalsMealsPage({ staff = undefined, actorId = null }: Da
                       血圧
                     </th>
                     {DC_BULK_VITAL_ORDER.filter((f) => f !== 'sys_bp' && f !== 'dia_bp').map((f) => (
-                      <th key={f} scope="col" className={`sticky top-0 z-20 w-24 ${DAYCARE_CATEGORY_CLS.vitals.band} px-2 py-2 text-sm font-bold text-ink`}>
+                      <th key={f} scope="col" className={`sticky top-0 z-20 ${f === 'temp' ? 'w-23' : 'w-22'} ${DAYCARE_CATEGORY_CLS.vitals.band} px-2 py-2 text-sm font-bold text-ink`}>
                         <span aria-hidden="true">{DAYCARE_VITAL_HEAD[f]}</span>
                         <span className="sr-only">{DAYCARE_VITAL_LABEL[f]}</span>
                       </th>
@@ -1683,7 +1683,7 @@ export function DaycareVitalsMealsPage({ staff = undefined, actorId = null }: Da
                       副食
                     </th>
                     <th scope="col" className={`sticky top-0 z-20 ${DAYCARE_CATEGORY_CLS.meals.band} px-2 py-2 text-sm font-bold text-ink`}>
-                      水分（cc）
+                      水分 計（cc）
                     </th>
                   </tr>
                 </thead>
@@ -1809,11 +1809,11 @@ export function DaycareVitalsMealsPage({ staff = undefined, actorId = null }: Da
                               const um = showsUnmeasured(v, unmeasuredRowOf(data.unmeasured, row.residentId, data.day, slot.seq, f) !== null)
                               // 入れている欄は空の枠にしない（「未」を出さない＝反証 重1）
                               const blank = countedSlot && v === null && !isActive && !um
-                              // 欄の間（2026-11-09 計画B2）: 欄の幅はどれも 88px（列の幅 − 左右の余白）。ほかの欄の間は 8px（4px＋4px）、
-                              // 血圧の上と下の間は 14px（6px＋8px・間に「/」）、血圧の下と P の間は 20px（16px＋4px）。
-                              // 確認の反証 軽2: 12px では押している欄の外側の線（2px）が「/」に触れたので 14px にした。下の列の左の余白を広げると
-                              // 欄の幅 88px を保つ列の幅（114px）が Tailwind の目盛りに無いので、上の列の右の余白を 6px に広げた（上の欄の幅は 88px のまま）
-                              const tdCls = f === 'sys_bp' ? 'w-24 py-1 pl-0.5 pr-1.5' : f === 'dia_bp' ? 'relative w-28 py-1 pl-2 pr-4' : 'px-1 py-1'
+                              // 欄の間（2026-11-09 計画B2）: 欄の幅は 80px（体温は 84px。2026-12-26 に〔完食〕の分だけ 88px から詰めた。列の幅 − 左右の余白）。ほかの欄の間は 8px（4px＋4px）、
+                              // 血圧の上と下の間は 14px（6px＋8px・間に「/」）、血圧の下と P の間は 12px（8px＋4px）。
+                              // 確認の反証 軽2: 12px では押している欄の外側の線（2px）が「/」に触れたので 14px にした。上の列の
+                              // 右の余白 6px と下の列の左の余白 8px で、「/」が間のまん中に来る
+                              const tdCls = f === 'sys_bp' ? 'w-22 py-1 pl-0.5 pr-1.5' : f === 'dia_bp' ? 'relative w-24 py-1 pl-2 pr-2' : 'px-1 py-1'
                               return (
                                 <td key={f} className={tdCls}>
                                   {f === 'dia_bp' ? (
@@ -1843,7 +1843,7 @@ export function DaycareVitalsMealsPage({ staff = undefined, actorId = null }: Da
                                       // 空の欄だけ前回の値を出す（定時バイタルと同じ・親の回答 4）。入れた値と見分けがつくよう小さく薄く、「前回」を付ける
                                       // （2026-11-09 計画B2: 14px・text-ink3）。空の枠には「未」の字を添える（前回が無い時は「未」だけ）。
                                       // 「未」と「前回…」は横に並べる（文字を大きくしても枠が高くならない＝反証 軽2）。左右の余白（px-1）の分だけ
-                                      // 中身を広げる（-mx-1）: 体温の「未 前回36.4」も 88px の枠の線の内側に1行で収め、列の幅を広げない
+                                      // 中身を広げる（-mx-1）: 体温の「未 前回36.4」も 84px の枠の線の内側に1行で収め、列の幅を広げない
                                       <span className="-mx-1 flex items-center gap-1 whitespace-nowrap">
                                         {blank ? <DaycareBlankTag /> : null}
                                         {pv || !blank ? (

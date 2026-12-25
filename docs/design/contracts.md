@@ -32,7 +32,7 @@ L0承認済み。詳細設計の正本: `docs/PLAN.md`・`docs/design/db-design.
 `/incident/summary`=委員会用の月次集計（「その他」から）。`LS.view` の既知値 `incident`（入力・編集も一覧の配下）/ `incidentSummary`
 
 追加（2026-10-22・代表承認・デイ段階1）: `/record/daycare`=デイ せせらぎ の今日（到着・在席・帰宅・欠席・入浴のボタン。記録ハブの8つ目 → 2026-10-24 から7つ目。画面名は 2026-10-24 に「デイ（せせらぎ）」から「デイ せせらぎ」へ。入浴の旗 input_enabled_bath もこの画面が開くたびに取り直す＝圏外の入浴の記録を送信待ちに積むため）・
-`/record/daycare/vitals`=デイのバイタル一括（同じ画面の上の切り替え）。`cl_view` は 'record' の配下。`cl_recordTab` の許可リスト（ui-design.md §9）は変えない
+`/record/daycare/vitals`=デイのバイタル一括（同じ画面の上の切り替え）。`cl_view` は 'record' の配下（2026-12-26 本人の指示で変更: /record/daycare とその下は 'daycare'＝左の列の「デイ」。ベースURLから開くとデイの今日へ戻る）。`cl_recordTab` の許可リスト（ui-design.md §9）は変えない
 （ベースURLから開いた時は記録ハブへ戻る・再読み込みは URL で戻る）
 
 追加（2026-10-29・ひと目ボード／見守りボード）: `/glance`=見守りボード（全員を居室の順に1行ずつ・画面は `src/pages/GlanceBoardPage.tsx`）・
