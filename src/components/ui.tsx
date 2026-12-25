@@ -393,6 +393,8 @@ export interface ConfirmDialogProps {
   confirmLabel?: string
   /** 破壊的操作。塗りつぶしではなく枠線ボタンにする（デザインシステム規約） */
   danger?: boolean
+  /** もう1つの操作（左端の枠線ボタン）・消す側の操作に使う。渡した時だけ出す */
+  extra?: { label: string; onClick: () => void }
   onConfirm: () => void
   onCancel: () => void
 }
@@ -403,6 +405,7 @@ export function ConfirmDialog({
   body,
   confirmLabel = '実行する',
   danger = false,
+  extra,
   onConfirm,
   onCancel,
 }: ConfirmDialogProps) {
@@ -414,7 +417,16 @@ export function ConfirmDialog({
         <h2 className="text-lg font-bold text-ink">{title}</h2>
         {body ? <p className="mt-2 text-base text-ink2">{body}</p> : null}
       </div>
-      <div className="flex justify-end gap-gap border-t border-border p-4">
+      <div className="flex flex-wrap justify-end gap-gap border-t border-border p-4">
+        {extra ? (
+          <button
+            type="button"
+            onClick={extra.onClick}
+            className="mr-auto min-h-tap rounded border border-danger px-4 text-base font-bold text-danger"
+          >
+            {extra.label}
+          </button>
+        ) : null}
         <button
           type="button"
           ref={cancelRef}

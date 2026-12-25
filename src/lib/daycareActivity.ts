@@ -147,6 +147,29 @@ export function columnFillTargets(
   return rows.filter((r) => activityDefaultChecked(r) && !hasRecord(r.residentId)).map((r) => r.residentId)
 }
 
+/** 列をまとめて空に戻す時の1人分の様子。cleared＝空に戻せた／queued＝取り消しの送信待ち／conflict＝他の端末が先に直していた／waiting＝送信待ち・保存中・止まっていて送っていない */
+export type ActivityClearOutcome = 'cleared' | 'queued' | 'conflict' | 'waiting' | 'error'
+
+/** 〔空に戻す〕の確かめの文: 消える記録の人数と度合いの内訳（一部・見学など、1人ずつ入れた分も消えることが分かるように） */
+export function columnClearText(label: string, participations: readonly ActivityParticipation[]): string {
+  const parts = ACTIVITY_PARTICIPATIONS.map((p) => ({ p, n: participations.filter((x) => x === p).length }))
+    .filter((x) => x.n > 0)
+    .map((x) => `${ACTIVITY_PARTICIPATION_LABEL[x.p]} ${x.n}人`)
+  return `${label}の記録がある ${participations.length}人（${parts.join('・')}）を、まとめて空に戻します。1人ずつ入れた分も空になります。`
+}
+
+/** 〔空に戻す〕の結果の文（人数を数えて出す） */
+export function clearResultText(label: string, outcomes: readonly ActivityClearOutcome[]): string {
+  const n = (k: ActivityClearOutcome) => outcomes.filter((o) => o === k).length
+  const parts: string[] = []
+  if (n('cleared') > 0) parts.push(`${n('cleared')}人を空に戻しました`)
+  if (n('queued') > 0) parts.push(`${n('queued')}人の取り消しはこの端末に保存しました（電波が戻ると自動で送信します）`)
+  if (n('conflict') > 0) parts.push(`${n('conflict')}人は他の端末が先に直していたため、そのままです（確かめてから、もう一度押してください）`)
+  if (n('waiting') > 0) parts.push(`${n('waiting')}人は送信待ち・保存中・送れずに止まっている記録のため、そのままです`)
+  if (n('error') > 0) parts.push(`${n('error')}人は空に戻せませんでした（もう一度押してください）`)
+  return `「${label}」: ${parts.length === 0 ? '空に戻す記録がありません' : parts.join('。')}。`
+}
+
 /** 追加の結果（1人分）。merged＝同じ項目・同じ度合いの行が先にあった（1行に合流）／taken＝違う度合いで先にあった */
 export type ActivityAddOutcome = 'saved' | 'merged' | 'taken' | 'queued' | 'error'
 
