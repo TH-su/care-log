@@ -141,12 +141,11 @@ const MedSlotsPage = lazy(() => loadMedSlotsPage().then((m) => ({ default: m.Med
 const loadMedMonthPage = () => import('./pages/MedMonthPage')
 const MedMonthPage = lazy(() => loadMedMonthPage().then((m) => ({ default: m.MedMonthPage })))
 // 事故・ヒヤリハット（2026-09-26 追加）。一覧は「その他」と記録ハブから、月次集計は「その他」から入る
-const loadIncidentListPage = () => import('./pages/IncidentListPage')
-const IncidentListPage = lazy(() => loadIncidentListPage().then((m) => ({ default: m.IncidentListPage })))
+// 事故・ヒヤリハットの一覧・集計（IncidentListPage・IncidentSummaryPage）は、入口を介護ツールの事故報告書に一本化したため開かない（2026-12-25・戻す時のためファイルは残す）
+const loadIncidentEntryPage = () => import('./pages/IncidentEntryPage')
+const IncidentEntryPage = lazy(() => loadIncidentEntryPage().then((m) => ({ default: m.IncidentEntryPage })))
 const loadIncidentFormPage = () => import('./pages/IncidentFormPage')
 const IncidentFormPage = lazy(() => loadIncidentFormPage().then((m) => ({ default: m.IncidentFormPage })))
-const loadIncidentSummaryPage = () => import('./pages/IncidentSummaryPage')
-const IncidentSummaryPage = lazy(() => loadIncidentSummaryPage().then((m) => ({ default: m.IncidentSummaryPage })))
 const loadKartePage = () => import('./pages/KartePage')
 const KartePage = lazy(() => loadKartePage().then((m) => ({ default: m.KartePage })))
 const KarteByMasterPage = lazy(() => loadKartePage().then((m) => ({ default: m.KarteByMasterPage })))
@@ -192,7 +191,7 @@ const PAGE_PRELOADS: readonly (() => Promise<unknown>)[] = [
   loadNoteFormPage,
   loadMedRecordPage,
   loadBathRecordPage,
-  loadIncidentListPage,
+  loadIncidentEntryPage,
   loadSearchPage,
   loadSettingsPage,
   loadOutingFormPage,
@@ -200,7 +199,6 @@ const PAGE_PRELOADS: readonly (() => Promise<unknown>)[] = [
   loadMedMonthPage,
   loadBathMonthPage,
   loadIncidentFormPage,
-  loadIncidentSummaryPage,
 ]
 /** 最初の画面を描いてから先読みを始めるまで（ms）。起動直後の読み込みと重ねない */
 const PREFETCH_START_MS = 1_500
@@ -1767,10 +1765,10 @@ function Authenticated({ deps, returnTo }: { deps: Deps; returnTo: string }) {
             <Route path="/record/med" element={<MedRecordPage actorId={actorId} staff={staff} />} />
             <Route path="/med/slots" element={<MedSlotsPage actorId={actorId} staff={staff} />} />
             <Route path="/med/month" element={<MedMonthPage />} />
-            {/* 事故・ヒヤリハット。入力解禁は input_enabled_incident（画面が自前で取り直す） */}
-            <Route path="/incident" element={<IncidentListPage />} />
-            <Route path="/incident/summary" element={<IncidentSummaryPage />} />
-            <Route path="/incident/new" element={<IncidentFormPage actorId={actorId} staff={staff} />} />
+            {/* 事故・ヒヤリハット。入口は1つで、書く所・一覧・集計は介護ツールの事故報告書（2026-12-25）。/incident/:id は前の記録を開く道として残す */}
+            <Route path="/incident" element={<IncidentEntryPage />} />
+            <Route path="/incident/summary" element={<IncidentEntryPage />} />
+            <Route path="/incident/new" element={<IncidentEntryPage />} />
             <Route path="/incident/:id" element={<IncidentFormPage actorId={actorId} staff={staff} />} />
             <Route path="/karte" element={<KartePage staff={staff} />} />
             <Route path="/karte/:id" element={<KartePage staff={staff} />} />

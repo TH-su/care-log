@@ -1815,7 +1815,7 @@ if (DC === null) {
       assert.match(h, /\{ key: 'daycare', to: '\/record\/daycare', label: 'デイ せせらぎ' \}/)
       assert.match(h, /getKindInputGate\('daycare'\)/)
       // 2026-10-24 入浴（デイ）の項目を外したので、入浴の判定（bathLocked）が抜けた
-      assert.match(h, /key === 'daycare' \? daycareLocked : key === 'incident' \? incidentLocked : key === 'med' \? medLocked : locked/)
+      assert.match(h, /key === 'daycare' \? daycareLocked : key === 'incident' \? false : key === 'med' \? medLocked : locked/)
     })
     it('デイの今日の画面は入浴の旗も自分で取る（2026-10-24 記録ハブが入浴の旗を取らなくなった後も、圏外の入浴の記録を送信待ちに積む・確認の反証 中1）', () => {
       const p = read('../src/pages/DaycarePage.tsx')

@@ -35,8 +35,7 @@
 // - 「記録」の入口は、入浴と同じく input_enabled_med が解禁なら開ける（与薬だけ先に始めた時に記録ハブへ辿り着けるように）
 //
 // 事故・ヒヤリハット（2026-09-26 追加）:
-// - 「事故・ヒヤリハット」（/incident・一覧）と「事故・ヒヤリ 月次集計」（/incident/summary）の入口を足す。
-//   一覧・集計は閲覧できるので、ここでは押せなくしない（記録の封鎖は各画面が input_enabled_incident で判定する）。
+// - 「事故・ヒヤリハット」（/incident）の入口は1つ。書く所・一覧・集計は介護ツールの事故報告書で、ここからは行き先を選ぶ画面を開く（2026-12-25）。
 //   「記録」の入口の封鎖の判定は変えない（事故・ヒヤリハットの一覧はこの画面から直接開けるため）
 //
 // 寸法メモ（トークン外の値を直書きしないための読み替え。RecordHubPage と同一）:
@@ -72,7 +71,6 @@ type MoreKey =
   | 'medSlots'
   | 'medMonth'
   | 'incident'
-  | 'incidentSummary'
   | 'alerts'
   | 'glance'
 
@@ -122,14 +120,7 @@ const ITEMS: { key: MoreKey; to: string; label: string; desc: string; needsInput
     key: 'incident',
     to: '/incident',
     label: '事故・ヒヤリハット',
-    desc: '記録する・一覧・事故報告書を印刷する',
-    needsInput: false,
-  },
-  {
-    key: 'incidentSummary',
-    to: '/incident/summary',
-    label: '事故・ヒヤリ 月次集計',
-    desc: '委員会用に月ごとの件数を見る・印刷する（氏名なし）',
+    desc: '記録する・一覧・委員会の集計',
     needsInput: false,
   },
   // 今日の要注意（2026-10-16 追加。既存の項目の並びは変えず末尾に足す）
@@ -217,11 +208,6 @@ const ICON_PATHS: Record<MoreKey, ReactNode> = {
     </>
   ),
   // 棒グラフ（月次集計）
-  incidentSummary: (
-    <>
-      <path d="M5 20V10M10 20V5M15 20v-7M20 20v-4" />
-    </>
-  ),
   // 旗（今日の要注意。App.tsx の左レールと同じ形）
   alerts: (
     <>

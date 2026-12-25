@@ -82,7 +82,7 @@ const ITEMS: { key: HubKey; to: string; label: string }[] = [
   { key: 'outing', to: '/record/outing', label: '外出・外泊' },
   // 封鎖は input_enabled_med で判定する（下の medLocked）
   { key: 'med', to: '/record/med', label: '与薬チェック' },
-  // 封鎖は input_enabled_incident で判定する（下の incidentLocked）
+  // 書く所は介護ツールの事故報告書（2026-12-25・行き先を選ぶ画面を開くだけなので封鎖しない）
   { key: 'incident', to: '/incident', label: '事故・ヒヤリハット' },
   // 封鎖は input_enabled_daycare で判定する（下の daycareLocked・2026-10-22 デイ段階1）
   { key: 'daycare', to: '/record/daycare', label: 'デイ せせらぎ' },
@@ -91,10 +91,6 @@ const ITEMS: { key: HubKey; to: string; label: string }[] = [
 /** 与薬の旗を取得できなかった時の一言（与薬のボタンだけに付ける） */
 const MED_GATE_UNKNOWN =
   '与薬の記録を使える期間かどうかを確認できませんでした（通信エラー）。電波状態を確認して、この画面を開き直してください。'
-
-/** 事故・ヒヤリハットの旗を取得できなかった時の一言（このボタンだけに付ける） */
-const INCIDENT_GATE_UNKNOWN =
-  '事故・ヒヤリハットの記録を使える期間かどうかを確認できませんでした（通信エラー）。電波状態を確認して、この画面を開き直してください。'
 
 /** デイの旗を取得できなかった時の一言（このボタンだけに付ける） */
 const DAYCARE_GATE_UNKNOWN =
@@ -180,7 +176,6 @@ export function RecordHubPage({ inputEnabled: inputEnabledProp }: RecordHubPageP
   const uid = useId()
   const reasonId = `${uid}-locked`
   const medReasonId = `${uid}-med-locked`
-  const incidentReasonId = `${uid}-incident-locked`
   const daycareReasonId = `${uid}-daycare-locked`
 
   const [fetchedEnabled, setFetchedEnabled] = useState<boolean | null>(null)
@@ -190,8 +185,6 @@ export function RecordHubPage({ inputEnabled: inputEnabledProp }: RecordHubPageP
   const [reloadKey, setReloadKey] = useState(0)
   /** 与薬の旗（null＝取得中、observed=false＝取得できなかった） */
   const [medGate, setMedGate] = useState<KindGate | null>(null)
-  /** 事故・ヒヤリハットの旗（null＝取得中、observed=false＝取得できなかった） */
-  const [incidentGate, setIncidentGate] = useState<KindGate | null>(null)
   /** デイの旗（null＝取得中、observed=false＝取得できなかった） */
   const [daycareGate, setDaycareGate] = useState<KindGate | null>(null)
 
@@ -244,22 +237,6 @@ export function RecordHubPage({ inputEnabled: inputEnabledProp }: RecordHubPageP
     }
   }, [reloadKey])
 
-  // 事故・ヒヤリハットの旗（input_enabled_incident）も画面を開くたびに取り直す。取得できなくても他の項目には影響させない
-  useEffect(() => {
-    let alive = true
-    setIncidentGate(null)
-    getKindInputGate('incident')
-      .then((g) => {
-        if (alive) setIncidentGate(g)
-      })
-      .catch(() => {
-        if (alive) setIncidentGate({ value: false, observed: false })
-      })
-    return () => {
-      alive = false
-    }
-  }, [reloadKey])
-
   // デイの旗（input_enabled_daycare）も画面を開くたびに取り直す。取得できなくても他の項目には影響させない
   useEffect(() => {
     let alive = true
@@ -280,12 +257,10 @@ export function RecordHubPage({ inputEnabled: inputEnabledProp }: RecordHubPageP
   const locked = fetchedEnabled !== true || inputEnabledProp === false
   /** 与薬も自分の旗だけで決める（取得中・取得できない間は押せない＝安全側） */
   const medLocked = medGate === null || !medGate.observed || medGate.value !== true
-  /** 事故・ヒヤリハットも自分の旗だけで決める（取得中・取得できない間は押せない＝安全側） */
-  const incidentLocked = incidentGate === null || !incidentGate.observed || incidentGate.value !== true
   /** デイも自分の旗だけで決める（取得中・取得できない間は押せない＝安全側） */
   const daycareLocked = daycareGate === null || !daycareGate.observed || daycareGate.value !== true
   const lockedOf = (key: HubKey): boolean =>
-    key === 'daycare' ? daycareLocked : key === 'incident' ? incidentLocked : key === 'med' ? medLocked : locked
+    key === 'daycare' ? daycareLocked : key === 'incident' ? false : key === 'med' ? medLocked : locked
 
   const open = useCallback(
     (to: string, itemLocked: boolean) => {
@@ -340,10 +315,6 @@ export function RecordHubPage({ inputEnabled: inputEnabledProp }: RecordHubPageP
                 ? medGate === null
                   ? undefined
                   : medReasonId
-                : item.key === 'incident'
-                  ? incidentGate === null
-                    ? undefined
-                    : incidentReasonId
                   : item.key === 'daycare'
                     ? daycareGate === null
                       ? undefined
@@ -373,15 +344,6 @@ export function RecordHubPage({ inputEnabled: inputEnabledProp }: RecordHubPageP
           <p id={medReasonId} role="status" className="mt-3 text-sm text-ink2">
             <span aria-hidden="true">▲ </span>
             与薬チェック: {medGate.observed ? kindBlockedMessage('med') : gateUnknownText(medGate, MED_GATE_UNKNOWN)}
-          </p>
-        ) : null}
-        {/* 事故・ヒヤリハットの封鎖の理由（一覧の閲覧は「その他」からできる） */}
-        {incidentGate !== null && incidentLocked ? (
-          <p id={incidentReasonId} role="status" className="mt-3 text-sm text-ink2">
-            <span aria-hidden="true">▲ </span>
-            事故・ヒヤリハット:{' '}
-            {incidentGate.observed ? kindBlockedMessage('incident') : gateUnknownText(incidentGate, INCIDENT_GATE_UNKNOWN)}
-            （一覧の閲覧は「その他」→「事故・ヒヤリハット」からできます）
           </p>
         ) : null}
         {/* デイの封鎖の理由（2026-10-22 デイ段階1） */}
