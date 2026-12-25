@@ -762,7 +762,12 @@ export function DaycareTrainingPage({ staff = undefined, actorId = null }: Dayca
   /** 内容を1項目1行で出す（1項目なら今までどおりの1行） */
   const programLines = (program: string) => programItems(program).map((x, i) => (
     <Fragment key={i}>
-      {i > 0 ? <br /> : null}
+      {i > 0 ? (
+        <>
+          <span className="sr-only">、</span>
+          <br />
+        </>
+      ) : null}
       {x}
     </Fragment>
   ))
@@ -934,7 +939,7 @@ export function DaycareTrainingPage({ staff = undefined, actorId = null }: Dayca
                     <th scope="col" className={`sticky top-0 z-20 ${DAYCARE_CATEGORY_CLS.training.band} px-2 py-2 text-sm font-bold text-ink`}>
                       結果
                     </th>
-                    {/* 2026-11-10 計画D: 申し送りの列（見出しの帯は今の灰＝分類の色の外。iPad 横 1180px で横に送らずに入る＝実測 1001px／枠 1034px） */}
+                    {/* 2026-11-10 計画D: 申し送りの列（見出しの帯は今の灰＝分類の色の外。iPad 横 1180px で横に送らずに入る＝2026-12-26 に長い内容・長い職員名を入れて実測 953px／枠 1034px） */}
                     <th scope="col" className="sticky top-0 z-20 bg-surface2 px-1 py-2 text-sm font-bold text-ink2">
                       申し送り
                     </th>

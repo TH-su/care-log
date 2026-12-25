@@ -161,6 +161,9 @@ if (T === null) {
       assert.deepEqual(T.programItems('歩行・筋力、バランス'), ['歩行', '筋力', 'バランス'])
       assert.deepEqual(T.programItems('歩行，筋力,手指の運動\n立ち上がり'), ['歩行', '筋力', '手指の運動', '立ち上がり'])
       assert.deepEqual(T.programItems('歩行・'), ['歩行'])
+      // 括弧の中・数字の桁の区切りでは分けない（反証 中2）
+      assert.deepEqual(T.programItems('屋外歩行（杖・見守り）、筋力(上肢,下肢)'), ['屋外歩行（杖・見守り）', '筋力(上肢,下肢)'])
+      assert.deepEqual(T.programItems('1,000歩・バランス'), ['1,000歩', 'バランス'])
       assert.deepEqual(T.programItems('・'), ['・'])
       assert.deepEqual(T.programItems(''), [''])
     })

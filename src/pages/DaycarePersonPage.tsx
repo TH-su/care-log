@@ -1063,6 +1063,9 @@ export function DaycarePersonPage({ staff = undefined, actorId = null }: Daycare
   const opBtn = 'min-h-tap min-w-tap rounded border border-border-strong bg-surface px-3 text-base text-ink disabled:text-ink3'
   const opPrimary =
     'min-h-tap min-w-tap rounded border border-primary bg-primary px-3 text-base font-bold text-primary-ink disabled:border-border disabled:bg-surface2 disabled:text-ink3'
+  // 〔完食〕の塗り（完食の時）。枠だけの時と同じ幅にして、押した時に隣の〔拒食〕を動かさない
+  const opFull =
+    'min-h-tap min-w-tap rounded border-2 border-primary bg-primary px-3 text-base font-bold text-primary-ink disabled:border-border disabled:bg-surface2 disabled:text-ink3'
   const opPrimaryLine =
     'min-h-tap min-w-tap rounded border-2 border-primary bg-surface px-3 text-base font-bold text-primary disabled:border-border disabled:text-ink3'
   const opDanger = 'min-h-tap min-w-tap rounded border border-danger bg-surface px-3 text-base text-danger disabled:border-border disabled:text-ink3'
@@ -1132,8 +1135,9 @@ export function DaycarePersonPage({ staff = undefined, actorId = null }: Daycare
         </div>
       </section>
 
-      {/* 1024px 以上は2列（左＝到着・バイタル・入浴・昼食・おやつ・水分／右＝活動・機能訓練・排泄）。読む順・Tab の順は今までと同じ */}
-      <div className="space-y-2 lg:grid lg:grid-cols-[minmax(0,3fr)_minmax(0,2fr)] lg:items-start lg:gap-2 lg:space-y-0">
+      {/* 1024px 以上は2列（左＝到着・バイタル・入浴・昼食・おやつ・水分／右＝活動・機能訓練・排泄）。欄の順は今までと同じ（昼食の〔拒食〕は割合の前・いまの値はボタンの後ろ）。
+          左の列の最低 39rem は、主食・副食の 0〜10 が1行に入る幅（幅 1080px の iPad でも折り返さない） */}
+      <div className="space-y-2 lg:grid lg:grid-cols-[minmax(min(39rem,70%),3fr)_minmax(0,2fr)] lg:items-start lg:gap-2 lg:space-y-0">
       <div className="min-w-0 space-y-2">
       <section aria-labelledby="h-att" className={sectionCls}>
         <h3 id="h-att" className="text-base font-bold text-ink">
@@ -1259,26 +1263,36 @@ export function DaycarePersonPage({ staff = undefined, actorId = null }: Daycare
         </h3>
         <ul className="flex flex-wrap gap-x-3 gap-y-1 text-base text-ink">
           {DAYCARE_VITAL_FIELDS.map((f) => {
-            const v = latestOf(f)
-            const lv = vitalLevel(f, v, targets.get(residentId), limits.lookup(residentId, data.day))
+            const value = (x: DaycareVitalField) => {
+              const v = latestOf(x)
+              const lv = vitalLevel(x, v, targets.get(residentId), limits.lookup(residentId, data.day))
+              return (
+                <>
+                  <span className="font-num font-bold">{v === null ? '—' : v}</span>
+                  {lv !== null ? (
+                    <span className="ml-1 font-bold">
+                      {LEVEL_MARK[lv]} {LEVEL_WORD[lv]}
+                    </span>
+                  ) : null}
+                </>
+              )
+            }
+            const unit = (show: boolean) => (show ? <span className="text-sm text-ink2">{DAYCARE_VITAL_UNIT[f]}</span> : null)
+            // 血圧は「血圧 128 / 74 mmHg」と1つにまとめて出し、途中で折り返さない（読み上げは「血圧の上」「血圧の下」のまま・2026-12-26）
+            if (f === 'dia_bp') return null
+            if (f === 'sys_bp')
+              return (
+                <li key={f} className="whitespace-nowrap">
+                  <span aria-hidden="true">血圧</span>
+                  <span className="sr-only">{DAYCARE_VITAL_LABEL.sys_bp}</span> {value('sys_bp')}
+                  <span aria-hidden="true"> / </span>
+                  <span className="sr-only">、{DAYCARE_VITAL_LABEL.dia_bp}</span>
+                  {value('dia_bp')} {unit(latestOf('sys_bp') !== null || latestOf('dia_bp') !== null)}
+                </li>
+              )
             return (
-              // 血圧は「血圧 128 / 74mmHg」と続けて出す（読み上げは「血圧の上」「血圧の下」のまま・2026-12-26）
-              <li key={f} className={f === 'dia_bp' ? '-ml-1.5' : undefined}>
-                {f === 'sys_bp' || f === 'dia_bp' ? (
-                  <>
-                    <span aria-hidden="true">{f === 'sys_bp' ? '血圧' : '/'}</span>
-                    <span className="sr-only">{DAYCARE_VITAL_LABEL[f]}</span>
-                  </>
-                ) : (
-                  DAYCARE_VITAL_LABEL[f]
-                )}{' '}
-                <span className="font-num font-bold">{v === null ? '—' : v}</span>
-                {v === null || f === 'sys_bp' ? null : <span className="text-sm text-ink2">{DAYCARE_VITAL_UNIT[f]}</span>}
-                {lv !== null ? (
-                  <span className="ml-1 font-bold">
-                    {LEVEL_MARK[lv]} {LEVEL_WORD[lv]}
-                  </span>
-                ) : null}
+              <li key={f} className="whitespace-nowrap">
+                {DAYCARE_VITAL_LABEL[f]} {value(f)} {unit(latestOf(f) !== null)}
               </li>
             )
           })}
@@ -1324,9 +1338,6 @@ export function DaycarePersonPage({ staff = undefined, actorId = null }: Daycare
         <h3 id="h-lunch" className="text-base font-bold text-ink">
           昼食
         </h3>
-        <p className="text-base text-ink">
-          いま: <span className="font-bold">{data.intakeOk ? lunchLabel(lunch) : '—（読めませんでした）'}</span>
-        </p>
         <div className="flex flex-wrap gap-gap" role="group" aria-label="昼食の状態">
           {/* 〔完食〕（2026-12-26 本人の指示）: 主食・副食とも 10割で保存する（割合を1つずつ押した時と同じ保存の口） */}
           <button
@@ -1335,7 +1346,7 @@ export function DaycarePersonPage({ staff = undefined, actorId = null }: Daycare
             aria-label="完食（主食・副食とも10割）"
             disabled={!intakeWritable}
             onClick={() => void saveMeal(targetOf('lunch'), lunchFullPatch(lunch?.status))}
-            className={isLunchFull(lunch) ? chipCls(true) : opPrimaryLine}
+            className={isLunchFull(lunch) ? opFull : opPrimaryLine}
           >
             完食
           </button>
@@ -1349,6 +1360,10 @@ export function DaycarePersonPage({ staff = undefined, actorId = null }: Daycare
             {lunch?.status === 'refused' ? '拒食を取り消す' : '拒食'}
           </button>
         </div>
+        {/* いまの値はボタンの後ろに置く（値の長さでボタンの位置が動き、続けて触った時に隣を押さないように・反証 中1） */}
+        <p className="text-base text-ink">
+          いま: <span className="font-bold">{data.intakeOk ? lunchLabel(lunch) : '—（読めませんでした）'}</span>
+        </p>
         {mealSourceLabel(lunchRow) !== null ? <span className="text-sm text-ink2">{mealSourceLabel(lunchRow)}</span> : null}
         {(['main_amount', 'side_amount'] as const).map((f) => (
           <div key={f} role="group" aria-label={f === 'main_amount' ? '昼食 主食の割合' : '昼食 副食の割合'} className="flex w-full items-center gap-1.5">
@@ -1383,9 +1398,6 @@ export function DaycarePersonPage({ staff = undefined, actorId = null }: Daycare
         <h3 id="h-snack" className="text-base font-bold text-ink">
           おやつ
         </h3>
-        <p className="text-base text-ink">
-          いま: <span className="font-bold">{data.intakeOk ? snackLabel(snack) : '—（読めませんでした）'}</span>
-        </p>
         <div className="flex flex-wrap gap-gap" role="group" aria-label="おやつ">
           {DAYCARE_SNACK_CHOICES.map((c) => (
             <button
@@ -1400,6 +1412,9 @@ export function DaycarePersonPage({ staff = undefined, actorId = null }: Daycare
             </button>
           ))}
         </div>
+        <p className="text-base text-ink">
+          いま: <span className="font-bold">{data.intakeOk ? snackLabel(snack) : '—（読めませんでした）'}</span>
+        </p>
         <MealStatusLine
           st={mealState[mealKeyOf(targetOf('snack'))]}
           onTake={(t, fields) => void resolveTake(t, fields)}
@@ -1412,9 +1427,6 @@ export function DaycarePersonPage({ staff = undefined, actorId = null }: Daycare
         <h3 id="h-fluid" className="text-base font-bold text-ink">
           水分
         </h3>
-        <p className="text-base text-ink">
-          合計 <span className="font-num text-lg font-bold">{data.intakeOk ? fmtMl(fluidTotal) : '—（読めませんでした）'}</span>
-        </p>
         <div className="flex flex-wrap items-end gap-gap" role="group" aria-label="水分を足す">
           {DAYCARE_FLUID_STEPS.map((ml) => (
             <button
@@ -1428,7 +1440,7 @@ export function DaycarePersonPage({ staff = undefined, actorId = null }: Daycare
             </button>
           ))}
           <label className="flex items-center gap-1 text-sm text-ink2">
-            ほか<span className="sr-only">の量（ml）</span>
+            ほか<span className="sr-only">の量</span>（ml）
             <input
               type="text"
               inputMode="numeric"
@@ -1450,6 +1462,9 @@ export function DaycarePersonPage({ staff = undefined, actorId = null }: Daycare
             足す
           </button>
         </div>
+        <p className="text-base text-ink">
+          合計 <span className="font-num text-lg font-bold">{data.intakeOk ? fmtMl(fluidTotal) : '—（読めませんでした）'}</span>
+        </p>
         {otherErr !== null ? (
           <p role="alert" className="text-sm text-danger">
             <span aria-hidden="true">▲ </span>
@@ -1584,7 +1599,7 @@ export function DaycarePersonPage({ staff = undefined, actorId = null }: Daycare
       {/* 2026-11-10 計画F（仮置き・親の決定）: バイタルの推移（直近の回）の小さなグラフ。入力の欄を下げないよう、すべての入力の欄・
           申し送りの印の後に独立した欄で置く。表示中の日の回は上のバイタルの要約と同じ行（data.vitals）・前の日の回と〔未測定〕の印は
           部品が読む。基準はその回の日のその方の基準 */}
-      <section aria-labelledby="h-trend" className="rounded-lg border border-border bg-surface px-2.5 py-1.5">
+      <section aria-labelledby="h-trend" className="space-y-2 rounded-lg border border-border bg-surface px-2.5 py-1.5">
         <DaycareVitalsTrend
           headingId="h-trend"
           residentId={residentId}

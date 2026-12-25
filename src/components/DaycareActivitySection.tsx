@@ -535,7 +535,7 @@ export function DaycareActivitySection({ residentId, residentName, day, actorId,
                   onChange={(e) => setOtherText(e.target.value)}
                   aria-invalid={otherErr !== null}
                   aria-describedby={otherErr !== null ? 'act-other-err' : undefined}
-                  className="mt-1 block min-h-tap w-56 rounded border border-border-strong bg-surface px-2 text-base text-ink"
+                  className="mt-1 block min-h-tap w-56 max-w-full rounded border border-border-strong bg-surface px-2 text-base text-ink"
                 />
               </label>
               <button

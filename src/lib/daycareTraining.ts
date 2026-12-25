@@ -235,9 +235,20 @@ export function previousProgram(list: readonly DaycareTrainingSession[], residen
   return best?.program ?? null
 }
 
-/** 内容を項目ごとに分ける（表で1項目1行に出すため・2026-12-26 本人の指示）。区切りは「・」「、」「，」「,」と改行。項目が無ければ元の文のまま */
+/** 内容を項目ごとに分ける（表で1項目1行に出すため・2026-12-26 本人の指示）。区切りは「・」「、」「，」「,」と改行。
+ * 括弧の中と、数字にはさまれた「,」「，」では分けない（「歩行（杖・見守り）」「1,000歩」はそのまま）。項目が無ければ元の文のまま */
 export function programItems(program: string): string[] {
-  const items = program.split(/[・、，,\n]+/).map((x) => x.trim()).filter((x) => x !== '')
+  const chars = [...program]
+  const parts: string[] = ['']
+  let depth = 0
+  chars.forEach((c, i) => {
+    if (c === '（' || c === '(') depth += 1
+    else if (c === '）' || c === ')') depth = Math.max(0, depth - 1)
+    const inNumber = (c === ',' || c === '，') && /[0-9０-９]/.test(chars[i - 1] ?? '') && /[0-9０-９]/.test(chars[i + 1] ?? '')
+    if (c === '\n' || (depth === 0 && !inNumber && '・、，,'.includes(c))) parts.push('')
+    else parts[parts.length - 1] += c
+  })
+  const items = parts.map((x) => x.trim()).filter((x) => x !== '')
   return items.length > 0 ? items : [program]
 }
 
