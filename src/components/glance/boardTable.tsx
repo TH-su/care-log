@@ -8,7 +8,7 @@
 // ・年齢・医療の欄は出さない
 // 色はトークンのクラスだけ。個人情報は持たない（受け取った値を描くだけ）。
 // 幅 1366 で12列が横に動かさずに収まるよう、居室と氏名は1行に並べ（入院中などの札だけ次の行）、マスの左右の余白を詰め、
-// 「—（カルテで確認）」のマスだけ折り返す
+// 読めないマスは「—」だけにする（紙は「—（カルテで確認）」まで刷り、そのマスだけ折り返す）
 
 import type { MouseEvent } from 'react'
 import { Link } from 'react-router-dom'
@@ -115,8 +115,8 @@ export function BoardTable({ rows, tempDomain, pendingColumns = [], onOpen }: Bo
               className="cursor-pointer border-b border-border align-middle hover:bg-surface2"
             >
               <th scope="row" className="sticky left-0 z-10 bg-surface px-1.5 py-0.5 text-left font-normal">
-                <span className="flex flex-wrap items-center gap-x-1.5">
-                  <span className="tabular text-sm text-ink3">{r.room ?? '—'}</span>
+                <span className={`flex items-center gap-x-1.5 ${r.away !== null ? 'flex-wrap' : 'print:flex-wrap'}`}>
+                  <span className="tabular shrink-0 text-sm text-ink3">{r.room ?? '—'}</span>
                   <Link
                     to={`/glance/${r.residentId}`}
                     className="inline-flex min-h-tap items-center whitespace-nowrap text-base font-bold text-link"
@@ -149,7 +149,7 @@ export function BoardTable({ rows, tempDomain, pendingColumns = [], onOpen }: Bo
                 )}
               </td>
               {BOARD_COLUMNS.map((c) => (
-                <td key={c} className={`px-1 py-0.5 ${r.cells[c].unavailable ? '' : 'whitespace-nowrap'}`}>
+                <td key={c} className={`px-1 py-0.5 ${r.cells[c].unavailable ? 'whitespace-nowrap print:whitespace-normal' : 'whitespace-nowrap'}`}>
                   {c === 'temp' ? (
                     <span className="flex items-center gap-1">
                       <TempSpark values={r.tempSpark} domain={tempDomain} />

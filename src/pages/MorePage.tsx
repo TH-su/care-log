@@ -46,6 +46,7 @@
 import { useCallback, useEffect, useId, useState } from 'react'
 import type { ReactNode } from 'react'
 import { useNavigate } from 'react-router-dom'
+import { CARE_TOOLS_MENU_HREF } from '../lib/careToolsMenu'
 import { FORBIDDEN_REASON, getKindInputGate, getNativeInputGate } from '../lib/db'
 import { ErrorBlock, LoadingBlock, SectionCard } from '../components/ui'
 
@@ -396,6 +397,13 @@ export function MorePage({ inputEnabled: inputEnabledProp }: MorePageProps = {})
             )
           })}
         </ul>
+        {/* 介護ツールのメニューへ戻る（2026-12-25 本人の指示） */}
+        <a
+          href={CARE_TOOLS_MENU_HREF}
+          className="mt-3 flex min-h-tap w-full items-center justify-center rounded-lg border border-border-strong bg-surface px-3 text-base text-link"
+        >
+          介護ツールのメニューへ戻る<span aria-hidden="true"> ›</span>
+        </a>
       </SectionCard>
     </div>
   )

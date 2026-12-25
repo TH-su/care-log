@@ -377,36 +377,43 @@ export function AlertsPage({ actorId = null }: Props) {
   const fromHour = vitalThresholds().fluidShort.fromHour
   const dangerCount = alerts.filter((a) => a.reasons.some((x) => x.severity === 'danger')).length
 
+  const about = `基準を外れたバイタル（平熱との差・個別の下限を含む）、摂取低下、水分不足（${fromHour}時から）、最重要の申し送り、与薬の「未」を出します。 押すとカルテのその欄へ移ります。`
+  const aboutStool = '排便記録のアプリの記録から「排便なし◯日」（注意・危険。数え方は排便記録のアプリと同じ）も出します。'
+
   return (
-    <div className="mx-auto w-full max-w-2xl px-4 pb-4 print:pt-4">
+    <div className="mx-auto w-full max-w-2xl px-4 pb-4 lg:max-w-7xl print:max-w-2xl print:pt-4">
       {/* 画面では題名を上の帯に1回だけ出す（2026-12-09 本人指示）。紙は今までどおり見出しを刷る */}
       <h1 className="hidden text-xl font-heavy text-ink print:block">今日の要注意</h1>
       <p className="tabular mt-0 text-sm text-ink2 print:mt-1">
         {fmtDayLabel(day)} {hm(clock.nowMin)} 時点（日本時間）
       </p>
-      <p className="mt-1 text-sm text-ink2">
-        基準を外れたバイタル（平熱との差・個別の下限を含む）、摂取低下、水分不足（{fromHour}時から）、最重要の申し送り、与薬の「未」を出します。
-        押すとカルテのその欄へ移ります。
-      </p>
-      <p className="mt-1 text-sm text-ink2">
-        排便記録のアプリの記録から「排便なし◯日」（注意・危険。数え方は排便記録のアプリと同じ）も出します。
-      </p>
+      {/* 広い画面では説明を畳み、階の選びと読み直しを1行に、要注意の方を3列に並べる（1画面で見える方を増やす・2026-12-25 本人の指示）。
+          狭い画面と紙は今までどおり */}
+      <details className="hidden text-sm text-ink2 lg:block print:hidden">
+        <summary className="inline-flex min-h-tap cursor-pointer items-center text-link">この画面に出すもの</summary>
+        <p>{about}</p>
+        <p className="mt-1">{aboutStool}</p>
+      </details>
+      <p className="mt-1 text-sm text-ink2 lg:hidden print:block">{about}</p>
+      <p className="mt-1 text-sm text-ink2 lg:hidden print:block">{aboutStool}</p>
 
-      <div className="mt-3">
-        <h2 className="text-sm text-ink2">表示する階</h2>
-        <div className="mt-1">
-          <SegmentPicker options={floorOptions} value={floor} onChange={onFloor} ariaLabel="表示する階" />
+      <div className="lg:mt-1 lg:flex lg:flex-wrap lg:items-end lg:gap-gap print:block">
+        <div className="mt-3 lg:mt-0 lg:w-72 print:mt-3 print:w-auto">
+          <h2 className="text-sm text-ink2">表示する階</h2>
+          <div className="mt-1">
+            <SegmentPicker options={floorOptions} value={floor} onChange={onFloor} ariaLabel="表示する階" />
+          </div>
         </div>
-      </div>
 
-      <button
-        type="button"
-        onClick={reload}
-        disabled={state.status === 'loading'}
-        className="mt-3 inline-flex min-h-tap items-center rounded border border-border-strong bg-surface px-4 text-base text-ink disabled:text-ink3"
-      >
-        最新を読み込む
-      </button>
+        <button
+          type="button"
+          onClick={reload}
+          disabled={state.status === 'loading'}
+          className="mt-3 inline-flex min-h-tap items-center rounded border border-border-strong bg-surface px-4 text-base text-ink disabled:text-ink3"
+        >
+          最新を読み込む
+        </button>
+      </div>
 
       <div className="mt-3">
         {state.status === 'loading' ? (
@@ -438,7 +445,7 @@ export function AlertsPage({ actorId = null }: Props) {
             {alerts.length === 0 ? (
               <EmptyBlock message={shown.length === 0 ? 'この階の在籍の方がいません。' : '今日の要注意はありません。'} />
             ) : (
-              <ul className="space-y-3">
+              <ul className="space-y-3 lg:grid lg:grid-cols-3 lg:items-start lg:gap-3 lg:space-y-0 print:block print:space-y-3">
                 {alerts.map((a) => {
                   const r = byId.get(a.residentId)
                   const danger = a.reasons.some((x) => x.severity === 'danger')
