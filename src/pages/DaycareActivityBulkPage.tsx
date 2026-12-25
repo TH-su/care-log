@@ -12,6 +12,8 @@
 //   来ている前提。後から書き足す・直すこともあるため、いつでも入れられるようにする。それまでの「まだ到着していません。記録しますか」は外した）
 // ・列の見出しを押すと、表に出ている方（休み・入院中を除く）のうち、その項目の記録の無い方にまとめて「参加」で入れる（columnFillTargets・確かめの小窓つき）。
 //   もう記録がある方は変えない
+// ・2026-12-25 本人指示: その小窓に〔空に戻す〕を置く（間違って全員に入れた時に列をまとめて空にする）。人数と度合いの内訳を確かめてから、
+//   1人ずつ softDeleteDaycareActivity で取り消す。戻す時は同じトーストの〔元に戻す〕で全員分。記録の無い方がいない列は、すぐ〔空に戻す〕の確かめを出す
 // ・送信待ちの重ね方・合流・食い違い・知らせの文は1人の画面の活動の欄（DaycareActivitySection）と同じ。送信待ちの追加・修正・
 //   取り消しの枠は届くまで押せない。保存中の枠も押せない（前の保存の結果＝新しい rev の行の上に次を送る）
 // ・保存は1人ずつ insertDaycareActivity・updateDaycareActivity・softDeleteDaycareActivity（2台で同じレクを入れても、同じ度合いなら
@@ -71,12 +73,14 @@ import {
   activitiesOf,
   activityText,
   bulkResultText,
+  clearResultText,
+  columnClearText,
   columnFillTargets,
   nextParticipation,
   normalizeActivityLabel,
   otherActivitiesOf,
 } from '../lib/daycareActivity'
-import type { ActivityAddOutcome, ActivityParticipation, DaycareActivity } from '../lib/daycareActivity'
+import type { ActivityAddOutcome, ActivityClearOutcome, ActivityParticipation, DaycareActivity } from '../lib/daycareActivity'
 import { daycareAheadLimit, personPath, readDaycareDayAhead } from '../lib/daycarePerson'
 import {
   DAYCARE_BLANK_CELL_CLS,
@@ -184,6 +188,8 @@ export function DaycareActivityBulkPage({ staff = undefined, actorId = null }: D
   const [msgs, setMsgs] = useState<Map<string, Msg>>(new Map())
   /** 列の見出しの確かめの小窓（入れる項目） */
   const [fillAsk, setFillAsk] = useState<string | null>(null)
+  /** 〔空に戻す〕の確かめの小窓（空にする項目） */
+  const [clearAsk, setClearAsk] = useState<string | null>(null)
   /** ほかの活動を入れる小窓（rid=null は「その他」の見出しから＝まとめて入れる） */
   const [otherAsk, setOtherAsk] = useState<{ rid: number | null; day: string } | null>(null)
   const [otherText, setOtherText] = useState('')
@@ -281,6 +287,7 @@ export function DaycareActivityBulkPage({ staff = undefined, actorId = null }: D
     setResult(null)
     setMsgs(new Map())
     setFillAsk(null)
+    setClearAsk(null)
     setOtherAsk(null)
     void load(day, false)
   }, [day, reloadKey, load])
@@ -446,6 +453,18 @@ export function DaycareActivityBulkPage({ staff = undefined, actorId = null }: D
   })
   const fillTargets = (l: string) => columnFillTargets(targetRows, (rid) => has(rid, l))
 
+  /** 〔空に戻す〕の相手: 表に出ている方のうち、その項目の記録がある方。送信待ち・保存中・止まっている分は送れないので分けて数える */
+  const clearTargets = (l: string) => {
+    const rows: DaycareActivity[] = []
+    let waiting = 0
+    for (const rid of targets) {
+      const c = cellOf(rid, l)
+      if (c.locked || c.stopped.length > 0 || busy.has(`${day}:${rid}:${l}`)) waiting += 1
+      else if (c.row !== null) rows.push(c.row)
+    }
+    return { rows, waiting }
+  }
+
   const precheck = (): string | null => {
     if (missing) return MSG_MISSING
     if (!canWrite) {
@@ -603,9 +622,13 @@ export function DaycareActivityBulkPage({ staff = undefined, actorId = null }: D
    *  （行の下の知らせは開いている日にしか見えないため＝反証 軽6） */
   const undoAll = async (items: UndoItem[]) => {
     const failed: UndoItem[] = []
+    setResult(null)
+    // まとめて戻している間は、枠・列の見出しを押せない（戻す途中の方へ別の度合いを入れない）
+    if (items.length > 1) setRunning(true)
     for (const it of items) {
       if (!(await add(it.rid, it.day, it.label, it.before, true))) failed.push(it)
     }
+    if (items.length > 1) setRunning(false)
     const away = items.some((it) => it.day !== dayRef.current)
     // 戻している間に別の枠を消して、新しい〔元に戻す〕のトーストが出ている時は置き換えない（その〔元に戻す〕を消さない＝確認の反証 軽1）。
     // 戻せなかった分は add が行の下にも知らせている
@@ -620,10 +643,11 @@ export function DaycareActivityBulkPage({ staff = undefined, actorId = null }: D
     }
   }
   /** 消した分を〔元に戻す〕のトーストに出す。トーストが出ている間に続けて消した分は、1つのトーストでまとめて戻す（反証 中1） */
-  const offerUndo = (it: UndoItem) => {
+  const offerUndo = (...its: UndoItem[]) => {
+    const it = its[its.length - 1]
     const now = Date.now()
     const b = undoBatch.current
-    const items = now - b.at < UNDO_WINDOW_MS ? [...b.items.filter((x) => !(x.rid === it.rid && x.day === it.day && x.label === it.label)), it] : [it]
+    const items = now - b.at < UNDO_WINDOW_MS ? [...b.items.filter((x) => !its.some((y) => x.rid === y.rid && x.day === y.day && x.label === y.label)), ...its] : its
     undoBatch.current = { at: now, items }
     const waiting = items.some((x) => x.queued) ? '（送信待ちを含む）' : ''
     show(
@@ -723,10 +747,55 @@ export function DaycareActivityBulkPage({ staff = undefined, actorId = null }: D
       return
     }
     if (fillTargets(l).length === 0) {
-      setResult({ day, tone: 'info', text: bulkResultText(l, []) })
+      // 記録の無い方がいない（全員に入れた後）: 入れる相手がいないので、すぐ〔空に戻す〕の確かめを出す
+      const c = clearTargets(l)
+      if (c.rows.length > 0) setClearAsk(l)
+      else if (c.waiting > 0) setResult({ day, tone: 'warn', text: clearResultText(l, new Array<ActivityClearOutcome>(c.waiting).fill('waiting')) })
+      else setResult({ day, tone: 'info', text: bulkResultText(l, []) })
       return
     }
     setFillAsk(l)
+  }
+
+  /** 〔空に戻す〕: その項目の記録を1人ずつ取り消す。消した分は1つのトーストの〔元に戻す〕で全員分を戻せる */
+  const runClear = async (l: string) => {
+    setClearAsk(null)
+    const d = day
+    const why = precheck()
+    if (why !== null) {
+      setResult({ day: d, tone: 'warn', text: why })
+      return
+    }
+    // 相手は押した時の様子で選び直す（小窓を開いている間に変わった分に合わせる）
+    const { rows, waiting } = clearTargets(l)
+    const outcomes: ActivityClearOutcome[] = new Array<ActivityClearOutcome>(waiting).fill('waiting')
+    const undo: UndoItem[] = []
+    setResult(null)
+    setRunning(true)
+    for (const a of rows) {
+      try {
+        const r = await softDeleteDaycareActivity(a, { editedBy: actorId })
+        if (r === true) {
+          outcomes.push('cleared')
+          dropRow(d, a.id)
+          clearMsg(`${a.resident_id}:${d}`)
+        } else if (r === 'queued') outcomes.push('queued')
+        else {
+          outcomes.push('conflict')
+          continue
+        }
+        undo.push({ rid: a.resident_id, day: d, label: l, before: a.participation, name: nameOf(a.resident_id), queued: r === 'queued' })
+      } catch {
+        outcomes.push('error')
+      }
+    }
+    setRunning(false)
+    setPending(pendingActivityOps())
+    const lost = outcomes.includes('queued') && !isQueuePersisted()
+    const bad = lost || outcomes.some((o) => o !== 'cleared' && o !== 'queued')
+    setResult({ day: d, tone: bad ? 'warn' : 'info', text: `${clearResultText(l, outcomes)}${lost ? MSG_NOT_PERSISTED : ''}` })
+    if (undo.length > 0) offerUndo(...undo)
+    scheduleReload()
   }
 
   const runBulk = async (l: string) => {
@@ -929,7 +998,7 @@ export function DaycareActivityBulkPage({ staff = undefined, actorId = null }: D
           {readable && targets.length > 0 ? <DaycareUnfilledCount counts={unfilled} /> : null}
         </div>
         <p className="text-sm leading-snug text-ink2">
-          枠を押すたびに「参加 → 一部 → 見学 → 不参加 → 消す」と変わります（消した時は画面の下に出る〔元に戻す〕で戻せます）。列の見出しを押すと、記録の無い方にまとめて「参加」で入れます（休みの方は表に出ません・もう記録がある方は変えません）。到着を押す前でも入れられます。
+          枠を押すたびに「参加 → 一部 → 見学 → 不参加 → 消す」と変わります（消した時は画面の下に出る〔元に戻す〕で戻せます）。列の見出しを押すと、記録の無い方にまとめて「参加」で入れます（休みの方は表に出ません・もう記録がある方は変えません）。間違えて入れた時は、同じ見出しから〔空に戻す〕でまとめて空にできます。到着を押す前でも入れられます。
         </p>
         {data.activities === null && !missing ? (
           <div role="alert" className="space-y-2 rounded border border-danger bg-danger-bg p-2 text-base text-ink">
@@ -946,7 +1015,7 @@ export function DaycareActivityBulkPage({ staff = undefined, actorId = null }: D
         ) : null}
         {running ? (
           <p role="status" className="text-base text-ink2">
-            <span aria-hidden="true">↻ </span>入れています…
+            <span aria-hidden="true">↻ </span>まとめて保存しています…
           </p>
         ) : null}
 
@@ -989,7 +1058,7 @@ export function DaycareActivityBulkPage({ staff = undefined, actorId = null }: D
                           type="button"
                           disabled={!canWrite || running}
                           onClick={() => askFill(c)}
-                          aria-label={`「${c}」を、記録の無い方にまとめて「参加」で入れる`}
+                          aria-label={`「${c}」を、記録の無い方にまとめて「参加」で入れる・まとめて空に戻す`}
                           className="min-h-tap w-full min-w-tap rounded border border-border-strong bg-surface px-2 text-base font-bold text-ink disabled:text-ink3"
                         >
                           {c}
@@ -1205,6 +1274,26 @@ export function DaycareActivityBulkPage({ staff = undefined, actorId = null }: D
         confirmLabel="入れる"
         onConfirm={() => fillAsk !== null && void runBulk(fillAsk)}
         onCancel={() => setFillAsk(null)}
+        extra={
+          fillAsk !== null && clearTargets(fillAsk).rows.length > 0
+            ? {
+                label: '空に戻す',
+                onClick: () => {
+                  setClearAsk(fillAsk)
+                  setFillAsk(null)
+                },
+              }
+            : undefined
+        }
+      />
+      <ConfirmDialog
+        open={clearAsk !== null}
+        title={clearAsk === null ? '' : `「${clearAsk}」をまとめて空に戻しますか`}
+        body={clearAsk === null ? '' : columnClearText(clearAsk, clearTargets(clearAsk).rows.map((a) => a.participation))}
+        confirmLabel="空に戻す"
+        danger
+        onConfirm={() => clearAsk !== null && void runClear(clearAsk)}
+        onCancel={() => setClearAsk(null)}
       />
       {marks.dialogs}
       <DaycareContactSectionDialog

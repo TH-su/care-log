@@ -682,6 +682,28 @@ if (A === null) {
       assert.match(b, /const l = normalizeActivityLabel\(otherText\)/)
       assert.match(b, /if \(ask\.rid === null\) askFill\(l\)\s+else void add\(ask\.rid, ask\.day, l, 'full'\)/)
     })
+    it('活動一括の〔空に戻す〕（2026-12-25 本人指示）: 確かめの文は人数と度合いの内訳・結果の文は人数を数えて出す', () => {
+      assert.equal(
+        A.columnClearText('体操', ['full', 'partial', 'full', 'declined']),
+        '体操の記録がある 4人（参加 2人・一部 1人・不参加 1人）を、まとめて空に戻します。1人ずつ入れた分も空になります。',
+      )
+      assert.equal(A.clearResultText('体操', ['cleared', 'cleared']), '「体操」: 2人を空に戻しました。')
+      assert.match(A.clearResultText('体操', ['queued', 'conflict', 'waiting', 'error']), /1人の取り消しはこの端末に保存しました.*1人は他の端末が先に直していた.*1人は送信待ち・保存中.*1人は空に戻せませんでした/)
+      assert.equal(A.clearResultText('体操', []), '「体操」: 空に戻す記録がありません。')
+    })
+    it('活動一括の〔空に戻す〕: 列の小窓から確かめを挟んで取り消し、全員分を1つの〔元に戻す〕で戻せる・全員入力済みの列はすぐ確かめを出す', () => {
+      const b = code('../src/pages/DaycareActivityBulkPage.tsx')
+      const ask = b.slice(b.indexOf('const askFill ='), b.indexOf('const runClear = async'))
+      assert.match(ask, /if \(fillTargets\(l\)\.length === 0\) \{[\s\S]*?if \(c\.rows\.length > 0\) setClearAsk\(l\)/)
+      const run = b.slice(b.indexOf('const runClear = async'), b.indexOf('const runBulk = async'))
+      assert.match(run, /const why = precheck\(\)/)
+      assert.match(run, /softDeleteDaycareActivity\(a, \{ editedBy: actorId \}\)/)
+      assert.match(run, /before: a\.participation/)
+      assert.match(run, /if \(undo\.length > 0\) offerUndo\(\.\.\.undo\)/)
+      // 送信待ち・保存中・止まっている分には送らない
+      assert.match(b, /if \(c\.locked \|\| c\.stopped\.length > 0 \|\| busy\.has\(`\$\{day\}:\$\{rid\}:\$\{l\}`\)\) waiting \+= 1/)
+      assert.match(b, /confirmLabel="空に戻す"\s+danger\s+onConfirm=\{\(\) => clearAsk !== null && void runClear\(clearAsk\)\}/)
+    })
     it('デイの一覧: 活動を読めない時は印を出さない（「記録なし」に見せない）・切り替えに〔活動一括〕・ルート', () => {
       const d = code('../src/pages/DaycarePage.tsx')
       // 2026-10-29: 1日の読み込みの段取りは daycareDayLoad へ移した（活動は写しと同時に出す・読めない時は null のまま）
