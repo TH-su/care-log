@@ -138,7 +138,7 @@ describe('静的検査: 統合した画面（計画B3）', () => {
   const head = screen.slice(screen.indexOf('<thead>'), screen.indexOf('</thead>'))
   const body = screen.slice(screen.indexOf('<tbody>'), screen.indexOf('</tbody>'))
   it('列は 氏名｜血圧（上 / 下）｜P｜SpO2｜KT｜状態（再測定）‖ 主食｜副食｜水分（cc）。境目は見出しの帯の色（バイタル＝ティール・食事＝イエロー）', () => {
-    const order = ['>氏名<', '血圧', 'DC_BULK_VITAL_ORDER.filter', '状態<span className="sr-only">・再測定</span>', '主食', '副食', '水分（cc）'].map((w) => head.indexOf(w))
+    const order = ['>氏名<', '血圧', 'DC_BULK_VITAL_ORDER.filter', '状態<span className="sr-only">・再測定</span>', '主食', '副食', '水分 計（cc）'].map((w) => head.indexOf(w))
     assert.ok(order.every((i, k) => i > 0 && (k === 0 || i > order[k - 1])), `列の並び ${order}`)
     // バイタルの4つの見出し（血圧は2列）は vitals の帯・食事の3つは meals の帯。氏名と状態は今の灰（帯の切れ目が境目）
     assert.equal((head.match(/\$\{DAYCARE_CATEGORY_CLS\.vitals\.band\}/g) ?? []).length, 2, '血圧＋P・SpO2・KT の map')
@@ -185,14 +185,14 @@ describe('静的検査: 統合した画面（計画B3）', () => {
     assert.match(app, /<div className="min-h-screen bg-bg text-ink lg:pl-24">/)
     assert.match(app, /<main className="px-4 pb-24 pt-4 lg:pb-8">/)
     const box = 1180 - 96 - 32
-    // 列の幅（Tailwind の 4px 刻み）: 氏名（dc-vital-name 7rem＋左右 8px）・血圧の上 w-24・下 w-28・P/SpO2/KT w-24・
+    // 列の幅（Tailwind の 4px 刻み）: 氏名（dc-vital-name 7rem＋左右 8px）・血圧の上 w-22・下 w-24・P/SpO2 w-22・KT w-23・
     // 状態（〔＋再測定〕16px×4＋左右 4px＋枠 4px・「✓ 保存済み」15px×5＋間 4px のうち広い方＋欄の左右 8px＝88px。折り返さない）
     assert.match(read('../src/index.css'), /\.dc-vital-name \{\s*width: min\(7rem, 35vw\);/)
-    assert.match(body, /const tdCls = f === 'sys_bp' \? 'w-24 [^']*' : f === 'dia_bp' \? 'relative w-28 [^']*' : 'px-1 py-1'/)
+    assert.match(body, /const tdCls = f === 'sys_bp' \? 'w-22 [^']*' : f === 'dia_bp' \? 'relative w-24 [^']*' : 'px-1 py-1'/)
     assert.match(body, /className="min-h-tap w-full whitespace-nowrap rounded border-2 border-warn bg-warn-bg px-1 text-base font-bold text-ink disabled:opacity-60"/)
     assert.match(body, /<span role="status" className=\{`whitespace-nowrap text-sm font-bold leading-tight /)
     const state = Math.max(16 * 4 + 8 + 4, 15 * 5 + 4) + 8
-    const fixed = 112 + 16 + 96 + 112 + 96 * 3 + state
+    const fixed = 112 + 16 + 88 + 96 + 88 * 2 + 92 + state
     // 昼食の3列（2026-11-09 計画B3 の手直し（固定し直し・意図は同じ））: 選択肢は空の時「未」・いちばん広い「拒食」（2文字・18px）＋左右 4px＋端末の矢印（約 24px）＋欄の左右 4px。
     // 水分は合計（64px 以上・15px の「計 1,200」）＋6px＋56px の欄＋8px＋〔＋〕44px＋左右 4px（合計と欄は横に並べる＝行の高さ 53px）
     const options = read('../src/lib/daycarePerson.ts')
@@ -201,9 +201,11 @@ describe('静的検査: 統合した画面（計画B3）', () => {
     const longest = Math.max(...['未', '10', '拒食'].map((t) => t.length * 18))
     const select = longest + 8 + 24 + 8
     assert.match(lunch, /className="block min-h-tap w-14 rounded border/)
-    assert.match(lunch, /<div className="flex items-center gap-x-1\.5">\s*<p className="min-w-16 whitespace-nowrap text-sm text-ink">\s*計 /)
-    const fluid = Math.max(64, 15 + 4 + 5 * 9) + 6 + 56 + 8 + 44 + 8
-    const total = fixed + select * 2 + fluid
+    assert.match(lunch, /<div className="flex items-center gap-x-1\.5">\s*<p className="min-w-12 whitespace-nowrap text-right text-sm text-ink">\s*<span className="sr-only">計 <\/span>/)
+    const fluid = Math.max(48, 5 * 9) + 6 + 56 + 8 + 44 + 8
+    // 2026-12-26 本人の指示: 副食の欄の右に〔完食〕（44px）と間 8px
+    const full = 8 + 44
+    const total = fixed + select * 2 + full + fluid
     assert.ok(total <= box, `表の幅 ${total}px が枠 ${box}px に入る`)
     // 入らない時（文字を大きくした時・iPad 縦）は今までどおり枠の中で横に送り、手がかりを出す
     assert.match(screen, /表は横にスクロールできます（氏名の列は左に残ります）/)

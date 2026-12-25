@@ -11,7 +11,7 @@
  *     「封鎖」と「観測できなかった（通信エラー）」を自分で区別する。この prop は初期値として使う）
  *   ④記録者の既定（設定タブから明示的に切り替える時だけ StaffPickerModal。起動時は出さない）
  *   ⑤シェル（スティッキーヘッダ＝画面名・未送信n件・操作者チップ／
- *     タブ＝<1024px下部5つ・≥1024px左レール9つ＝2026-10-16 に「要注意」を足した。sheet-contracts.md §2）
+ *     タブ＝<1024px下部5つ・≥1024px左レール10個＝2026-10-16 に「要注意」を足した。sheet-contracts.md §2）
  *     ※表示倍率（ZoomBar）は各シート画面の操作バーが1つだけ持つ（二重表示にしない）
  *
  * 読み込み方式について:
@@ -297,6 +297,7 @@ const VIEWS = [
   'incidentSummary',
   'alerts',
   'glance',
+  'daycare',
 ] as const
 type View = (typeof VIEWS)[number]
 const DEFAULT_VIEW: View = 'daily'
@@ -317,6 +318,7 @@ const VIEW_PATH: Record<View, string> = {
   incidentSummary: '/incident/summary',
   alerts: '/alerts',
   glance: '/glance',
+  daycare: '/record/daycare',
 }
 
 function readView(): View | null {
@@ -343,6 +345,8 @@ function viewOf(pathname: string): View | null {
   if (pathname === '/sheet/meals') return 'mealsSheet'
   if (pathname === '/more') return 'more'
   if (pathname === '/timeline') return 'timeline'
+  // デイ（/record/daycare とその下）は左レールの「デイ」（2026-12-26 本人の指示）。「記録」より先に見る
+  if (pathname === '/record/daycare' || pathname.startsWith('/record/daycare/')) return 'daycare'
   if (pathname === '/record' || pathname.startsWith('/record/')) return 'record'
   if (pathname === '/karte' || pathname.startsWith('/karte/')) return 'karte'
   if (pathname === '/search') return 'search'
@@ -430,7 +434,7 @@ if (typeof window !== 'undefined') applyStoredMode()
 
 // ── ナビゲーション定義（sheet-contracts.md §2・位置は画面間で一貫）───
 // <1024px: 下部タブ5つ。入りきらない画面は「その他」（MorePage）から入る
-// ≥1024px: 左レール9つ（2026-10-16 に「要注意」を足した）。幅に余裕があるので全画面を直接出す
+// ≥1024px: 左レール10個（2026-10-16 に「要注意」を足した）。幅に余裕があるので全画面を直接出す
 type IconName = View
 type NavItem = { view: View; to: string; label: string }
 
@@ -447,6 +451,8 @@ const NAV_RAIL: NavItem[] = [
   { view: 'vitalsSheet', to: '/sheet/vitals', label: 'バイタル' },
   { view: 'mealsSheet', to: '/sheet/meals', label: '食事' },
   { view: 'karte', to: '/karte', label: 'カルテ' },
+  // デイは施設側の画面と並べて使うので、カルテのすぐ下から1回で開く（2026-12-26 本人の指示）
+  { view: 'daycare', to: '/record/daycare', label: 'デイ' },
   // 今日の要注意（2026-10-16 追加。既存の8つの並びは変えず、カルテの次に足す）
   { view: 'alerts', to: '/alerts', label: '要注意' },
   { view: 'search', to: '/search', label: '検索' },
@@ -469,6 +475,7 @@ const MORE_VIEWS: View[] = [
   'incidentSummary',
   'alerts',
   'glance',
+  'daycare',
 ]
 
 const ICON_PATHS: Record<IconName, ReactNode> = {
@@ -571,6 +578,15 @@ const ICON_PATHS: Record<IconName, ReactNode> = {
     </>
   ),
   // 4つの枠（ひと目ボード・見守りボード。「その他」と同じ形）
+  // 送迎の車（デイ）
+  daycare: (
+    <>
+      <path d="M3 17V7.5A1.5 1.5 0 0 1 4.5 6H15l4.5 5.5 1.5 1V17h-2M15 17H9M5 17H3" />
+      <path d="M3 11.5h16.5M9 6v5.5M15 6v5.5" />
+      <circle cx="7" cy="17" r="2" />
+      <circle cx="17" cy="17" r="2" />
+    </>
+  ),
   glance: (
     <>
       <path d="M4 4h7v7H4zM13 4h7v7h-7zM4 13h7v7H4zM13 13h7v7h-7z" />
@@ -1820,7 +1836,7 @@ function Authenticated({ deps, returnTo }: { deps: Deps; returnTo: string }) {
         </ul>
       </nav>
 
-      {/* ≥1024px: 左レール9つ（順序は下部タブと同じ並びで始める）。
+      {/* ≥1024px: 左レール10個（順序は下部タブと同じ並びで始める）。
           縦に入りきらない画面高でも全項目へ届くようスクロールさせる */}
       <nav
         aria-label="メインナビゲーション"
@@ -1831,7 +1847,7 @@ function Authenticated({ deps, returnTo }: { deps: Deps; returnTo: string }) {
             key={item.view}
             to={item.to}
             aria-current={item.view === currentView ? 'page' : undefined}
-            className={`flex h-14 min-h-tap shrink-0 flex-col items-center justify-center gap-1 border-l-2 ${
+            className={`flex h-14 min-h-tap shrink-0 [@media(max-height:760px)]:h-12 flex-col items-center justify-center gap-1 border-l-2 ${
               item.view === currentView
                 ? 'border-primary font-bold text-primary'
                 : 'border-transparent text-ink2'
@@ -1845,7 +1861,7 @@ function Authenticated({ deps, returnTo }: { deps: Deps; returnTo: string }) {
         {/* 介護ツールのメニューへ戻る（2026-12-25 本人の指示）。止まっている入力がある時は beforeunload の警告が出る */}
         <a
           href={CARE_TOOLS_MENU_HREF}
-          className="flex h-14 min-h-tap shrink-0 flex-col items-center justify-center gap-1 border-l-2 border-transparent text-ink2"
+          className="flex h-14 min-h-tap shrink-0 [@media(max-height:760px)]:h-12 flex-col items-center justify-center gap-1 border-l-2 border-transparent text-ink2"
         >
           <svg className="h-6 w-6" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.8} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" focusable="false">
             <path d="M4 11l8-7 8 7M6 10v10h12V10" />

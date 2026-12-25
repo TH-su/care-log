@@ -935,7 +935,7 @@ describe('静的検査', () => {
     assert.match(vital, /\{ kind: 'vital' \},\s*vitalMarkText\([^\n]*\),\s*\)\}\s*<\/section>/)
     // 推移の欄は排泄の欄（最後の入力の欄）の後・画面の小窓の前
     const iEx = page.indexOf('<section aria-labelledby="h-ex"')
-    const iTrend = page.indexOf('<section aria-labelledby="h-trend" className={sectionCls}>')
+    const iTrend = page.indexOf('<section aria-labelledby="h-trend" className="rounded-lg border border-border bg-surface px-2.5 py-1.5">')
     const iDialogs = page.indexOf('{marks.dialogs}')
     assert.ok(iEx > 0 && iTrend > iEx && iDialogs > iTrend, '入力の欄が先・推移の欄は最後')
     for (const h of ['h-att', 'h-vital', 'h-bath', 'h-lunch', 'h-snack', 'h-fluid']) assert.ok(page.indexOf(`aria-labelledby="${h}"`) < iTrend, h)

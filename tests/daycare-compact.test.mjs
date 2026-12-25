@@ -135,7 +135,8 @@ describe('一括の4画面で行を増やす（2026-11-09）', () => {
     const top = v.slice(v.indexOf('role="group" aria-label="表示する方"'), v.indexOf('{releasing ?'))
     assert.ok(top.indexOf('<DaycareUnfilledCount') > 0 && top.indexOf('<DaycareUnfilledCount') < top.indexOf('予定の方'), '未入力の数 → 予定の人数')
     // 2026-11-09 計画B3 の手直し（固定し直し・意図は同じ）: 合計と水分の欄は横に並べる（#104 と同じ・行の高さを欄の 44px に保つ）。合計の幅は 64px 以上でそろえる。単位は見出し
-    assert.match(LUNCH_CELLS, /<div className="flex items-center gap-x-1\.5">\s*<p className="min-w-16 whitespace-nowrap text-sm text-ink">\s*計 /)
+    // 2026-12-26（固定し直し・意図は同じ）: 〔完食〕を入れる分、「計」も見出し（水分 計（cc））へ移し、合計の幅は 48px 以上に
+    assert.match(LUNCH_CELLS, /<div className="flex items-center gap-x-1\.5">\s*<p className="min-w-12 whitespace-nowrap text-right text-sm text-ink">\s*<span className="sr-only">計 <\/span>/)
     assert.match(LUNCH_CELLS, /className="flex items-center gap-2"\s*>\s*<input/)
   })
   it('食事一括の氏名の列を広げるのは 1024px 以上だけ（iPad 縦で表が横にはみ出さない・反証 中3）。欄へ送る時の逃げも同じ幅', () => {

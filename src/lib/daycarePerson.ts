@@ -301,6 +301,17 @@ export function lunchSelectPatch(
   return status === null || status === undefined || status === 'eaten' ? patch : { ...patch, status: 'eaten' }
 }
 
+/** 〔完食〕（2026-12-26 本人の指示）で送る値: 主食・副食とも 10割。拒食など「食べた」以外なら「食べた」に戻す（数字を選んだ時と同じ） */
+export function lunchFullPatch(status: string | null | undefined): Partial<Record<LunchAmountField | 'status', number | string | null>> {
+  const patch = { main_amount: 10, side_amount: 10 }
+  return status === null || status === undefined || status === 'eaten' ? patch : { ...patch, status: 'eaten' }
+}
+
+/** 完食か（主食・副食とも 10割で、拒食・外出・入院でない） */
+export function isLunchFull(meal: Pick<Meal, 'main_amount' | 'side_amount' | 'status'> | null | undefined): boolean {
+  return meal != null && meal.main_amount === 10 && meal.side_amount === 10 && (meal.status ?? 'eaten') === 'eaten'
+}
+
 /**
  * 食事一括の表の上の「未入力 ○名」（2026-10-28 親の回答 A8・A9）。
  * 数えるのは在席・帰宅の方（state が present・left）のうち、昼食が拒食でなく、主食か副食が未入力（null）の方（拒食は入力済み・

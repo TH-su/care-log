@@ -71,7 +71,7 @@ if (DC === null) {
       // テンキーが開いている間は、その高さも下に貼り付く部品として引く
       assert.match(page, /useTableFit\(tableBox, active !== null \? kpHeight : 0\)/)
       // 2026-11-09 計画B3（固定し直し・意図は同じ）: バイタルの見出しの地は分類の色の帯（帯の上の文字は text-ink）。再測定と状態は1つの列に詰めた（iPad 横で横に送らずに収める）
-      assert.match(page, /<th key=\{f\} scope="col" className=\{`sticky top-0 z-20 w-24 \$\{DAYCARE_CATEGORY_CLS\.vitals\.band\} px-2 py-2 text-sm font-bold text-ink`\}>/)
+      assert.match(page, /<th key=\{f\} scope="col" className=\{`sticky top-0 z-20 \$\{f === 'temp' \? 'w-23' : 'w-22'\} \$\{DAYCARE_CATEGORY_CLS\.vitals\.band\} px-2 py-2 text-sm font-bold text-ink`\}>/)
       assert.equal((page.match(/<th scope="col" className="sticky top-0 z-20 bg-surface2 px-1 py-2 text-sm font-bold text-ink2">\s*状態<span className="sr-only">・再測定<\/span>/g) ?? []).length, 1, '再測定・状態の見出しも上に残す')
       // 入れている欄は枠の中に見せる（テンキーで枠が縮んでも隠れない）
       assert.match(page, /data-dc-active=\{isActive \? '' : undefined\}/)

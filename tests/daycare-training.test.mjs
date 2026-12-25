@@ -156,6 +156,14 @@ if (T === null) {
       assert.equal(T.previousProgram(list, 7, '2026-10-20'), '筋力')
       assert.equal(T.previousProgram(list, 9, '2026-10-20'), null)
     })
+    it('内容を項目ごとに分ける（2026-12-26・表で1項目1行に出す）: 「・」「、」「，」「,」・改行で分ける。1項目・区切りだけの文は元のまま', () => {
+      assert.deepEqual(T.programItems('歩行'), ['歩行'])
+      assert.deepEqual(T.programItems('歩行・筋力、バランス'), ['歩行', '筋力', 'バランス'])
+      assert.deepEqual(T.programItems('歩行，筋力,手指の運動\n立ち上がり'), ['歩行', '筋力', '手指の運動', '立ち上がり'])
+      assert.deepEqual(T.programItems('歩行・'), ['歩行'])
+      assert.deepEqual(T.programItems('・'), ['・'])
+      assert.deepEqual(T.programItems(''), [''])
+    })
     it('今日の対象者は一括の画面と同じ（予定の方のうち休み・入院中を除く全員＋予定外で来た方・2026-10-24 §9.4 の4）', () => {
       const rows = [
         { residentId: 1, state: 'present', planned: true, hospitalized: false },
@@ -380,7 +388,10 @@ describe('静的検査（段階3a の規律）', () => {
     assert.match(sec, /<Link\s+to=\{personPath\(rid, day, today\)\}\s+aria-label=\{`\$\{name\}さんの1日の記録を開く`\}\s+className="flex min-h-tap items-center rounded[^"]*"\s*>\s*<span className="text-base font-bold leading-tight text-link">\s*\{name\}\s*<span aria-hidden="true"> ›<\/span>/)
     // 記録の無い方は〔完了〕で入る値を薄く出す（内容は前回・時間は既定・指導員は〔完了〕で入る予定の方）
     assert.match(sec, /const fresh = s === null && !waiting && data\.sessions !== null \? freshInput\(rid, day, 'done'\) : null/)
-    assert.match(sec, /前回: \{prev\}/)
+    // 2026-12-26（固定し直し・意図は同じ）: 内容は1項目1行・決まった文は1行に収める（折り返さない）
+    assert.match(sec, /前回: \{programLines\(prev\)\}/)
+    assert.match(sec, /<span className="whitespace-nowrap text-sm leading-tight text-ink2">—（前回の記録なし）<\/span>/)
+    assert.match(sec, /<span className="whitespace-nowrap text-sm leading-tight text-ink2">—（〔完了〕で選ぶ）<\/span>/)
     assert.match(sec, /—（前回の記録なし）/)
     // 予定の指導員は「予定:」を付けて記録した指導員と分ける（色の濃さだけに頼らない・2026-10-26 反証 軽10）。
     // 時間は記録なら「開始の時刻〜 分」なので文字の形で分かる（「予定:」を付けると 1180 の幅で結果の列が切れる）

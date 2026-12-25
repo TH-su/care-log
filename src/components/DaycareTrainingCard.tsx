@@ -106,8 +106,8 @@ export function DaycareTrainingCard({ residentId, day, today, refreshKey = 0, st
 
   const to = `/record/daycare/training${day === today ? '' : `?day=${day}`}`
   return (
-    <section aria-labelledby="h-training" className="space-y-2 rounded-lg border border-border bg-surface p-3">
-      <h3 id="h-training" className="text-lg font-bold text-ink">
+    <section aria-labelledby="h-training" className="flex flex-wrap items-center gap-x-3 gap-y-1 rounded-lg border border-border bg-surface px-2.5 py-1.5">
+      <h3 id="h-training" className="text-base font-bold text-ink">
         機能訓練
       </h3>
       <p className="text-base text-ink">
@@ -123,10 +123,10 @@ export function DaycareTrainingCard({ residentId, day, today, refreshKey = 0, st
                 ? '記録なし'
                 : `${sessionText(state.row)}・指導員 ${staffName(state.row.instructor_id)}`}
       </p>
-      {rline !== null ? <p className="text-base text-ink">{rline}</p> : null}
-      {vline !== null ? <p className="text-base text-ink">{vline}</p> : null}
+      {rline !== null ? <p className="w-full text-sm text-ink">{rline}</p> : null}
+      {vline !== null ? <p className="w-full text-sm text-ink">{vline}</p> : null}
       {state.status !== 'missing' && gate !== 'closed' ? (
-        <Link to={to} className="inline-flex min-h-tap items-center rounded border border-primary bg-surface px-4 text-base font-bold text-primary">
+        <Link to={to} className="inline-flex min-h-tap items-center rounded border border-primary bg-surface px-3 text-base font-bold text-primary">
           機能訓練の画面で記録する<span aria-hidden="true"> ›</span>
         </Link>
       ) : null}

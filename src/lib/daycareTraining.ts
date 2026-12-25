@@ -235,6 +235,12 @@ export function previousProgram(list: readonly DaycareTrainingSession[], residen
   return best?.program ?? null
 }
 
+/** 内容を項目ごとに分ける（表で1項目1行に出すため・2026-12-26 本人の指示）。区切りは「・」「、」「，」「,」と改行。項目が無ければ元の文のまま */
+export function programItems(program: string): string[] {
+  const items = program.split(/[・、，,\n]+/).map((x) => x.trim()).filter((x) => x !== '')
+  return items.length > 0 ? items : [program]
+}
+
 /** その日の実施記録（その方の1件・無ければ null） */
 export function sessionOf(list: readonly DaycareTrainingSession[], residentId: number, day: string): DaycareTrainingSession | null {
   return list.find((s) => s.resident_id === residentId && s.day === day) ?? null

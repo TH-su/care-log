@@ -426,6 +426,11 @@ describe('今日の要注意の画面と入口（App.tsx・MorePage）', () => {
     assert.match(s, /if \(pathname === '\/alerts'\) return '今日の要注意'/)
     const more = s.slice(s.indexOf('const MORE_VIEWS'), s.indexOf('const ICON_PATHS'))
     assert.match(more, /'alerts'/)
+    // 2026-12-26 本人の指示: デイは左の列のカルテのすぐ下。/record の判定より先に見る（後だと「記録」になる）
+    assert.match(s, /\{ view: 'karte', to: '\/karte', label: 'カルテ' \},\s*\{ view: 'daycare', to: '\/record\/daycare', label: 'デイ' \},/)
+    const iDay = s.indexOf("return 'daycare'")
+    assert.ok(iDay > 0 && iDay < s.indexOf("return 'record'"))
+    assert.match(more, /'daycare'/)
     // 下部タブは5つのまま（その他から入る）
     const bottom = s.slice(s.indexOf('const NAV_BOTTOM'), s.indexOf('const NAV_RAIL'))
     assert.equal([...bottom.matchAll(/view: '/g)].length, 5)

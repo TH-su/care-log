@@ -191,7 +191,7 @@ describe('静的検査: バイタル一括の列と欄送り（計画B2）', () 
     // 2026-11-09 計画B3（固定し直し・意図は同じ）: バイタルの見出しの地は分類の色の帯（ティール・DAYCARE_CATEGORY_CLS.vitals.band・帯の上の文字は text-ink）。
     // 再測定と状態は1つの列（状態・読み上げは「状態・再測定」）に詰め、右に昼食の3列
     assert.match(head, /<th scope="col" colSpan=\{2\} className=\{`sticky top-0 z-20 \$\{DAYCARE_CATEGORY_CLS\.vitals\.band\} px-2 py-2 text-sm font-bold text-ink`\}>\s*血圧\s*<\/th>/)
-    assert.match(head, /\{DC_BULK_VITAL_ORDER\.filter\(\(f\) => f !== 'sys_bp' && f !== 'dia_bp'\)\.map\(\(f\) => \(\s*<th key=\{f\} scope="col" className=\{`sticky top-0 z-20 w-24 \$\{DAYCARE_CATEGORY_CLS\.vitals\.band\} px-2 py-2 text-sm font-bold text-ink`\}>/)
+    assert.match(head, /\{DC_BULK_VITAL_ORDER\.filter\(\(f\) => f !== 'sys_bp' && f !== 'dia_bp'\)\.map\(\(f\) => \(\s*<th key=\{f\} scope="col" className=\{`sticky top-0 z-20 \$\{f === 'temp' \? 'w-23' : 'w-22'\} \$\{DAYCARE_CATEGORY_CLS\.vitals\.band\} px-2 py-2 text-sm font-bold text-ink`\}>/)
     assert.ok(head.indexOf('氏名') < head.indexOf('血圧') && head.indexOf('血圧') < head.indexOf('DC_BULK_VITAL_ORDER') && head.indexOf('DC_BULK_VITAL_ORDER') < head.indexOf('再測定'))
     assert.doesNotMatch(head, />\s*[上下]\s*</, '「上」「下」の見出しの文字は無い')
     assert.doesNotMatch(head, /DAYCARE_VITAL_FIELDS/)
@@ -206,7 +206,7 @@ describe('静的検査: バイタル一括の列と欄送り（計画B2）', () 
     assert.doesNotMatch(body, /\{DAYCARE_VITAL_FIELDS\.map\(\(f\) => \{/)
     assert.match(body, /className=\{`flex min-h-tap w-full flex-col items-center justify-center rounded px-1 text-center \$\{/)
   })
-  it('欄の幅はどれも 88px・ほかの欄の間は 8px・上と下の間に「/」・下と P の間はほかより広い（20px）', () => {
+  it('欄の幅は 80px（体温は 84px）・ほかの欄の間は 8px・上と下の間に「/」・下と P の間はほかより広い（12px）', () => {
     const m = /const tdCls = f === 'sys_bp' \? '([^']+)' : f === 'dia_bp' \? '([^']+)' : '([^']+)'/.exec(body)
     assert.ok(m, 'tdCls')
     const [sysCls, diaCls, otherCls] = [m[1], m[2], m[3]]
@@ -223,12 +223,13 @@ describe('静的検査: バイタル一括の列と欄送り（計画B2）', () 
     const sys = pad(sysCls)
     const dia = pad(diaCls)
     const other = pad(otherCls)
-    // P・SpO2・KT の列の幅は見出しの w-24（96px）
+    // 2026-12-26（固定し直し・意図は同じ）: 昼食の〔完食〕を入れるため、欄を 88px から 80px（いちばん長い体温は 84px）に詰めた。P・SpO2 の列は見出しの w-22（88px）・KT は w-23（92px）
     // 2026-11-09 計画B3（固定し直し・意図は同じ）: 見出しの地は分類の色の帯
-    assert.match(head, /w-24 \$\{DAYCARE_CATEGORY_CLS\.vitals\.band\}/)
-    assert.equal(width(sysCls) - sys.l - sys.r, 88, '血圧の上の欄 88px')
-    assert.equal(width(diaCls) - dia.l - dia.r, 88, '血圧の下の欄 88px')
-    assert.equal(96 - other.l - other.r, 88, 'P・SpO2・KT の欄 88px')
+    assert.match(head, /\$\{f === 'temp' \? 'w-23' : 'w-22'\} \$\{DAYCARE_CATEGORY_CLS\.vitals\.band\}/)
+    assert.equal(width(sysCls) - sys.l - sys.r, 80, '血圧の上の欄 80px')
+    assert.equal(width(diaCls) - dia.l - dia.r, 80, '血圧の下の欄 80px')
+    assert.equal(88 - other.l - other.r, 80, 'P・SpO2 の欄 80px')
+    assert.equal(92 - other.l - other.r, 84, 'KT の欄 84px')
     const gapSysDia = sys.r + dia.l
     const gapDiaP = dia.r + other.l
     const gapOther = other.r + other.l
@@ -236,8 +237,8 @@ describe('静的検査: バイタル一括の列と欄送り（計画B2）', () 
     // 確認の反証 軽2（固定し直し・意図は同じ）: 上と下の間は 12px から 14px に（押している欄の外側の線 2px が「/」に触れたため）。
     // 下の列の左の余白を広げると 88px を保つ列の幅（114px）が Tailwind の目盛りに無いので、上の列の右の余白を 6px にした
     assert.equal(gapSysDia, 14, '上と下の間 14px（「/」を置く）')
-    assert.equal(gapDiaP, 20, '下と P の間 20px')
-    assert.ok(gapDiaP > gapSysDia && gapDiaP >= gapOther * 2, '下と P の間がほかより目に見えて広い')
+    assert.equal(gapDiaP, 12, '下と P の間 12px')
+    assert.ok(gapDiaP > gapOther, '下と P の間は P・SpO2・KT どうしより広い')
     // 「/」: 下の列の左の端から 1px（上と下の間 14px のまん中）に、読み上げない・押すのを妨げない形で置く
     assert.match(diaCls, /\brelative\b/)
     assert.match(

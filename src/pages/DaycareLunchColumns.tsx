@@ -50,6 +50,8 @@ import {
   createFluidInputs,
   lunchSelectKeyBlocked,
   fluidTotalOf,
+  isLunchFull,
+  lunchFullPatch,
   lunchSelectPatch,
   lunchSelectValue,
   mealBandMark,
@@ -714,6 +716,7 @@ export function useDaycareLunchColumns({
           const now = v === '' ? '未入力' : v === 'refused' ? '拒食' : v
           return (
             <td key={f} className="px-1 py-1">
+              <div className="flex items-center gap-gap">
               <select
                 value={v}
                 disabled={!canWrite}
@@ -737,17 +740,34 @@ export function useDaycareLunchColumns({
                   </option>
                 ))}
               </select>
+                {/* 〔完食〕（2026-12-26 本人の指示）: 押すと主食・副食とも 10 で保存する。列は増やさず、副食の欄の右に置く */}
+                {f === 'side_amount' ? (
+                  <button
+                    type="button"
+                    disabled={!canWrite}
+                    aria-pressed={isLunchFull(lunch)}
+                    aria-label={`完食（主食・副食とも10）：${name}さん`}
+                    onClick={() => void saveMeal(lt, lunchFullPatch(lunch?.status))}
+                    className={`min-h-tap min-w-tap whitespace-nowrap rounded border border-primary text-sm font-bold disabled:border-border disabled:bg-surface disabled:text-ink3 ${
+                      isLunchFull(lunch) ? 'bg-primary text-primary-ink' : 'bg-surface text-primary'
+                    }`}
+                  >
+                    完食
+                  </button>
+                ) : null}
+              </div>
             </td>
           )
         })}
         <td className="px-1 py-1">
           {/* 合計は入れる欄の横（2026-11-09 計画B3 の手直し: #104 の食事一括と同じ並び・行の高さを欄の 44px に保つ）。
-              単位は見出しの「水分（cc）」で示し、欄には数だけを出す（iPad 横 1180px で横に送らずに収める幅）。合計の幅は 64px 以上で
-              そろえる（「計 —」の行でも入れる欄の位置がそろう）。送信待ちの量は行の下の知らせ（水分 ＋n cc: …）で出す。
+              「計」と単位は見出しの「水分 計（cc）」で示し、欄には数だけを出す（iPad 横 1180px で横に送らずに収める幅・2026-12-26 に
+              〔完食〕の分だけ詰めた）。合計の幅は 48px 以上でそろえる（「—」の行でも入れる欄の位置がそろう）。送信待ちの量は行の下の知らせ（水分 ＋n cc: …）で出す。
               入れる欄は 80px から 56px に詰めた（左右の余白 4px で、中は 4桁が入る 48px） */}
           <div className="flex items-center gap-x-1.5">
-            <p className="min-w-16 whitespace-nowrap text-sm text-ink">
-              計 <span className="font-num font-bold">{fluidSum > 0 ? fluidSum.toLocaleString('ja-JP') : '—'}</span>
+            <p className="min-w-12 whitespace-nowrap text-right text-sm text-ink">
+              <span className="sr-only">計 </span>
+              <span className="font-num font-bold">{fluidSum > 0 ? fluidSum.toLocaleString('ja-JP') : '—'}</span>
               {held !== undefined ? <span className="sr-only">（＋{fmtCc(held.ml)} 送信待ち）</span> : null}
             </p>
             {/* 数を入れて改行キー（form の submit）か〔＋〕で足す。書き込み中は欄を書き換えられず〔＋〕も押せない（二重に足さない）。

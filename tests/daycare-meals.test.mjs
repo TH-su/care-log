@@ -132,7 +132,10 @@ if (DP === null) {
       assert.doesNotMatch(page, /status: 'out'|status: 'hospital'/)
       // おやつ（meals の snack）の欄・ボタン・知らせは画面に出さない（記録・1人の画面・care-log のおやつはそのまま）
       assert.doesNotMatch(page, /DAYCARE_SNACK_CHOICES|snackLabel|'snack'|おやつ/)
-      assert.doesNotMatch(page, /DAYCARE_MEAL_AMOUNTS\.map|chipCls|aria-pressed/)
+      // 2026-12-26 本人の指示で〔完食〕だけボタンを足した（固定し直し）: 0〜10・拒食は選択肢のまま、押した印（aria-pressed）は〔完食〕の1つだけ
+      assert.doesNotMatch(page, /DAYCARE_MEAL_AMOUNTS\.map|chipCls/)
+      assert.equal((page.match(/aria-pressed/g) ?? []).length, 1)
+      assert.match(page, /\{f === 'side_amount' \? \(\s*<button\s+type="button"\s+disabled=\{!canWrite\}\s+aria-pressed=\{isLunchFull\(lunch\)\}\s+aria-label=\{`完食（主食・副食とも10）：\$\{name\}さん`\}\s+onClick=\{\(\) => void saveMeal\(lt, lunchFullPatch\(lunch\?\.status\)\)\}\s+className=\{`min-h-tap min-w-tap /)
     })
     it('入力解禁は input_enabled_daycare・サーバーの設定待ちと未来の日は書かない・記録者が無ければ書かない', () => {
       // 2026-11-09 計画B3（固定し直し・意図は同じ）: 入力解禁は画面が読み、フックに渡す
@@ -235,6 +238,19 @@ if (DP === null) {
       // 選択肢に無い値は送らない
       for (const v of ['11', '-1', '1.5', 'eaten', 'out', ' 7']) assert.equal(DP.lunchSelectPatch('main_amount', v, 'eaten'), null, v)
     })
+    it('〔完食〕（2026-12-26 本人の指示）: 主食・副食とも 10・拒食／外出／入院からは「食べた」に戻す。完食の印は両方 10 で食べた時だけ', () => {
+      for (const st of ['eaten', null, undefined]) assert.deepEqual(DP.lunchFullPatch(st), { main_amount: 10, side_amount: 10 }, String(st))
+      for (const st of ['refused', 'out', 'hospital']) assert.deepEqual(DP.lunchFullPatch(st), { main_amount: 10, side_amount: 10, status: 'eaten' }, st)
+      assert.equal(DP.isLunchFull({ main_amount: 10, side_amount: 10, status: 'eaten' }), true)
+      assert.equal(DP.isLunchFull({ main_amount: 10, side_amount: 9, status: 'eaten' }), false)
+      assert.equal(DP.isLunchFull({ main_amount: 10, side_amount: 10, status: 'refused' }), false)
+      assert.equal(DP.isLunchFull({ main_amount: null, side_amount: null, status: 'eaten' }), false)
+      assert.equal(DP.isLunchFull(null), false)
+      assert.equal(DP.isLunchFull(undefined), false)
+      // 1人の記録の画面も同じ値を同じ保存の口で送る
+      const person = readFileSync(new URL('../src/pages/DaycarePersonPage.tsx', import.meta.url), 'utf8')
+      assert.match(person, /disabled=\{!intakeWritable\}\s+onClick=\{\(\) => void saveMeal\(targetOf\('lunch'\), lunchFullPatch\(lunch\?\.status\)\)\}/)
+    })
     it('未入力の数: 在席・帰宅の方だけ・拒食は入力済み・主食か副食の片方でも null なら未入力・未到着は別に数える', () => {
       const r = (state, lunch) => ({ state, lunch })
       assert.deepEqual(
@@ -321,8 +337,9 @@ if (DP === null) {
       // 2026-11-09 計画B3（固定し直し・意図は同じ）: バイタルと同じ表の右の3列（主食｜副食｜水分（cc））。氏名の列はバイタルの幅（dc-vital-name・iPad 横で横に送らずに収める）。
       // 見出しの帯は食事の分類の色・行の地は1人ずつ交互（氏名の列も同じ地）
       assert.match(head, /<th scope="col" className="sticky left-0 top-0 z-30 bg-surface2 px-2 py-2 text-sm font-bold text-ink2">\s*<span className="dc-vital-name block">氏名<\/span>/)
-      const meals = [...head.matchAll(/<th scope="col" className=\{`sticky top-0 z-20 \$\{DAYCARE_CATEGORY_CLS\.meals\.band\} px-2 py-2 text-sm font-bold text-ink`\}>\s*([^<\s]+)/g)].map((m) => m[1])
-      assert.deepEqual(meals, ['主食', '副食', '水分（cc）'])
+      const meals = [...head.matchAll(/<th scope="col" className=\{`sticky top-0 z-20 \$\{DAYCARE_CATEGORY_CLS\.meals\.band\} px-2 py-2 text-sm font-bold text-ink`\}>\s*([^<\n]+)/g)].map((m) => m[1].trim())
+      // 2026-12-26（固定し直し・意図は同じ）: 合計の「計」を見出しへ移した
+      assert.deepEqual(meals, ['主食', '副食', '水分 計（cc）'])
       assert.ok(head.indexOf('状態<span') > 0 && head.indexOf('状態<span') < head.indexOf('主食'), '食事の列はバイタル・状態の列の右')
       assert.match(screenBody, /<th scope="row" className=\{`sticky left-0 z-10 \$\{rowBg\} px-2 py-1 text-left font-normal`\}>\s*(\{\}\s*)?<div className="dc-vital-name">/)
       assert.doesNotMatch(screen, /dc-meal-name/)
@@ -471,7 +488,7 @@ if (DP === null) {
       assert.match(page, /const r = nothingQueued \? null : settleQueuedFluid\(held, fluidTotalOf\(visibleFluids, Number\(ridText\), d\)\)/)
       // 2026-11-09 計画B3 の手直し（固定し直し・意図は同じ）: 合計は欄の横に数だけ（単位は見出しの「水分（cc）」）。送信待ちの量は行の下の知らせ（「水分 ＋n cc: …」）で見せ、合計の横は
       // 読み上げだけにする（横に並べた欄の幅を変えない）
-      assert.match(body, /計 <span className="font-num font-bold">\{fluidSum > 0 \? fluidSum\.toLocaleString\('ja-JP'\) : '—'\}<\/span>/)
+      assert.match(body, /<span className="sr-only">計 <\/span>\s*<span className="font-num font-bold">\{fluidSum > 0 \? fluidSum\.toLocaleString\('ja-JP'\) : '—'\}<\/span>/)
       assert.match(body, /\{held !== undefined \? <span className="sr-only">（＋\{fmtCc\(held\.ml\)\} 送信待ち）<\/span> : null\}/)
       assert.match(page, /<span className="sr-only">\{name\}さん：<\/span>水分 ＋\{fmtCc\(held\.ml\)\}: \{held\.lost \? MSG_NOT_PERSISTED : MSG_QUEUED\}/)
       // 2026-11-09 計画B3（固定し直し・意図は同じ）: 欄はフックの cells で描く（data が無い間はその画面の日）
