@@ -4069,7 +4069,7 @@ function KarteDetail({ residentId, state, staff }: KarteDetailProps) {
               マスタ同期で確認待ちの利用者です（名簿の氏名と食い違っています）。設定の「要確認の利用者」で内容を確かめてください。
             </p>
           ) : null}
-          <PersonScreens resident={resident} />
+          <PersonScreens resident={resident} daycareTo={`/record/daycare/person/${resident.id}`} />
         </header>
 
         <div className="cl-karte-period mt-3">
