@@ -86,7 +86,8 @@ if (DP === null) {
       const writes = page.match(/\b(save\w+|insert\w+|update\w+|delete\w+|softDelete\w+|upsert\w+|discard\w+)\(/g) ?? []
       const names = [...new Set(writes.map((w) => w.slice(0, -1)))].sort()
       // 2026-10-28 昼食だけの表にした（固定し直し・意図は同じ）: 水分を足す欄を足したので、1人の画面の水分と同じ insertFluid・softDeleteFluid が加わる
-      assert.deepEqual(names, ['discardPendingRow', 'insertFluid', 'saveMeal', 'saveMealEdits', 'softDeleteFluid'])
+      // 2026-12-26 4項目の表（本人の指示「水分量は別で入力すればよい」・固定し直し・仕様の変更）: 水分の欄をこの表から外したので、フックの書き込みは昼食だけ（insertFluid・softDeleteFluid は1人の画面だけ）
+      assert.deepEqual(names, ['discardPendingRow', 'saveMeal', 'saveMealEdits'])
       assert.doesNotMatch(page, /supabase|\.from\(|\.rpc\(|console\./)
     })
     it('並べる方は mealBulkRows（その日の一覧から）・読み込みは fetchDaycareIntake（昼食・おやつ）', () => {
@@ -128,14 +129,19 @@ if (DP === null) {
       // 2026-10-28 昼食だけの表にした（固定し直し・意図は同じ）: 0〜10 のボタン・〔拒食〕のボタンは端末の選択肢（—・0〜10・拒食）に。
       // 送る値は lunchSelectPatch（数字・「—」は拒食なら「食べた」に戻す＝withEaten と同じ・「拒食」は { status: 'refused' }。下の純ロジックで確かめる）
       assert.match(page, /const patch = lunchSelectPatch\(f, e\.target\.value, lunch\?\.status\)\s*if \(patch !== null\) void saveMeal\(lt, patch\)/)
-      assert.match(page, /\{LUNCH_SELECT_OPTIONS\.map\(\(o\) => \(\s*<option key=\{o\.value\} value=\{o\.value\}>/)
+      // 2026-12-26 4項目の表（本人の指示・固定し直し・意図は同じ）: 選択肢の一覧（option）にふつうの地と字を付けた（黒地の選択肢の上で読めるように）。中身は同じ
+      assert.match(page, /\{LUNCH_SELECT_OPTIONS\.map\(\(o\) => \(\s*<option key=\{o\.value\} value=\{o\.value\} className="bg-surface font-normal text-ink">/)
       assert.doesNotMatch(page, /status: 'out'|status: 'hospital'/)
       // おやつ（meals の snack）の欄・ボタン・知らせは画面に出さない（記録・1人の画面・care-log のおやつはそのまま）
       assert.doesNotMatch(page, /DAYCARE_SNACK_CHOICES|snackLabel|'snack'|おやつ/)
       // 2026-12-26 本人の指示で〔完食〕だけボタンを足した（固定し直し）: 0〜10・拒食は選択肢のまま、押した印（aria-pressed）は〔完食〕の1つだけ
       assert.doesNotMatch(page, /DAYCARE_MEAL_AMOUNTS\.map|chipCls/)
       assert.equal((page.match(/aria-pressed/g) ?? []).length, 1)
-      assert.match(page, /\{f === 'side_amount' \? \(\s*<button\s+type="button"\s+disabled=\{!canWrite\}\s+aria-pressed=\{isLunchFull\(lunch\)\}\s+aria-label=\{`完食（主食・副食とも10）：\$\{name\}さん`\}\s+onClick=\{\(\) => void saveMeal\(lt, lunchFullPatch\(lunch\?\.status\)\)\}\s+className=\{`min-h-tap min-w-tap /)
+      assert.match(page, /\{f === 'side_amount' \? \(\s*<button\s+type="button"\s+disabled=\{!canWrite\}\s+aria-pressed=\{full\}\s+aria-label=\{`完食（主食・副食とも10）：\$\{name\}さん`\}\s+onClick=\{\(\) => void saveMeal\(lt, lunchFullPatch\(lunch\?\.status\)\)\}\s+className=\{`min-h-tap min-w-tap /)
+      // 2026-12-26 4項目の表（本人の指示「入力済みはグレー」・固定し直し・意図は同じ）: 押した印は同じ（full＝isLunchFull）。到着した方の行は、主食・副食が入った後は
+      // 〔完食〕もグレーに沈める（空が残る間だけ白地に primary）。来所前・休みの方の行は今までどおり
+      assert.match(page, /const full = isLunchFull\(lunch\)/)
+      assert.match(page, /const fullCls = tone !== 'four' \? \(full \? 'border-primary bg-primary text-primary-ink' : 'border-primary bg-surface text-primary'\) : lunchBlankFields\(lunch\) > 0 \? 'border-primary bg-surface text-primary' : `border-border \$\{FOUR_DONE_CLS\}`/)
     })
     it('入力解禁は input_enabled_daycare・サーバーの設定待ちと未来の日は書かない・記録者が無ければ書かない', () => {
       // 2026-11-09 計画B3（固定し直し・意図は同じ）: 入力解禁は画面が読み、フックに渡す
@@ -159,8 +165,11 @@ if (DP === null) {
       // 2026-11-09 計画B3 の手直し（固定し直し・意図は同じ）: 選択肢の左右の余白は 4px（1180px に収める）。押せる範囲・角・文字の大きさは同じ
       assert.match(page, /const selectCls = 'min-h-tap min-w-tap rounded border border-border-strong bg-surface px-1 text-lg text-ink disabled:text-ink3'/)
       // 2026-11-09 計画B3（固定し直し・意図は同じ）: 水分の欄の幅は 80px から 56px に（左右の余白 4px・バイタルと同じ表で iPad 横 1180px に横に送らずに収める）
-      assert.match(page, /className="block min-h-tap w-14 rounded border border-border-strong bg-surface px-1 text-lg text-ink disabled:text-ink3"/)
-      assert.match(page, /className="min-h-tap min-w-tap rounded border border-primary bg-surface px-2 text-lg font-bold text-primary disabled:border-border disabled:text-ink3"/)
+      // 2026-12-26 4項目の表（本人の指示「水分量は別で入力すればよい」・固定し直し・仕様の変更）: 水分の欄と〔＋〕は外した。押す所は選択肢（3つの見た目とも 44px・rounded・text-lg）と〔完食〕（44px・rounded）
+      assert.match(page, /const selectBlankCls = `min-h-tap min-w-tap rounded border border-ink \$\{FOUR_BLANK_CLS\} px-1 text-lg font-bold`/)
+      assert.match(page, /const selectDoneCls = `min-h-tap min-w-tap rounded border border-border \$\{FOUR_DONE_CLS\} px-1 text-lg`/)
+      assert.match(page, /className=\{`min-h-tap min-w-tap whitespace-nowrap rounded border text-sm font-bold disabled:border-border disabled:bg-surface disabled:text-ink3 \$\{fullCls\}`\}/)
+      assert.doesNotMatch(page, /<input\b|<form\b/)
       assert.doesNotMatch(page, /rounded-full/)
       assert.doesNotMatch(page, /dc-meal-row/)
       assert.doesNotMatch(read('../src/index.css'), /dc-meal-row/)
@@ -194,7 +203,8 @@ if (DP === null) {
       assert.doesNotMatch(screen, /<ErrorBlock message=\{lunch\.error\}/)
       assert.match(screen, /const lunchFailed = !lunchReady && lunch\.error !== null/)
       assert.match(screen, /\{lunchFailed \? \(\s*<div role="alert"[^>]*>\s*<p className="min-w-0 flex-1">\s*<span aria-hidden="true">▲ <\/span>\s*\{MSG_LUNCH_UNREAD\}/)
-      assert.match(screen, /この日の予定の方がいません（休み・入院中の方は「全員」で出せます）。/)
+      // 2026-12-26 4項目の表（本人の指示・固定し直し・意図は同じ）: 「全員（休み・入院を含む）」のボタンの名前は「休み・入院も出す」にした（「全員」は上の札の名前に使う）
+      assert.match(screen, /この日の予定の方がいません（休み・入院中の方は「休み・入院も出す」で出せます）。/)
       assert.doesNotMatch(page, /来た方（在席・帰宅）/)
     })
   })
@@ -316,18 +326,22 @@ if (DP === null) {
     const table = screen.slice(screen.indexOf('<table'), screen.indexOf('</table>'))
     const head = table.slice(table.indexOf('<thead>'), table.indexOf('</thead>'))
     const screenBody = table.slice(table.indexOf('<tbody>'), table.indexOf('</tbody>'))
-    const body = page.slice(page.indexOf('const cells = (rid: number)'), page.indexOf('return { data, loading'))
+    // 2026-12-26 4項目の表（本人の指示・固定し直し）: 昼食の欄は見た目の種類（four＝未入力は黒地に白・入力済みはグレー／plain＝今までどおり）を受け取る
+    const body = page.slice(page.indexOf("const cells = (rid: number, tone: 'four' | 'plain' = 'plain')"), page.indexOf('return { data, loading'))
+    assert.ok(body.length > 500)
     it('見出しは「昼食」・説明の1行は新しい操作に合わせる', () => {
       // 2026-11-09 1画面に多くの行を出すため詰めた（固定し直し・意図は同じ）: 見出しの文字を 22px から 18px に（未入力の数・予定の人数と同じ段）
       // 2026-11-09 計画B3（固定し直し・意図は同じ）: 「昼食」の見出しは、表の見出しの帯（主食｜副食｜水分＝食事の分類の色）にした。説明は1行に詰めて凡例の下に
       assert.doesNotMatch(screen, /id="h-meals"/)
       assert.match(head, /className=\{`sticky top-0 z-20 \$\{DAYCARE_CATEGORY_CLS\.meals\.band\} px-2 py-2 text-sm font-bold text-ink`\}>\s*主食\s*<\/th>/)
       // 2026-11-10 未測定の反証（固定し直し・意図は同じ）（軽6）: 凡例に3語を足すと凡例だけで2行になるので、説明を短くして凡例と同じ段落の続きに置いた（1180px で2段のまま）
-      assert.match(screen, /<span>主食・副食は選ぶとすぐ保存します。水分は数を入れて改行キーか〔＋〕で足します（1人の画面と同じ記録）。<\/span>/)
+      // 2026-12-26 4項目の表（本人の指示「水分量は別で入力すればよい」・固定し直し）: 水分の説明は外し、機能訓練と排泄の説明に。水分は上の「水分は別の画面 ›」から
+      assert.match(screen, /<span>主食・副食は選ぶとすぐ保存します。機能訓練・排泄は欄を押して入れます。<\/span>/)
+      assert.match(screen, /水分は別の画面<span aria-hidden="true"> ›<\/span>/)
     })
     it('表の枠はバイタル一括・活動一括と同じ（dc-table-fit・isolate・縦横に送る・useTableFit・キーボードで選べる）', () => {
       // 2026-11-09 計画B3（固定し直し・意図は同じ）: 表の枠はバイタル・食事の画面の1つ（テンキーの高さも引く）
-      assert.match(screen, /ref=\{setTableBox\}\s+role="region"\s+aria-label=\{`\$\{fmtDayLabel\(day\)\}のデイのバイタルと昼食の入力表\$\{tableScrolls \? '（横にスクロールできます）' : ''\}`\}\s+tabIndex=\{tableScrolls \|\| tableScrollsY \? 0 : undefined\}\s+className="dc-table-fit relative isolate overflow-auto"/)
+      assert.match(screen, /ref=\{setTableBox\}\s+role="region"\s+aria-label=\{`\$\{fmtDayLabel\(day\)\}のデイのバイタル・機能訓練・昼食・排泄の表\$\{tableScrolls \? '（横にスクロールできます）' : ''\}`\}\s+tabIndex=\{tableScrolls \|\| tableScrollsY \? 0 : undefined\}\s+className="dc-table-fit relative isolate overflow-auto"/)
       assert.match(screen, /useTableFit\(tableBox, active !== null \? kpHeight : 0\)/)
       assert.match(screen, /const check = \(\) => \{\s*setTableScrolls\(el\.scrollWidth > el\.clientWidth \+ 1\)\s*setTableScrollsY\(el\.scrollHeight > el\.clientHeight \+ 1\)\s*setTableBoxWidth\(el\.clientWidth\)/)
       assert.match(screen, /const ro = new ResizeObserver\(check\)\s*ro\.observe\(el\)\s*if \(el\.firstElementChild\) ro\.observe\(el\.firstElementChild\)/)
@@ -340,28 +354,30 @@ if (DP === null) {
       assert.match(head, /<th scope="col" className="sticky left-0 top-0 z-30 bg-surface2 px-2 py-2 text-sm font-bold text-ink2">\s*<span className="dc-vital-name block">氏名<\/span>/)
       const meals = [...head.matchAll(/<th scope="col" className=\{`sticky top-0 z-20 \$\{DAYCARE_CATEGORY_CLS\.meals\.band\} px-2 py-2 text-sm font-bold text-ink`\}>\s*([^<\n]+)/g)].map((m) => m[1].trim())
       // 2026-12-26（固定し直し・意図は同じ）: 合計の「計」を見出しへ移した
-      assert.deepEqual(meals, ['主食', '副食', '水分 計（cc）'])
+      // 2026-12-26 4項目の表（本人の指示「水分量は別で入力すればよい」・固定し直し・仕様の変更）: 水分の列は外した。食事の列は主食・副食の2つ
+      assert.deepEqual(meals, ['主食', '副食'])
       assert.ok(head.indexOf('状態<span') > 0 && head.indexOf('状態<span') < head.indexOf('主食'), '食事の列はバイタル・状態の列の右')
-      assert.match(screenBody, /<th scope="row" className=\{`sticky left-0 z-10 \$\{rowBg\} px-2 py-1 text-left font-normal`\}>\s*(\{\}\s*)?<div className="dc-vital-name">/)
+      // 2026-12-26 4項目の表（本人の指示・固定し直し・意図は同じ）: 1回目の行の氏名の欄は残りの地（未入力あり＝黒・全部済み＝グレー・来所前と休みの方＝行の地）
+      assert.match(screenBody, /<th scope="row" className=\{`sticky left-0 z-10 \$\{si === 0 \? nameBg : rowBg\} px-2 py-1 text-left font-normal`\}>\s*(\{\}\s*)?<div className="dc-vital-name">/)
       assert.doesNotMatch(screen, /dc-meal-name/)
       // 行の列は見出しと同じ並び（氏名 → バイタル → 状態 → 主食・副食の選択肢 → 水分）
       const iName = screenBody.indexOf('<th scope="row"')
-      const iCells = screenBody.indexOf('lunch.cells(row.residentId)')
+      const iCells = screenBody.indexOf("lunch.cells(row.residentId, rem !== null ? 'four' : 'plain')")
       assert.ok(iName > 0 && iName < screenBody.indexOf('DC_BULK_VITAL_ORDER.map') && screenBody.indexOf('addRecheck(row, slot)') < iCells)
       const iSel = body.indexOf('<select')
-      const iForm = body.indexOf('<form')
-      assert.ok(iSel > 0 && iSel < iForm)
+      assert.ok(iSel > 0 && body.indexOf('<form') < 0, '選択肢だけ（水分の form は無い）')
       assert.match(body, /\{\(\['main_amount', 'side_amount'\] as const\)\.map\(\(f\) => \{/)
     })
     it('行の下の知らせは、表の幅を広げず左に残す行で出す（colSpan・w-0 min-w-full・sticky left-0・枠の幅で折り返す）', () => {
       // 2026-11-09 計画B3（固定し直し・意図は同じ）: 知らせの行はバイタル・食事の画面の1回目の行の下（バイタルの知らせと同じ行・列は10）
-      assert.match(screenBody, /<td colSpan=\{DAYCARE_VITAL_FIELDS\.length \+ 5\} className="p-0">\s*<div className="w-0 min-w-full">\s*<div className="sticky left-0 space-y-1 px-2 pb-2" style=\{\{ maxWidth: tableBoxWidth > 0 \? tableBoxWidth : undefined \}\}>/)
+      // 2026-12-26 4項目の表（本人の指示・固定し直し）: 列は12（機能訓練・排泄・特記を足し、水分を外した）
+      assert.match(screenBody, /<td colSpan=\{DAYCARE_VITAL_FIELDS\.length \+ 7\} className="p-0">\s*<div className="w-0 min-w-full">\s*<div className="sticky left-0 space-y-1 px-2 pb-2" style=\{\{ maxWidth: tableBoxWidth > 0 \? tableBoxWidth : undefined \}\}>/)
       assert.match(screenBody, /const lunchNotes = lunchRow \? lunch\.notes\(row\.residentId\) : null/)
       // 昼食の知らせ（食い違い・止まり・拒否・送信待ち・失敗）と水分の知らせ（送信待ち・失敗・数の誤り）
       assert.match(body, /<MealNote\s+word="昼食"/)
-      assert.match(body, /\{held\.lost \? MSG_NOT_PERSISTED : MSG_QUEUED\}/)
       // 2026-11-09 計画B3 の手直し（固定し直し・意図は同じ）: 取り込みの印・外出／入院の記録も同じ行の下に出す
-      assert.match(page, /const detail = lunchNote \|\| held !== undefined \|\| fn !== undefined \|\| otherStatus !== null \|\| showSource/)
+      // 2026-12-26 4項目の表（本人の指示「水分量は別で入力すればよい」・固定し直し）: 水分の知らせ（送信待ち・失敗・数の誤り）は外した
+      assert.match(page, /const detail = lunchNote \|\| otherStatus !== null \|\| showSource/)
     })
     it('氏名の列: 1人の画面へのリンク（44px）・在席／帰宅／未到着・保存の印（昼食だけ）・取り込みの印', () => {
       // 2026-11-09 1画面に多くの行を出すため詰めた（固定し直し・意図は同じ）: 来た・まだの文字は氏名のリンクの中（押せる高さ 44px の中に2段）
@@ -377,7 +393,7 @@ if (DP === null) {
       assert.match(page, /return mealBandMark\(\[kindOf\(lt, mealState\[mealKeyOf\(lt\)\]\)\]\)/)
       assert.match(screenBody, /const mark = lunchRow \? mergeSaveMarks\(vitalMark, lunch\.markOf\(row\.residentId\)\) : vitalMark/)
       assert.match(page, /const showSource = source !== null && source !== '画面で入力'/)
-      assert.match(page, /const detail = lunchNote \|\| held !== undefined \|\| fn !== undefined \|\| otherStatus !== null \|\| showSource/)
+      assert.match(page, /const detail = lunchNote \|\| otherStatus !== null \|\| showSource/)
       assert.doesNotMatch(page + screen, /nameNotes/)
     })
     it('主食・副食は端末の選択肢（44px・text-lg）。読み上げは見えている列の名前で始まる・押せない時（旗・未来の日）は disabled', () => {
@@ -394,38 +410,31 @@ if (DP === null) {
       assert.match(page, /const blankOf = \(rid: number\) => lunchBlankFields\(mealShownFor\(targetOf\(rid\)\)\)/)
       // 2026-11-09 計画B3 の反証の直し（固定し直し・意図は同じ）（軽3）: 昼食を読めない時は行の印をバイタルの5欄で出す（上の数は出さない）
       assert.match(screen, /return \[r\.residentId, lunchReady \? \(vitalsMealsBlankFields\(vitalBlank, lunch\.blankOf\(r\.residentId\)\) \?\? 0\) : vitalBlank\]/)
-      assert.match(screen, /\{lunchReady \? <DaycareUnfilledCount counts=\{unfilled\} \/> : null\}/)
-      assert.match(screen, /const unfilled = bulkBlankSummary\(\[\.\.\.blankOf\.values\(\)\]\)/)
+      // 2026-12-26 4項目の表（本人の指示・固定し直し・仕様の変更）: 上の数は、押して絞れる札（未入力だけ n・食事 n など）に替えた。食事の数は、到着した方（在席・帰宅）のうち
+      // 主食か副食が空の方（fourRemaining の meals・画面に出している値で数えるのは同じ）。昼食を読めていない間は食事を数えない（null）
+      assert.match(screen, /lunchBlank: lunchReady \? lunch\.fourBlankOf\(r\.residentId\) : null,/)
+      assert.match(screen, /const fourCount = fourCounts\(countRows\.map\(\(r\) => remOf\.get\(r\.residentId\) \?\? null\)\)/)
       // 2026-11-09 計画B（固定し直し・意図は同じ）: 表示は一括の4画面で同じ部品（DaycareUnfilledCount）にした
       const unf = code('../src/components/DaycareUnfilledCount.tsx')
       assert.match(unf, /<span className="font-bold text-danger">\s*<span aria-hidden="true">▲ <\/span>未入力 <span className="font-num">\{counts\.people\}<\/span>名（<span className="font-num">\{counts\.fields\}<\/span>欄）/)
       assert.match(unf, /<span className="font-bold text-ok">\s*<span aria-hidden="true">✓ <\/span>全員入力済み/)
       assert.doesNotMatch(unf, /未到着|未入力なし|hideNotArrivedNarrow/)
-      assert.match(screen, /<DaycareUnfilledCount counts=\{unfilled\} \/>/)
-      assert.ok(screen.indexOf('const unfilled = bulkBlankSummary') < screen.indexOf('<table'), '表の上')
-      assert.ok(screen.indexOf('<DaycareUnfilledCount counts={unfilled} />') > 0 && screen.indexOf('<DaycareUnfilledCount counts={unfilled} />') < screen.indexOf('<table'), '表の上')
+      assert.ok(screen.indexOf('aria-label="表示する方を絞る"') > 0 && screen.indexOf('aria-label="表示する方を絞る"') < screen.indexOf('<table'), '札は表の上')
+      assert.match(screen, /\{FOUR_FILTERS\.map\(\(f\) => \{\s*const on = fourFilter === f\s*const n = fourCount\[f\]/)
+      assert.match(screen, /aria-pressed=\{on\}/)
     })
     it('水分: form の submit（改行キー）でも〔＋〕でも足す・欄は inputMode numeric（44px・text-lg）・〔＋〕は 44px と「水分を足す」', () => {
-      assert.match(body, /<form\s+onSubmit=\{\(e\) => \{\s*e\.preventDefault\(\)\s*submitFluid\(rid\)\s*\}\}/)
-      assert.match(body, /<input\s+type="text"\s+inputMode="numeric"/)
-      assert.match(body, /aria-label=\{`水分（cc）：\$\{name\}さんに足す量`\}/)
-      assert.match(body, /<button\s+type="submit"\s+disabled=\{!canWrite \|\| busy\}\s+aria-label=\{`水分を足す（\$\{name\}さん）`\}/)
-      // 〔＋〕は form の中の submit（押しても改行キーでも同じ submitFluid を通る）
-      const form = body.slice(body.indexOf('<form'), body.indexOf('</form>'))
-      assert.match(form, /type="submit"/)
-      assert.doesNotMatch(form, /onClick=/)
+      // 2026-12-26 4項目の表（本人の指示「水分量は別で入力すればよい」・固定し直し・仕様の変更）: 水分の欄（form・数の欄・〔＋〕）はこの表から外した。
+      // 水分を入れるのは1人の画面（今日の一覧から開く）で、表の上に「水分は別の画面 ›」（今日の一覧へ）を置く
+      assert.doesNotMatch(body, /<form\b|<input\b|type="submit"|水分/)
+      assert.match(screen, /<Link to=\{DAYCARE_TODAY_PATH\} className="inline-flex min-h-tap items-center [^"]*">\s*水分は別の画面<span aria-hidden="true"> ›<\/span>\s*<\/Link>/)
+      assert.equal(code('../src/lib/daycareRoutes.ts').match(/export const DAYCARE_TODAY_PATH = '([^']+)'/)?.[1], '/record/daycare')
     })
     it('水分: 検査は fluidAmountError（cc の文）・誤りは行の下に（何が違うか＋どうすればよいか）・足せたら欄を空にする', () => {
-      // 2026-10-29 親の検収（固定し直し・意図は同じ）: 検査と取り出しは控え（createFluidInputs の take＝cc の文）で行い、送る前に欄を空にする。
-      // 送れなかった時は入れた数を欄に戻す（日を移った後・入れ直した時は戻さない）。振る舞いは下の「水分の欄の控え」の試験で確かめる
-      // 2026-11-09 計画B3（固定し直し・意図は同じ）: 日付の切り替え（goDay）は画面へ移したので、submitFluid の範囲は画面に返すもの（blankOf）の手前まで
-      const f = page.slice(page.indexOf('const submitFluid = '), page.indexOf('const blankOf = '))
-      assert.match(page, /const \[fluidInputs\] = useState\(\(\) => createFluidInputs\('cc'\)\)/)
-      assert.match(f, /const t = fluidInputs\.take\(rid\)\s+if \(t\.kind === 'ignored'\) return\s+if \(t\.kind === 'error'\) \{\s*noteFluid\(key, \{ tone: 'danger', text: t\.message, input: true \}\)\s*return\s*\}\s*setFluidText\(fluidInputs\.all\(\)\)\s*void addFluid\(rid, t\.ml\)/)
-      assert.match(f, /if \(ok\) fluidInputs\.done\(rid\)\s+else if \(dayRef\.current === d && fluidInputs\.restore\(rid, t\.text\)\) setFluidText\(fluidInputs\.all\(\)\)/)
-      assert.doesNotMatch(page, /setFluidText\(\(prev\)/, '欄の値は控えを通して書く（描画の前の古い値で送らない）')
-      // 数を直したら誤りの知らせを外す
-      assert.match(body, /if \(fn\?\.input === true\) noteFluid\(fkey, null\)/)
+      // 2026-12-26 4項目の表（本人の指示「水分量は別で入力すればよい」・固定し直し・仕様の変更）: 水分を足す処理（submitFluid・欄の控え）はこの表から外した。
+      // 量の検査の純関数（fluidAmountError・createFluidInputs）は daycarePerson.ts に残し（下の試験で確かめる）、1人の画面の水分は同じ検査を使う
+      assert.doesNotMatch(page, /submitFluid|fluidInputs|createFluidInputs|fluidAmountError|noteFluid/)
+      assert.match(code('../src/pages/DaycarePersonPage.tsx'), /\bfluidAmountError\b/)
     })
     it('水分の欄の控え（2026-10-29 親の検収）: 同じ値で続けて2回押しても1回しか送らない・送れなかったら欄に戻す・入れ直した値は上書きしない', () => {
       assert.ok(DP !== null, String(loadError))
@@ -468,48 +477,29 @@ if (DP === null) {
       assert.deepEqual(f.take(4), { kind: 'error', message: '量を入れてください。' })
     })
     it('水分: insertFluid の送る値は1人の画面と同じ（taken_at は今日だけいまの時刻・過去の日は null・kind null・記録者）・送り先は押した時に固定', () => {
-      const a = page.slice(page.indexOf('const addFluid = '), page.indexOf('const undoFluid = '))
-      assert.match(a, /const d = day\s*const key = personKeyOf\(rid, d\)/)
-      assert.match(a, /await insertFluid\(\{\s*resident_id: rid,\s*taken_on: d,\s*(\/\/[^\n]*\s*)*taken_at: d === todayIso\(\) \? nowHm\(\) : null,\s*amount_ml: ml,\s*kind: null,\s*recorded_by: actorId,\s*\}\)/)
-      // 記録者・旗・未来の日は precheck（昼食と同じ）
-      assert.match(a, /const why = precheck\(\)\s*if \(why !== null\) \{\s*noteFluid\(key, \{ tone: 'warn', text: why \}\)/)
-      // 書けた行は日を移った後は入れない・〔元に戻す〕のトーストは日を移った後は出さない
-      assert.match(a, /if \(prev !== null && prev\.day === saved\.taken_on\) \{/)
-      assert.match(a, /if \(dayRef\.current === d\) \{\s*show\(`\$\{nameOf\(rid\)\}さんの水分 ＋\$\{fmtCc\(ml\)\} を記録しました`, \(\) => void undoFluid\(saved\)\)/)
-      // 失敗の文
-      assert.match(a, /e instanceof DbError \? e\.message : '保存できませんでした。通信状態を確認して、もう一度押してください。'/)
+      // 2026-12-26 4項目の表（本人の指示「水分量は別で入力すればよい」・固定し直し・仕様の変更）: この表は水分を書かない（insertFluid を呼ばない）。
+      // 水分を書くのは1人の画面だけ（送る値はそちらの試験 tests/daycare-person.test.mjs）
+      assert.doesNotMatch(page, /insertFluid|addFluid|nowHm\(|personKeyOf/)
+      assert.match(code('../src/pages/DaycarePersonPage.tsx'), /await insertFluid\(\{/)
     })
     it('水分: 書き込み中はその方の欄（readOnly）と〔＋〕（disabled）を押せない・描画を待たずに二重に足さない', () => {
-      assert.match(page, /if \(fluidBusyRef\.current\.has\(key\)\) return false\s*setBusyFor\(key, true\)/)
-      assert.match(page, /\} finally \{\s*setBusyFor\(key, false\)\s*\}/)
-      assert.match(page, /const submitFluid = \(rid: number\) => \{\s*const d = day\s*const key = personKeyOf\(rid, d\)\s*if \(fluidBusyRef\.current\.has\(key\)\) return/)
-      assert.match(body, /readOnly=\{busy\}\s+disabled=\{!canWrite\}/)
+      // 2026-12-26 4項目の表（本人の指示「水分量は別で入力すればよい」・固定し直し・仕様の変更）: 水分の欄が無いので、書き込み中の守りも持たない
+      assert.doesNotMatch(page, /fluidBusy|setBusyFor|readOnly=/)
     })
     it('水分: 送信待ちは合計に「（＋n cc 送信待ち）」を重ね、取り直した合計で載った分だけ減らす（1人の画面の queuedFluids と同じ）', () => {
-      assert.match(page, /const r = nothingQueued \? null : settleQueuedFluid\(held, fluidTotalOf\(visibleFluids, Number\(ridText\), d\)\)/)
-      // 2026-11-09 計画B3 の手直し（固定し直し・意図は同じ）: 合計は欄の横に数だけ（単位は見出しの「水分（cc）」）。送信待ちの量は行の下の知らせ（「水分 ＋n cc: …」）で見せ、合計の横は
-      // 読み上げだけにする（横に並べた欄の幅を変えない）
-      assert.match(body, /<span className="sr-only">計 <\/span>\s*<span className="font-num font-bold">\{fluidSum > 0 \? fluidSum\.toLocaleString\('ja-JP'\) : '—'\}<\/span>/)
-      assert.match(body, /\{held !== undefined \? <span className="sr-only">（＋\{fmtCc\(held\.ml\)\} 送信待ち）<\/span> : null\}/)
-      assert.match(page, /<span className="sr-only">\{name\}さん：<\/span>水分 ＋\{fmtCc\(held\.ml\)\}: \{held\.lost \? MSG_NOT_PERSISTED : MSG_QUEUED\}/)
-      // 2026-11-09 計画B3（固定し直し・意図は同じ）: 欄はフックの cells で描く（data が無い間はその画面の日）
-      assert.match(body, /const fluidSum = fluidTotalOf\(visibleFluids, rid, data\?\.day \?\? day\)/)
-      // 送信待ちの間にオンラインで足した分は、基準も上げる（「送信待ちが載った」と見て減らさない）
-      assert.match(page, /return held === undefined \? q : \{ \.\.\.q, \[key\]: \{ \.\.\.held, base: held\.base \+ saved\.amount_ml \} \}/)
-      // 合計は fetchDaycareIntake の fluids（その方・その日の全部）
-      assert.match(page, /const fluids = intake\.fluids\.filter\(/)
+      // 2026-12-26 4項目の表（本人の指示「水分量は別で入力すればよい」・固定し直し・仕様の変更）: 水分の合計・送信待ちの重ね方はこの表から外した（合計は1人の画面で見る）。
+      // 純関数（settleQueuedFluid・fluidTotalOf）は残り、1人の画面が使う（上の「水分の合計」の試験）
+      assert.doesNotMatch(page, /settleQueuedFluid|fluidTotalOf|queuedFluids|visibleFluids|fmtCc/)
+      assert.match(code('../src/pages/DaycarePersonPage.tsx'), /settleQueuedFluid\(held, fluidTotalOf\(visible, Number\(ridText\), d\)\)/)
       // 2026-11-09 計画B3 の反証の直し（固定し直し・意図は同じ）（軽4）: 食事・水分の変更の購読は画面の1組（subscribeChanges）で、昼食の列を読み直す
       const screen = code('../src/pages/DaycareVitalsMealsPage.tsx')
       assert.match(screen, /else if \(table === 'meals' \|\| table === 'fluid_intake'\) \{\s*if \(info\?\.row && isSelfWrite\(table, info\.row\)\) return\s*lunchReloadRef\.current\(\)/)
       assert.doesNotMatch(page, /subscribeChanges|subscribeDaycareChanges|queueSubscribe/)
     })
     it('水分の〔元に戻す〕は softDeleteFluid（1人の画面の removeFluid(fromUndo) と同じ扱い）・送信待ちの取り消しは合計から外す', () => {
-      const u = page.slice(page.indexOf('const undoFluid = '), page.indexOf('const submitFluid = '))
-      assert.match(u, /const r = await softDeleteFluid\(f\.id, f\.rev, \{ editedBy: actorId \}\)/)
-      assert.match(u, /setHiddenFluidIds\(\(prev\) => new Map\(\[\.\.\.prev, \[f\.id, f\.taken_on\]\]\)\)/)
-      assert.match(u, /if \(prev !== null\) commitData\(\{ \.\.\.prev, fluids: prev\.fluids\.filter\(\(x\) => x\.id !== f\.id\) \}\)/)
-      // 取り消せた時のトーストは出さない（〔元に戻す〕から呼ぶだけ）
-      assert.doesNotMatch(u, /show\(/)
+      // 2026-12-26 4項目の表（本人の指示「水分量は別で入力すればよい」・固定し直し・仕様の変更）: この表は水分を取り消さない（softDeleteFluid を呼ばない）。1人の画面はそのまま
+      assert.doesNotMatch(page, /softDeleteFluid|undoFluid|hiddenFluidIds/)
+      assert.match(code('../src/pages/DaycarePersonPage.tsx'), /\bsoftDeleteFluid\b/)
     })
     it('氏名・記録を端末に残さない・console に出さない（localStorage・sessionStorage を使わない）', () => {
       assert.doesNotMatch(page, /localStorage|sessionStorage|console\./)
@@ -539,7 +529,9 @@ if (DP === null) {
       assert.match(full, /排泄<span className="ml-1 text-sm">（別アプリ）<\/span>/)
       assert.doesNotMatch(full, /target="_blank"/, '同じタブで開く')
       // 2026-11-09 計画B3（固定し直し・意図は同じ）: 切り替えはバイタル・食事の画面が出す
-      assert.match(code('../src/pages/DaycareVitalsMealsPage.tsx'), /<DaycareNav current="vitalsMeals" handoff=\{\(\) => writeDaycareHandoffFor\(\{ rows: board\?\.rows \?\? null, residents, boardDay: data\?\.day \?\? null, today \}\)\} \/>/)
+      // 2026-12-26 4項目の表（本人の指示・固定し直し・意図は同じ）: 受け渡しの書き直しは、切り替えの〔排泄〕と表の排泄の列の〔開く ›〕が同じ関数（handoff）を使う
+      assert.match(code('../src/pages/DaycareVitalsMealsPage.tsx'), /const handoff = \(\) => writeDaycareHandoffFor\(\{ rows: board\?\.rows \?\? null, residents, boardDay: data\?\.day \?\? null, today \}\)/)
+      assert.match(code('../src/pages/DaycareVitalsMealsPage.tsx'), /<DaycareNav current="vitalsMeals" handoff=\{handoff\} \/>/)
     })
     it('App.tsx: ルート・画面名・遅れて読む', () => {
       const a = code('../src/App.tsx')

@@ -17,9 +17,10 @@
 //   - 送信待ちの値は欄に重ねて出す。止まった値（食い違い）・拒まれた値は重ねず、サーバーの値を出して行の下で知らせる
 //   - 〔元に戻す〕はオンラインで実際に書けた時だけ（送信待ちの時は出さない）
 //   - 入力解禁は input_enabled_daycare（saveMealEdits の入口で native_input_enabled も効く）。過去の日は書ける・未来の日は書けない
-// ・水分（2026-10-28）: その方・その日の fluid_intake の合計（1人の画面の分も含む）と、数を入れて足す欄。足すのは既存の insertFluid、
-//   〔元に戻す〕は softDeleteFluid（1人の画面の水分と同じ記録・同じ決まり）。表示の単位はこの画面だけ「cc」（記録は ml の列・換算しない）。
-//   消す・直すは1人の画面の一覧で行う（この画面には一覧を出さない）
+// ・水分（2026-12-26 本人の指示「水分量は別で入力すればよい」）: この表から水分の列（合計と足す欄）を外した。水分は1人の画面で入れる
+//   （記録・1人の画面の水分はそのまま。それまでは 2026-10-28 からこの表に合計と足す欄があった）
+// ・見た目（2026-12-26 本人の指示「入力済みの欄からグレーにしていき、未入力だけが目立って残る（黒の背景に白い名前など）」）:
+//   到着した方の空の選択肢は黒地に白（FOUR_BLANK_CLS）・入った選択肢はグレー（FOUR_DONE_CLS）。来所前・休みの方は今の見た目のまま
 // ・取り込みとの関係は既存のまま（画面で入れた行は edited_by が付き、取り込みが上書きしない）。取り込みの印は行の下に小さく出す
 //   （2026-11-09 計画B3 の手直しで氏名の列から移した）
 // ・端末に業務データを残さない（localStorage を使わない。日付は画面の URL の ?day= で、再読み込みでも同じ日に戻る）
@@ -32,24 +33,20 @@ import {
   OUTDATED_REASON,
   discardPendingRow,
   fetchDaycareIntake,
-  insertFluid,
   isQueuePersisted,
   kindBlockedMessage,
   pendingRow,
-  queuePending,
   saveMealEdits,
-  softDeleteFluid,
 } from '../lib/db'
 import type { CellConflict, CellEditInput, DaycareMealRow, MealCellField, MealTarget } from '../lib/db'
 import { useToast } from '../components/ui'
-import { buildDaycareBoard, nowHm } from '../lib/daycare'
+import { buildDaycareBoard } from '../lib/daycare'
 import type { DaycareDayChange } from '../lib/daycareChanges'
-import { DAYCARE_BLANK_CELL_CLS, lunchBlankFields, lunchShownWith } from '../lib/daycareProgress'
+import { FOUR_BLANK_CLS, FOUR_DONE_CLS } from '../lib/daycareFour'
+import { lunchBlankFields, lunchShownWith } from '../lib/daycareProgress'
 import {
   LUNCH_SELECT_OPTIONS,
-  createFluidInputs,
   lunchSelectKeyBlocked,
-  fluidTotalOf,
   isLunchFull,
   lunchFullPatch,
   lunchSelectPatch,
@@ -57,10 +54,8 @@ import {
   mealBandMark,
   mealBulkRows,
   mealSourceLabel,
-  settleQueuedFluid,
 } from '../lib/daycarePerson'
 import type { LunchAmountField, MealSaveKind } from '../lib/daycarePerson'
-import { todayIso } from '../lib/format'
 import type { DaycareAttendance, DaycarePlanRow, DaycarePlanSource, FluidIntake, Meal, Resident } from '../lib/types'
 
 const ERR_LOAD = 'デイの記録を読み込めませんでした。通信状態を確認して、再試行してください。'
@@ -95,16 +90,7 @@ type SaveState =
   | { kind: 'rejected'; target: MealTarget; reason?: string }
   | { kind: 'error'; text: string }
 
-/**
- * 水分の知らせ（人・日ごと。行の下に出す）。queued: 〔元に戻す〕の取り消しを送信待ちにした（その行がサーバーから消えたら外す）。
- * input: 欄に入れた数の誤り（数を直したら外す）。足した分の送信待ちは queuedFluids から出す（届いたら外れる）
- */
-type FluidNote = { tone: 'warn' | 'danger' | 'info'; text: string; queued?: { delId: number }; input?: true }
-
 const mealKeyOf = (t: MealTarget) => `${t.residentId}:${t.day}:${t.slot}`
-const personKeyOf = (residentId: number, day: string) => `${residentId}:${day}`
-/** 水分の表示（この画面だけ cc。記録は ml の列のまま・1cc＝1ml で換算しない） */
-const fmtCc = (n: number) => `${n.toLocaleString('ja-JP')}cc`
 const AMOUNT_WORD: Record<LunchAmountField, string> = { main_amount: '主食', side_amount: '副食' }
 
 /**
@@ -145,13 +131,18 @@ export interface DaycareLunchColumns {
   error: string | null
   /** 1人の空の欄の数（主食・副食の2欄。拒食は入力済み・水分は数えない） */
   blankOf: (residentId: number) => number
+  /** 4項目の表の「残り」の数え方（外出・入院の記録は入力済み＝0） */
+  fourBlankOf: (residentId: number) => number
   /** 状態の列に出す昼食の保存の印（無ければ null） */
   markOf: (residentId: number) => { mark: string; text: string; tone: 'ok' | 'info' | 'warn' } | null
-  /** 主食｜副食｜水分（cc）の3つの欄（td） */
-  cells: (residentId: number) => ReactNode
-  /** 行の下の知らせ（昼食の外出・入院の記録と取り込みの印、昼食の送信待ち・失敗・止まり・食い違いと水分の知らせ）。無ければ null */
+  /**
+   * 主食｜副食の2つの欄（td）。2026-12-26: 水分の欄は外した。tone＝'four'（到着した方: 空は黒地に白・入った欄はグレー）・
+   * 'plain'（来所前・休みの方: 黒くしない）
+   */
+  cells: (residentId: number, tone?: 'four' | 'plain') => ReactNode
+  /** 行の下の知らせ（昼食の外出・入院の記録と取り込みの印、昼食の送信待ち・失敗・止まり・食い違い）。無ければ null */
   notes: (residentId: number) => ReactNode
-  /** 昼食の〔元に戻す〕・水分の〔元に戻す〕の知らせ（画面の最後に置く） */
+  /** 昼食の〔元に戻す〕の知らせ（画面の最後に置く） */
   toast: ReactNode
   /**
    * 同じ知らせの部品に出す（2026-11-10 未測定: バイタルの〔未測定〕の〔元に戻す〕も同じ所に出す＝知らせを2つ重ねない）。
@@ -182,22 +173,6 @@ export function useDaycareLunchColumns({
   const waitSeqRef = useRef(0)
   /** 人・日・枠ごとの順番待ちの末尾 */
   const chainRef = useRef(new Map<string, Promise<void>>())
-  /** 水分の欄に入れている数（人ごと。日を切り替えたら空にする。端末には残さない）。読み書きは控え（fluidInputs）で行い、描画にはこの写しを使う */
-  const [fluidText, setFluidText] = useState<Record<number, string>>({})
-  /** 水分の欄の控え（描画を待たずに読み書きする。送る前に空にして、続けて届いた改行キーで同じ量を2回送らない＝2026-10-29 親の検収） */
-  const [fluidInputs] = useState(() => createFluidInputs('cc'))
-  /** 水分の知らせ（人・日ごと） */
-  const [fluidNote, setFluidNote] = useState<Record<string, FluidNote>>({})
-  /**
-   * 送信待ちの水分（人・日ごと）。base＝退避した時のサーバーの合計、ml＝まだ載っていない量、lost＝端末に控えを残せなかった。
-   * 合計に重ねて出し、取り直した合計で載った分だけ減らす（1人の画面の queuedFluids と同じ消し込み＝settleQueuedFluid）
-   */
-  const [queuedFluids, setQueuedFluids] = useState<Record<string, { base: number; ml: number; lost: boolean }>>({})
-  /** 取り消し（〔元に戻す〕）を送信待ちにした水分の行（id → その行の日。その日の読み込みでサーバーから消えるまで合計から外す） */
-  const [hiddenFluidIds, setHiddenFluidIds] = useState<Map<number, string>>(new Map())
-  /** 書き込み中の水分（人・日ごと）。その方の欄と〔＋〕を押せなくする（二重に足さない）。ref は描画を待たずに止めるため */
-  const [fluidBusy, setFluidBusy] = useState<ReadonlySet<string>>(new Set())
-  const fluidBusyRef = useRef(new Set<string>())
   const { toast, show } = useToast()
   const genRef = useRef(0)
   const dayRef = useRef(day)
@@ -209,9 +184,6 @@ export function useDaycareLunchColumns({
   const dataRef = useRef<MealsData | null>(null)
   /** 自分の保存の応答の時刻（行の id ごと）。その後に始まった読み込みには載っている */
   const savedAtRef = useRef(new Map<number, number>())
-  /** 自分が足した水分・取り消した水分の応答の時刻（行の id ごと。読み込みの取り違えを防ぐのは昼食と同じ考え） */
-  const fluidAddedAtRef = useRef(new Map<number, number>())
-  const fluidGoneAtRef = useRef(new Map<number, number>())
   const commitData = useCallback((next: MealsData) => {
     dataRef.current = next
     setData(next)
@@ -237,12 +209,7 @@ export function useDaycareLunchColumns({
       if (prev !== null && prev.day === target)
         for (const mine of prev.meals)
           if ((savedAtRef.current.get(mine.meal.id) ?? 0) > startedAt && !meals.some((m) => m.meal.id === mine.meal.id)) meals.push(mine)
-      // 水分も同じ: 読み込みを始めた後に自分が取り消した行は外し、自分が足した行は残す（合計が一時的に増減して見えない）
-      const fluids = intake.fluids.filter((f) => (fluidGoneAtRef.current.get(f.id) ?? 0) <= startedAt)
-      if (prev !== null && prev.day === target)
-        for (const mine of prev.fluids)
-          if ((fluidAddedAtRef.current.get(mine.id) ?? 0) > startedAt && !fluids.some((f) => f.id === mine.id)) fluids.push(mine)
-      commitData({ day: target, meals, fluids })
+      commitData({ day: target, meals, fluids: intake.fluids })
       setError(null)
     } catch {
       if (gen !== genRef.current) return
@@ -258,14 +225,6 @@ export function useDaycareLunchColumns({
     setMealState((prev) => {
       const next: Record<string, SaveState> = {}
       for (const [k, v] of Object.entries(prev)) if (v.kind !== 'saved' && v.kind !== 'error') next[k] = v
-      return next
-    })
-    // 水分の欄に入れかけた数と、その場限りの知らせも外す（取り消しの送信待ちの知らせは残す）
-    fluidInputs.clearAll()
-    setFluidText(fluidInputs.all())
-    setFluidNote((prev) => {
-      const next: Record<string, FluidNote> = {}
-      for (const [k, v] of Object.entries(prev)) if (v.queued !== undefined) next[k] = v
       return next
     })
     void load(day, false)
@@ -299,8 +258,6 @@ export function useDaycareLunchColumns({
   const nameOf = (id: number) => residents.find((r) => r.id === id)?.name ?? `利用者ID ${id}`
   const missing = mat?.missing ?? false
   const canWrite = gate !== null && gate.observed && gate.value === true && !missing && day <= today
-  /** 合計に入れる水分の記録（取り消しを送信待ちにした行を除く） */
-  const visibleFluids = useMemo(() => (data === null ? [] : data.fluids.filter((f) => !hiddenFluidIds.has(f.id))), [data, hiddenFluidIds])
 
   // ── 昼食（1人の画面と同じ決まり） ──
   const targetOf = (residentId: number): MealTarget => ({ residentId, day, slot: 'lunch' })
@@ -499,200 +456,24 @@ export function useDaycareLunchColumns({
     })
   }, [data, cameKey, queueTick])
 
-  // ── 水分（1人の画面の addFluid・removeFluid・queuedFluids と同じ決まり） ──
-  // 読み込みの後: 送信待ちの水分は、取り直した合計（取り消しを送信待ちにして外した行を除く）で載った分だけ減らす（観測ベース）。
-  // 未送信が1件も無ければ、送信待ちの水分も残さない（届いた後に読み直している＝消し込みの取りこぼしの安全網）。
-  // 取り消しを送った行は、その行の日の読み込みでサーバーから消えたら外す（別の日を読んだだけでは外さない）
-  useEffect(() => {
-    if (data === null) return
-    const nothingQueued = queuePending() === 0
-    setQueuedFluids((prev) => {
-      let next = prev
-      for (const [k, held] of Object.entries(prev)) {
-        const [ridText, d] = k.split(':')
-        if (d !== data.day && !nothingQueued) continue
-        const r = nothingQueued ? null : settleQueuedFluid(held, fluidTotalOf(visibleFluids, Number(ridText), d))
-        if (r !== null && r.base === held.base && r.ml === held.ml) continue
-        if (next === prev) next = { ...prev }
-        if (r === null) delete next[k]
-        else next[k] = { ...held, ...r }
-      }
-      return next
-    })
-    setHiddenFluidIds((prev) => {
-      const gone = [...prev].filter(([id, d]) => d === data.day && !data.fluids.some((f) => f.id === id))
-      if (gone.length === 0) return prev
-      const still = new Map(prev)
-      for (const [id] of gone) still.delete(id)
-      return still
-    })
-  }, [data, visibleFluids])
-  // 取り消しを送信待ちにした旨の一言は、その行がサーバーから消えたと観測できたら外す
-  useEffect(() => {
-    if (data === null) return
-    setFluidNote((prev) => {
-      let next = prev
-      for (const [k, n] of Object.entries(prev)) {
-        if (n.queued === undefined || !k.endsWith(`:${data.day}`)) continue
-        const delId = n.queued.delId
-        if (data.fluids.some((f) => f.id === delId)) continue
-        if (next === prev) next = { ...prev }
-        delete next[k]
-      }
-      return next
-    })
-  }, [data])
-
-  const noteFluid = (key: string, n: FluidNote | null) =>
-    setFluidNote((prev) => {
-      if (n === null && prev[key] === undefined) return prev
-      const next = { ...prev }
-      if (n === null) delete next[key]
-      else next[key] = n
-      return next
-    })
-  /** その場限りの知らせ（失敗・確かめ・数の誤り）を外す。取り消しの送信待ちの知らせは、サーバーから消えるまで残す */
-  const clearPlainNote = (key: string) =>
-    setFluidNote((prev) => {
-      const cur = prev[key]
-      if (cur === undefined || cur.queued !== undefined) return prev
-      const next = { ...prev }
-      delete next[key]
-      return next
-    })
-  const setBusyFor = (key: string, on: boolean) => {
-    if (on) fluidBusyRef.current.add(key)
-    else fluidBusyRef.current.delete(key)
-    setFluidBusy(new Set(fluidBusyRef.current))
-  }
-
-  /**
-   * 水分を足す（既存の insertFluid＝1人の画面の addFluid と同じ値）。送り先（人・日）は押した時に固定する。
-   * 足せた（送信待ちにできた）時は true（欄を空にする）
-   */
-  const addFluid = async (rid: number, ml: number): Promise<boolean> => {
-    const d = day
-    const key = personKeyOf(rid, d)
-    const why = precheck()
-    if (why !== null) {
-      noteFluid(key, { tone: 'warn', text: why })
-      return false
-    }
-    if (fluidBusyRef.current.has(key)) return false
-    setBusyFor(key, true)
-    try {
-      const r = await insertFluid({
-        resident_id: rid,
-        taken_on: d,
-        // 今日だけいまの時刻（過去の日にいまの時刻を入れない＝1人の画面と同じ）
-        taken_at: d === todayIso() ? nowHm() : null,
-        amount_ml: ml,
-        kind: null,
-        recorded_by: actorId,
-      })
-      if (r === 'queued') {
-        const persisted = isQueuePersisted()
-        setQueuedFluids((prev) => {
-          const held = prev[key]
-          const cur = dataRef.current
-          // base は最初に退避した時点のサーバーの合計を保つ（重ねて退避しても基準をずらさない）
-          const base =
-            held !== undefined
-              ? held.base
-              : cur === null || cur.day !== d
-                ? 0
-                : fluidTotalOf(
-                    cur.fluids.filter((x) => !hiddenFluidIds.has(x.id)),
-                    rid,
-                    d,
-                  )
-          return { ...prev, [key]: { base, ml: (held?.ml ?? 0) + ml, lost: (held?.lost ?? false) || !persisted } }
-        })
-        clearPlainNote(key)
-        return true
-      }
-      const saved = r
-      const prev = dataRef.current
-      // 日を移った後の応答は前の日の表に入れない
-      if (prev !== null && prev.day === saved.taken_on) {
-        fluidAddedAtRef.current.set(saved.id, Date.now())
-        commitData({ ...prev, fluids: [...prev.fluids, saved] })
-        // 送信待ちの水分がある時は、その基準もいま足した分だけ上げる（自分がいま足した分を「送信待ちが載った」と見て減らさない）
-        setQueuedFluids((q) => {
-          const held = q[key]
-          return held === undefined ? q : { ...q, [key]: { ...held, base: held.base + saved.amount_ml } }
-        })
-      }
-      clearPlainNote(key)
-      if (dayRef.current === d) {
-        show(`${nameOf(rid)}さんの水分 ＋${fmtCc(ml)} を記録しました`, () => void undoFluid(saved))
-      }
-      return true
-    } catch (e) {
-      noteFluid(key, { tone: 'danger', text: e instanceof DbError ? e.message : '保存できませんでした。通信状態を確認して、もう一度押してください。' })
-      return false
-    } finally {
-      setBusyFor(key, false)
-    }
-  }
-  /** 〔元に戻す〕: 足した水分を取り消す（既存の softDeleteFluid＝1人の画面の removeFluid(fromUndo) と同じ扱い。取り消せた時のトーストは出さない） */
-  const undoFluid = async (f: FluidIntake) => {
-    const key = personKeyOf(f.resident_id, f.taken_on)
-    const why = precheck()
-    if (why !== null) {
-      noteFluid(key, { tone: 'warn', text: why })
-      return
-    }
-    try {
-      const r = await softDeleteFluid(f.id, f.rev, { editedBy: actorId })
-      if (r === 'queued') {
-        // 取り消しを送信待ちにした: 合計からは先に外す（同じ行の取り消しを二重に積まない）。控えを残せたかで文言を分ける
-        setHiddenFluidIds((prev) => new Map([...prev, [f.id, f.taken_on]]))
-        const persisted = isQueuePersisted()
-        noteFluid(key, { tone: persisted ? 'info' : 'danger', text: `${fmtCc(f.amount_ml)} の取り消し：${persisted ? MSG_QUEUED : MSG_NOT_PERSISTED}`, queued: { delId: f.id } })
-      } else if (r === true) {
-        fluidGoneAtRef.current.set(f.id, Date.now())
-        const prev = dataRef.current
-        if (prev !== null) commitData({ ...prev, fluids: prev.fluids.filter((x) => x.id !== f.id) })
-      } else {
-        noteFluid(key, { tone: 'warn', text: '他の端末が先にこの記録を直していました。最新の内容に読み直しました。確かめてから、もう一度押してください。' })
-        scheduleReload()
-      }
-    } catch (e) {
-      noteFluid(key, { tone: 'danger', text: e instanceof DbError ? e.message : '取り消せませんでした。通信状態を確認して、もう一度押してください。' })
-    }
-  }
-  /** 水分の欄の数を足す（改行キー＝form の submit・〔＋〕のどちらでも）。検査は fluidAmountError（1〜2000） */
-  const submitFluid = (rid: number) => {
-    const d = day
-    const key = personKeyOf(rid, d)
-    if (fluidBusyRef.current.has(key)) return
-    // 送る前に欄を空にする（描き直しを待たずに控えも空にする。書き込みの後、欄が空になる描き直しの前に続けて届いた改行キーで、
-    // 同じ量をもう1回送らない＝2026-10-29 親の検収）
-    const t = fluidInputs.take(rid)
-    if (t.kind === 'ignored') return
-    if (t.kind === 'error') {
-      noteFluid(key, { tone: 'danger', text: t.message, input: true })
-      return
-    }
-    setFluidText(fluidInputs.all())
-    void addFluid(rid, t.ml).then((ok) => {
-      // 足せた: ここから少しの間だけ、空の改行キー（押しっぱなしの続き）を無視する（確認の反証 軽1）
-      if (ok) fluidInputs.done(rid)
-      // 足せなかった時は入れた数を欄に戻す（日を移った後・その間に欄へ入れ直した時は戻さない）
-      else if (dayRef.current === d && fluidInputs.restore(rid, t.text)) setFluidText(fluidInputs.all())
-    })
-  }
-
   // ── 画面に返すもの（2026-11-09 計画B3: それまでの食事一括の画面の表の行の中身。見出しの段・表の枠・氏名の列は画面が持つ） ──
   // 未入力の数は画面に出している値（送信待ち・順番待ちを重ねた値）で数える。2026-11-09 計画B2: 到着を問わず、1人2欄（主食・副食。
   // 拒食はどちらも入力済み・水分は数えない）の空の欄を数える（画面がバイタルの5欄と合わせて bulkBlankSummary に渡す）
   const blankOf = (rid: number) => lunchBlankFields(mealShownFor(targetOf(rid)))
+  // 4項目の表の「残り」だけの数え方（2026-12-26 反証レビュー）: 外出・入院の記録（量を持たない）は入力済み＝黒い「未」のまま残り続けない。
+  // 今日の画面などの数え方（lunchBlankFields＝外出は空の2欄）は変えない
+  const fourBlankOf = (rid: number) => {
+    const m = mealShownFor(targetOf(rid))
+    return m?.status === 'out' || m?.status === 'hospital' ? 0 : lunchBlankFields(m)
+  }
   // 左右の余白は 4px（2026-11-09 計画B3 の手直し: 行の高さを欄の 44px に保ったまま、iPad 横 1180px で横に送らずに収めるため 8px から詰めた）
+  // 来所前・休みの方の選択肢（今の見た目のまま・黒くしない）
   const selectCls = 'min-h-tap min-w-tap rounded border border-border-strong bg-surface px-1 text-lg text-ink disabled:text-ink3'
-  // 空の選択肢（未入力）の見た目（2026-11-09 計画B2）。枠と地は selectCls と排他（重ねない）。「未」の字は選択肢の文字で出る
-  // （バイタルの空の枠と同じ「未」・凡例の「未＝未入力」。読み上げは「いま: 未入力」）
-  const selectBlankCls = `min-h-tap min-w-tap rounded ${DAYCARE_BLANK_CELL_CLS} px-1 text-lg text-ink disabled:text-ink3`
+  // 到着した方の空の選択肢（未入力）＝黒地に白（2026-12-26 本人の指示。それまでは注意の地＋太い点線＝2026-11-09 計画B2）。「未」の字は選択肢の文字で出る
+  // （バイタルの空の欄と同じ「未」・凡例の「未＝未入力」。読み上げは「いま: 未入力」）。選択肢の一覧（option）はふつうの地と字
+  const selectBlankCls = `min-h-tap min-w-tap rounded border border-ink ${FOUR_BLANK_CLS} px-1 text-lg font-bold`
+  // 到着した方の入った選択肢＝グレーに沈める（2026-12-26。字と地の差は 4.5:1 以上＝ink3 と surface2）
+  const selectDoneCls = `min-h-tap min-w-tap rounded border border-border ${FOUR_DONE_CLS} px-1 text-lg`
   // 順番待ちが残っている枠は「送信中」（前の応答の「保存済み」を出したままにしない）
   const kindOf = (t: MealTarget, st: SaveState | undefined): MealSaveKind | undefined =>
     (waiting[mealKeyOf(t)]?.length ?? 0) > 0 ? 'saving' : (st?.kind as MealSaveKind | undefined)
@@ -700,22 +481,24 @@ export function useDaycareLunchColumns({
     const lt = targetOf(rid)
     return mealBandMark([kindOf(lt, mealState[mealKeyOf(lt)])])
   }
-  const cells = (rid: number): ReactNode => {
+  const cells = (rid: number, tone: 'four' | 'plain' = 'plain'): ReactNode => {
     const name = nameOf(rid)
     const lt = targetOf(rid)
     const lunch = mealShownFor(lt)
-    const fkey = personKeyOf(rid, day)
-    const busy = fluidBusy.has(fkey)
-    const held = queuedFluids[fkey]
-    const fn = fluidNote[fkey]
-    const fluidSum = fluidTotalOf(visibleFluids, rid, data?.day ?? day)
+    // 〔完食〕の見た目（2026-12-26 4項目の表）: 到着した方（four）は、主食か副食に空が残る間だけ目立たせ（白地に primary）、入った後はグレーに沈める
+    // （押した印 aria-pressed はそのまま。主食 10・副食 10 は隣の欄に見えている）。来所前・休みの方（plain）は今までどおり（完食なら primary の塗り）
+    const full = isLunchFull(lunch)
+    const fullCls = tone !== 'four' ? (full ? 'border-primary bg-primary text-primary-ink' : 'border-primary bg-surface text-primary') : lunchBlankFields(lunch) > 0 ? 'border-primary bg-surface text-primary' : `border-border ${FOUR_DONE_CLS}`
     return (
       <>
         {(['main_amount', 'side_amount'] as const).map((f) => {
           const v = lunchSelectValue(lunch, f)
-          const now = v === '' ? '未入力' : v === 'refused' ? '拒食' : v
+          const now = v === '' ? (lunch?.status === 'out' ? '外出' : lunch?.status === 'hospital' ? '入院' : '未入力') : v === 'refused' ? '拒食' : v
+          // 外出・入院の記録（量を持たない）は入力済み＝黒くしない（2026-12-26 反証レビュー）
+          const away = lunch?.status === 'out' || lunch?.status === 'hospital'
+          const black = tone === 'four' && v === '' && !away
           return (
-            <td key={f} className="px-1 py-1">
+            <td key={f} className={`px-1 py-1 ${tone !== 'four' ? '' : black ? FOUR_BLANK_CLS : FOUR_DONE_CLS}`}>
               <div className="flex items-center gap-gap">
               <select
                 value={v}
@@ -732,10 +515,10 @@ export function useDaycareLunchColumns({
                   const patch = lunchSelectPatch(f, e.target.value, lunch?.status)
                   if (patch !== null) void saveMeal(lt, patch)
                 }}
-                className={v === '' ? selectBlankCls : selectCls}
+                className={tone !== 'four' ? selectCls : black ? selectBlankCls : selectDoneCls}
               >
                 {LUNCH_SELECT_OPTIONS.map((o) => (
-                  <option key={o.value} value={o.value}>
+                  <option key={o.value} value={o.value} className="bg-surface font-normal text-ink">
                     {o.label}
                   </option>
                 ))}
@@ -745,12 +528,10 @@ export function useDaycareLunchColumns({
                   <button
                     type="button"
                     disabled={!canWrite}
-                    aria-pressed={isLunchFull(lunch)}
+                    aria-pressed={full}
                     aria-label={`完食（主食・副食とも10）：${name}さん`}
                     onClick={() => void saveMeal(lt, lunchFullPatch(lunch?.status))}
-                    className={`min-h-tap min-w-tap whitespace-nowrap rounded border border-primary text-sm font-bold disabled:border-border disabled:bg-surface disabled:text-ink3 ${
-                      isLunchFull(lunch) ? 'bg-primary text-primary-ink' : 'bg-surface text-primary'
-                    }`}
+                    className={`min-h-tap min-w-tap whitespace-nowrap rounded border text-sm font-bold disabled:border-border disabled:bg-surface disabled:text-ink3 ${fullCls}`}
                   >
                     完食
                   </button>
@@ -759,54 +540,6 @@ export function useDaycareLunchColumns({
             </td>
           )
         })}
-        <td className="px-1 py-1">
-          {/* 合計は入れる欄の横（2026-11-09 計画B3 の手直し: #104 の食事一括と同じ並び・行の高さを欄の 44px に保つ）。
-              「計」と単位は見出しの「水分 計（cc）」で示し、欄には数だけを出す（iPad 横 1180px で横に送らずに収める幅・2026-12-26 に
-              〔完食〕の分だけ詰めた）。合計の幅は 48px 以上でそろえる（「—」の行でも入れる欄の位置がそろう）。送信待ちの量は行の下の知らせ（水分 ＋n cc: …）で出す。
-              入れる欄は 80px から 56px に詰めた（左右の余白 4px で、中は 4桁が入る 48px） */}
-          <div className="flex items-center gap-x-1.5">
-            <p className="min-w-12 whitespace-nowrap text-right text-sm text-ink">
-              <span className="sr-only">計 </span>
-              <span className="font-num font-bold">{fluidSum > 0 ? fluidSum.toLocaleString('ja-JP') : '—'}</span>
-              {held !== undefined ? <span className="sr-only">（＋{fmtCc(held.ml)} 送信待ち）</span> : null}
-            </p>
-            {/* 数を入れて改行キー（form の submit）か〔＋〕で足す。書き込み中は欄を書き換えられず〔＋〕も押せない（二重に足さない）。
-                欄は disabled にせず readOnly にする（改行キーの後も欄に留まり、続けて入れられる） */}
-            <form
-              onSubmit={(e) => {
-                e.preventDefault()
-                submitFluid(rid)
-              }}
-              className="flex items-center gap-2"
-            >
-              <input
-                type="text"
-                inputMode="numeric"
-                autoComplete="off"
-                value={fluidText[rid] ?? ''}
-                onChange={(e) => {
-                  fluidInputs.set(rid, e.target.value)
-                  setFluidText(fluidInputs.all())
-                  if (fn?.input === true) noteFluid(fkey, null)
-                }}
-                readOnly={busy}
-                disabled={!canWrite}
-                aria-label={`水分（cc）：${name}さんに足す量`}
-                aria-invalid={fn?.input === true ? true : undefined}
-                aria-describedby={fn !== undefined ? `dc-fluid-note-${rid}` : undefined}
-                className="block min-h-tap w-14 rounded border border-border-strong bg-surface px-1 text-lg text-ink disabled:text-ink3"
-              />
-              <button
-                type="submit"
-                disabled={!canWrite || busy}
-                aria-label={`水分を足す（${name}さん）`}
-                className="min-h-tap min-w-tap rounded border border-primary bg-surface px-2 text-lg font-bold text-primary disabled:border-border disabled:text-ink3"
-              >
-                ＋
-              </button>
-            </form>
-          </div>
-        </td>
       </>
     )
   }
@@ -814,9 +547,6 @@ export function useDaycareLunchColumns({
     const name = nameOf(rid)
     const lt = targetOf(rid)
     const stL = mealState[mealKeyOf(lt)]
-    const fkey = personKeyOf(rid, day)
-    const held = queuedFluids[fkey]
-    const fn = fluidNote[fkey]
     const lunch = mealShownFor(lt)
     const source = mealSourceLabel(mealRowFor(lt))
     // 外出・入院（care-log の食事の画面で入れた状態）は選択肢に無いので、文字で出す（選ぶと「食べた」に戻して送る）。
@@ -824,7 +554,7 @@ export function useDaycareLunchColumns({
     const otherStatus = lunch?.status === 'out' ? '外出' : lunch?.status === 'hospital' ? '入院' : null
     const showSource = source !== null && source !== '画面で入力'
     const lunchNote = stL !== undefined && stL.kind !== 'saving' && stL.kind !== 'saved'
-    const detail = lunchNote || held !== undefined || fn !== undefined || otherStatus !== null || showSource
+    const detail = lunchNote || otherStatus !== null || showSource
     if (!detail) return null
     return (
       <>
@@ -843,27 +573,11 @@ export function useDaycareLunchColumns({
           onTake={(t, fields) => void resolveTake(t, fields)}
           onMine={(t, cs) => void resolveMine(t, cs)}
         />
-        {held !== undefined ? (
-          <p role="status" className={`text-sm ${held.lost ? 'text-danger' : 'text-ink2'}`}>
-            <span aria-hidden="true">⚠ </span>
-            <span className="sr-only">{name}さん：</span>水分 ＋{fmtCc(held.ml)}: {held.lost ? MSG_NOT_PERSISTED : MSG_QUEUED}
-          </p>
-        ) : null}
-        {fn !== undefined ? (
-          <p
-            id={`dc-fluid-note-${rid}`}
-            role={fn.tone === 'danger' ? 'alert' : 'status'}
-            className={`text-sm ${fn.tone === 'danger' ? 'text-danger' : fn.tone === 'warn' ? 'text-warn' : 'text-ink2'}`}
-          >
-            <span aria-hidden="true">{fn.tone === 'info' ? '⚠ ' : '▲ '}</span>
-            <span className="sr-only">{name}さん：</span>水分: {fn.text}
-          </p>
-        ) : null}
       </>
     )
   }
 
-  return { data, loading, error, blankOf, markOf, cells, notes, toast, show, reload: scheduleReload }
+  return { data, loading, error, blankOf, fourBlankOf, markOf, cells, notes, toast, show, reload: scheduleReload }
 }
 
 /**

@@ -40,7 +40,7 @@ import {
   saveNoteEdits,
   subscribeMyRole,
 } from '../lib/db'
-import type { CellSaveResult, DaycareNoteMarkRow, MyRole, NoteMeta, Queued } from '../lib/db'
+import type { CellSaveResult, DaycareDayNoteRow, DaycareNoteMarkRow, MyRole, NoteMeta, Queued } from '../lib/db'
 import {
   MARK_KIND_LABEL,
   markBody,
@@ -152,8 +152,17 @@ export function useDaycareNoteMarksDay({ day, actorId, canWrite, blockedReason, 
   liveRecord: (residentId: number, kind: MarkKind) => MarkRecord | null
   /** その記録の印の様子（live・pending＝この端末の送信待ち・stopped＝止まった・null＝無い）。行の小さな印に使う */
   markState: (residentId: number, rec: MarkRecord) => 'live' | 'pending' | 'stopped' | null
+  /**
+   * その日のデイの申し送りの全部（印でない行も含む・取り消した行も含む）。印の読み込みと同じ1本で読んだもの（読み取りを増やさない）。
+   * バイタル・食事の表の「特記」が使う（2026-12-26）。読めていない間・違う日の間は null
+   */
+  dayNotes: DaycareDayNoteRow[] | null
+  /** その日の申し送りを読み直す（特記を書いた後に呼ぶ） */
+  reload: () => void
   dialogs: ReactNode
 } {
+  /** 読んだその日のデイの申し送りの全部（印の読み込みと同じ番号の守りで入れる） */
+  const [dayAll, setDayAll] = useState<{ day: string; rows: DaycareDayNoteRow[] } | null>(null)
   /** 読めた印（day＝読んだ日。違う日の分は使わない） */
   const [marks, setMarks] = useState<{ day: string; rows: DaycareNoteMarkRow[] } | null>(null)
   const marksRef = useRef(marks)
@@ -201,6 +210,7 @@ export function useDaycareNoteMarksDay({ day, actorId, canWrite, blockedReason, 
       if (gen > appliedRef.current) {
         appliedRef.current = gen
         setMarks({ day: d, rows: merged.rows })
+        setDayAll({ day: d, rows: all })
         setLoadFailed(false)
       }
       return merged.rows
@@ -676,5 +686,5 @@ export function useDaycareNoteMarksDay({ day, actorId, canWrite, blockedReason, 
     </>
   )
 
-  return { button, note, keypadInfo, liveRecord, markState, dialogs }
+  return { button, note, keypadInfo, liveRecord, markState, dayNotes: dayAll !== null && dayAll.day === day ? dayAll.rows : null, reload: () => void load(dayRef.current), dialogs }
 }

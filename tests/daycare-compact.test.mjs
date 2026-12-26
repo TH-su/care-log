@@ -23,7 +23,9 @@ const BULK = {
   training: code('../src/pages/DaycareTrainingPage.tsx'),
 }
 const LUNCH = code('../src/pages/DaycareLunchColumns.tsx')
-const LUNCH_CELLS = LUNCH.slice(LUNCH.indexOf('const cells = (rid: number)'), LUNCH.indexOf('const notes = (rid: number)'))
+// 2026-12-26 4項目の表（本人の指示・固定し直し）: 昼食の欄は見た目の種類（four＝未入力は黒地に白・入力済みはグレー／plain＝今までどおり）を受け取る
+const LUNCH_CELLS = LUNCH.slice(LUNCH.indexOf("const cells = (rid: number, tone: 'four' | 'plain' = 'plain')"), LUNCH.indexOf('const notes = (rid: number)'))
+const FOUR = code('../src/pages/DaycareFourColumns.tsx')
 
 describe('デイの今日のカードを小さく（2026-11-09）', () => {
   const list = today.slice(today.indexOf('<ul className="dc-cards"'), today.indexOf('</ul>', today.indexOf('<ul className="dc-cards"')))
@@ -88,7 +90,11 @@ describe('一括の4画面で行を増やす（2026-11-09）', () => {
       assert.match(p, /useTableFit\(tableBox/, k)
       assert.match(p, /<th scope="col" className="sticky left-0 top-0 z-30 bg-surface2/, k)
       // 2026-11-09 計画B3（固定し直し・意図は同じ）: 氏名の列（sticky）の地は行と同じ1人ずつ交互の地（daycareRowTone）。下を流れる欄を透かさないのは同じ
-      assert.match(p, /<th scope="row" className=\{`sticky left-0 z-10 \$\{rowBg\} px-2 py-1 text-left font-normal`\}>/, k)
+      // 2026-12-26 4項目の表（本人の指示・固定し直し・意図は同じ）: バイタル・食事の画面の1回目の行の氏名の欄は、残りの地（未入力あり＝黒・全部済み＝グレー・
+      // 来所前と休みの方＝行の地のまま）。どれも不透明な地で、下を流れる欄を透かさないのは同じ
+      assert.match(p, k === 'vitals' ? /<th scope="row" className=\{`sticky left-0 z-10 \$\{si === 0 \? nameBg : rowBg\} px-2 py-1 text-left font-normal`\}>/ : /<th scope="row" className=\{`sticky left-0 z-10 \$\{rowBg\} px-2 py-1 text-left font-normal`\}>/, k)
+    // 2026-12-26 反証レビュー（固定し直し）: 氏名を黒くするのはバイタルが未入力の時だけ（午前に全員が黒になり測り忘れを見分けられないため）。読めていない項目がある間はグレーにしない
+      if (k === 'vitals') assert.match(p, /const nameBg = rem === null \? rowBg : rem\.vitals \? 'bg-ink' : rem\.count > 0 \|\| rem\.unknown \? rowBg : 'bg-surface2'/)
       assert.match(p, /const rowBg = daycareRowTone\(pi\)/, k)
     }
   })
@@ -101,7 +107,10 @@ describe('一括の4画面で行を増やす（2026-11-09）', () => {
     }
     // 2026-11-09 計画B3（固定し直し・意図は同じ）: 昼食と水分の欄（フックの cells）も同じ
     assert.doesNotMatch(LUNCH_CELLS, /\bpy-0(\.5)?\b/, 'meals')
-    assert.match(LUNCH_CELLS, /<td key=\{f\} className="px-1 py-1">/)
+    // 2026-12-26 4項目の表（本人の指示・固定し直し・意図は同じ）: 欄の地（黒・グレー）を足した。上下 4px（py-1）は同じ。機能訓練・排泄・特記の欄も 4px より詰めない
+    assert.match(LUNCH_CELLS, /<td key=\{f\} className=\{`px-1 py-1 \$\{tone !== 'four' \? '' : black \? FOUR_BLANK_CLS : FOUR_DONE_CLS\}`\}>/)
+    assert.doesNotMatch(FOUR, /\bpy-0(\.5)?\b|\bp-0\b/, '4項目の欄')
+    assert.equal((FOUR.match(/<td className=/g) ?? []).length, (FOUR.match(/<td className=(\{`|")(bg-warn-bg |bg-danger-bg )?px-1 py-1/g) ?? []).length, '4項目の欄は全部 上下 4px')
   })
   it('氏名の列: 1人の記録への入口は氏名のリンク（押せる高さ 44px の中に氏名と札の2段）。活動一括・機能訓練の〔記録 ›〕〔1日の記録 ›〕はまとめた', () => {
     // 2026-11-09 計画B（固定し直し・意図は同じ）: 名前の後の「（未到着）」は、見えている来た・まだの言葉（daycareCameMark）に
@@ -128,16 +137,20 @@ describe('一括の4画面で行を増やす（2026-11-09）', () => {
   })
   it('バイタル一括: 日付と「表示する方」を1段に。食事一括: 見出し・未入力の数・予定の人数を1段に、合計と水分の欄を横に', () => {
     // 2026-11-09 計画B（固定し直し・意図は同じ）: 未入力の数を同じ段に入れるため、段の間を 16px から 12px に詰めた（押す所どうしは 8px 以上）
-    assert.match(BULK.vitals, /<div className="flex flex-wrap items-center gap-x-3 gap-y-2">\s*<div className="flex flex-wrap items-center gap-gap" role="group" aria-label="日付">[\s\S]*?<div className="flex flex-wrap gap-gap" role="group" aria-label="表示する方">/)
+    // 2026-12-26 4項目の表（本人の指示・固定し直し）: 「表示する方」の2つのボタンは、残りの数の付いた5つの札（表示する方を絞る）に替えた。日付と同じ段なのは同じ
+    assert.match(BULK.vitals, /<div className="flex flex-wrap items-center gap-x-3 gap-y-2">\s*<div className="flex flex-wrap items-center gap-gap" role="group" aria-label="日付">[\s\S]*?<div className="flex flex-wrap gap-gap" role="group" aria-label="表示する方を絞る">/)
     // 2026-11-09 計画B（固定し直し・意図は同じ）: 未入力の数は4画面で同じ部品（DaycareUnfilledCount）にした
     // 2026-11-09 計画B3（固定し直し・意図は同じ）: 食事一括の「未入力の数 → 予定の人数」は、バイタル・食事の画面の日付と「表示する方」の段の右に並べる（新しい段を足さない）
+    // 2026-12-26 4項目の表（本人の指示・固定し直し）: 「▲ 未入力 n名」「予定の方 n人」は札の数（全員 n・未入力だけ n・バイタル n・機能訓練 n・食事 n）に替えた。
+    // 新しい段は足さない（札・「休み・入院も出す」・「水分は別の画面 ›」は日付と同じ段の続き）。水分の欄と合計はこの表から外した
     const v = BULK.vitals
-    const top = v.slice(v.indexOf('role="group" aria-label="表示する方"'), v.indexOf('{releasing ?'))
-    assert.ok(top.indexOf('<DaycareUnfilledCount') > 0 && top.indexOf('<DaycareUnfilledCount') < top.indexOf('予定の方'), '未入力の数 → 予定の人数')
-    // 2026-11-09 計画B3 の手直し（固定し直し・意図は同じ）: 合計と水分の欄は横に並べる（#104 と同じ・行の高さを欄の 44px に保つ）。合計の幅は 64px 以上でそろえる。単位は見出し
-    // 2026-12-26（固定し直し・意図は同じ）: 〔完食〕を入れる分、「計」も見出し（水分 計（cc））へ移し、合計の幅は 48px 以上に
-    assert.match(LUNCH_CELLS, /<div className="flex items-center gap-x-1\.5">\s*<p className="min-w-12 whitespace-nowrap text-right text-sm text-ink">\s*<span className="sr-only">計 <\/span>/)
-    assert.match(LUNCH_CELLS, /className="flex items-center gap-2"\s*>\s*<input/)
+    const top = v.slice(v.indexOf('role="group" aria-label="表示する方を絞る"'), v.indexOf('{releasing ?'))
+    assert.match(top, /\{FOUR_FILTERS\.map\(\(f\) => \{/)
+    assert.ok(top.indexOf('{FILTER_ALL_LABEL}') > 0 && top.indexOf('{FILTER_ALL_LABEL}') < top.indexOf('水分は別の画面'), '札 → 休み・入院も出す → 水分は別の画面')
+    assert.doesNotMatch(top, /<DaycareUnfilledCount|予定の方/)
+    assert.doesNotMatch(LUNCH_CELLS, /<input|fluid/i, '水分の欄は無い')
+    // 主食・副食の選択肢と〔完食〕は横に並べる（行の高さを欄の 44px に保つ・押す所の間は 8px）
+    assert.match(LUNCH_CELLS, /<div className="flex items-center gap-gap">\s*<select/)
   })
   it('食事一括の氏名の列を広げるのは 1024px 以上だけ（iPad 縦で表が横にはみ出さない・反証 中3）。欄へ送る時の逃げも同じ幅', () => {
     assert.match(css, /@media \(min-width: 1024px\) \{\s*\.dc-meal-name \{\s*width: min\(14rem, 22vw\);\s*\}\s*\.dc-table-fit:has\(\.dc-meal-name\) \{\s*scroll-padding-left: calc\(min\(14rem, 22vw\) \+ 1rem\);/)

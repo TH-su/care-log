@@ -1106,7 +1106,8 @@ describe('項目ごとの記載・各画面との連動（静的検査・2026-11
     // 2026-11-18 親の決定（仮置き）: 3画面とも表のすぐ下に「連絡帳の記載」の一覧（押せない時の理由の帯もこの中）
     const tr = code('../src/pages/DaycareTrainingPage.tsx')
     assert.match(tr, /const CONTACT_FIELDS_HERE: readonly ContactSectionField\[\] = \['training_note'\]/)
-    for (const [p, ids] of [[act, 'targets'], [vm, 'shownRows\\.map\\(\\(r\\) => r\\.residentId\\)'], [tr, 'targets']]) {
+    // 2026-12-26 4項目の表（本人の指示・固定し直し・意図は同じ）: バイタル・食事の画面は、表に出している方（札で絞った後の tableRows）の一覧にした
+    for (const [p, ids] of [[act, 'targets'], [vm, 'tableRows\\.map\\(\\(r\\) => r\\.residentId\\)'], [tr, 'targets']]) {
       assert.match(p, /useDaycareContactNotes\(day, reloadKey\)/)
       assert.match(p, /<DaycareContactSectionDialog\s+residentId=\{contactFor\}/)
       assert.match(p, new RegExp(`<\\/table>\\s*<\\/div>\\s*(\\{\\}\\s*)?<DaycareContactSectionList fields=\\{CONTACT_FIELDS_HERE\\} residentIds=\\{${ids}\\} nameOf=\\{nameOf\\} contacts=\\{contacts\\} onOpen=\\{setContactFor\\} \\/>`))

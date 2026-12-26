@@ -487,10 +487,15 @@ describe('静的検査（計画B）', () => {
     // バイタル一括: 日付と「表示する方」の段の右
     const v = BULK.vitals
     // 2026-11-09 計画B2（固定し直し・意図は同じ）: 「未到着 n名」を出さなくなったので、1024px 未満で隠す指定（hideNotArrivedNarrow）は外した
-    assert.ok(v.indexOf('aria-label="表示する方"') < v.indexOf('<DaycareUnfilledCount counts={unfilled} />'))
+    // 2026-12-26 4項目の表（本人の指示「4項目を同じ画面に・未入力だけ目立つ」・固定し直し・仕様の変更で数え方を変えた）: バイタル・食事の画面の未入力の数は、
+    // 「▲ 未入力 n名（m欄）」の部品（DaycareUnfilledCount）から、押して絞れる5つの札（全員 n・未入力だけ n・バイタル n・機能訓練 n・食事 n）に替えた。
+    // 数えるのは到着した方（在席・帰宅）の項目（fourRemaining・fourCounts＝tests/daycare-four.test.mjs）。置く所は同じ（日付の段の続き・新しい段を足さない）
+    assert.ok(v.indexOf('aria-label="日付"') < v.indexOf('aria-label="表示する方を絞る"') && v.indexOf('aria-label="表示する方を絞る"') < v.indexOf('{releasing ? ('))
+    assert.doesNotMatch(v, /DaycareUnfilledCount|bulkBlankSummary/)
+    assert.match(v, /const fourCount = fourCounts\(countRows\.map\(\(r\) => remOf\.get\(r\.residentId\) \?\? null\)\)/)
+    assert.match(v, /remOf\.set\(\s*r\.residentId,\s*fourRemaining\(\{\s*arrived: fourArrived\(r\.state\),\s*vitalBlank,\s*trainingFilled: four\.trainingFilledOf\(r\.residentId\),\s*lunchBlank: lunchReady \? lunch\.fourBlankOf\(r\.residentId\) : null,\s*\}\),\s*\)/)
     // 2026-11-09 反証 軽1（固定し直し・意図は同じ）: 1024px 以上は残りの幅が 16rem 以上あれば同じ段に置く（段の間は 12px）
     // 2026-11-09 計画B3（固定し直し・意図は同じ）: それまでの食事一括の「予定の方 n人」も同じ所に並べた（入らない時は折り返す）
-    assert.match(v, /<\/div>\s*(\{\}\s*)*\{countRows\.length > 0 \? \(\s*<div className="flex min-w-0 grow flex-wrap items-baseline gap-x-4 gap-y-1 lg:basis-64">\s*\{lunchReady \? <DaycareUnfilledCount counts=\{unfilled\} \/> : null\}\s*<p className="text-sm text-ink2">\s*予定の方 <span className="font-num font-bold text-ink">\{countRows\.length\}<\/span>人\s*<\/p>\s*<\/div>\s*\) : null\}\s*<\/div>\s*\{releasing \? \(/)
     assert.match(v, /<div className="flex flex-wrap items-center gap-x-3 gap-y-2">\s*<div className="flex flex-wrap items-center gap-gap" role="group" aria-label="日付">/)
     // 2026-11-09 計画B3（固定し直し・意図は同じ）: 数えるのはバイタルと昼食の両方をその日で読めた時だけ
     // 2026-11-09 計画B3 の反証の直し（固定し直し・意図は同じ）（軽3）: 数える方はバイタルの読み込みで決める（昼食を読めない時も行の印は出す。上の数は昼食も読めた時だけ）
@@ -501,7 +506,6 @@ describe('静的検査（計画B）', () => {
     // 2026-11-10 未測定の確認の反証（固定し直し・意図は同じ）（軽1）: 数える回は行に出している回から選ぶ（無ければ最初の行）
     assert.match(v, /const first = slots\.find\(\(s\) => s\.seq === cs\) \?\? slots\[0\]/)
     assert.match(v, /return \[r\.residentId, lunchReady \? \(vitalsMealsBlankFields\(vitalBlank, lunch\.blankOf\(r\.residentId\)\) \?\? 0\) : vitalBlank\]/)
-    assert.match(v, /const unfilled = bulkBlankSummary\(\[\.\.\.blankOf\.values\(\)\]\)/)
     // 活動一括: 見出しの段（読めない時は出さない）
     const a = BULK.activity
     assert.match(a, /<div className="flex flex-wrap items-baseline gap-x-4 gap-y-1">\s*<h2 id="h-bulk" className="text-lg font-bold leading-tight text-ink">\s*活動一括\s*<\/h2>\s*\{readable && targets\.length > 0 \? <DaycareUnfilledCount counts=\{unfilled\} \/> : null\}\s*<\/div>/)
@@ -515,7 +519,10 @@ describe('静的検査（計画B）', () => {
     // 食事一括: 見出し「昼食」の段
     // 2026-11-09 計画B3（固定し直し・意図は同じ）: 食事一括の数はバイタル・食事の画面の数（上のバイタル一括と同じ所）に合わせた。フックは数を出さない
     assert.doesNotMatch(LUNCH, /<DaycareUnfilledCount|bulkBlankSummary\(/)
+    // 2026-12-26 4項目の表（固定し直し）: 同じ部品を使うのは活動一括と機能訓練（バイタル・食事の画面は上の札）
     for (const [k, p] of Object.entries(BULK)) {
+      assert.doesNotMatch(p, /hideNotArrivedNarrow|attendedUnfilledCount|lunchUnfilledCount/, k)
+      if (k === 'vitals') continue
       assert.match(p, /import \{ [A-Za-z, ]*\bDaycareUnfilledCount \} from '\.\.\/components\/DaycareUnfilledCount'/, k)
       assert.equal((p.match(/<DaycareUnfilledCount /g) ?? []).length, 1, `${k}: 1か所だけ`)
       assert.doesNotMatch(p, /hideNotArrivedNarrow/, k)

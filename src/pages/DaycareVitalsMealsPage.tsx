@@ -4,6 +4,11 @@
 // 1行1人で、列は 氏名｜血圧（上 / 下）｜P｜SpO2｜KT｜状態（来た・まだ・〔＋再測定〕と保存の印）‖ 主食｜副食｜水分（cc）。バイタルと食事の境目は
 // 見出しの行の色の帯（分類の色＝tokens.css の --c-cat-*）。昼食と水分の列の中身は DaycareLunchColumns.tsx（それまでの食事一括の処理のまま）。
 // 古い2つの道は App.tsx でこの画面へ送る（?day= を引き継ぐ）。行の地は1人ずつ交互に変える（--c-row-alt）。
+// 2026-12-26 4項目の表（本人の指示「バイタル・機能訓練・食事・排泄の4項目を同じ画面に・未入力だけ目立つ・入力済みはグレー・水分は別」）:
+// 列は 氏名｜血圧（上 / 下）｜P｜SpO2｜KT｜状態 ‖ 機能訓練（内容・指導員）‖ 主食｜副食〔完食〕‖ 排泄（今日の回数・〔開く ›〕）｜特記。水分の列は外した
+// （上の「水分は別の画面 ›」）。到着した方（在席・帰宅）の未入力の欄は黒地に白の「未」・入った欄はグレー（基準を外れた値の色と記号はそのまま）。
+// 氏名の欄は「残り n」（バイタル・機能訓練・食事のうち未入力の項目の数）か「済」。来所前・休みの方は黒くしない・数えない。上の札で絞れる。
+// 機能訓練・排泄・特記の欄は DaycareFourColumns.tsx（機能訓練と排泄は読むだけ・表示はその読み込みを待たない）、数え方は daycareFour.ts。
 // 業務日は URL の ?day=（再読み込みでも同じ日に戻る＝原則11・端末に業務データを残さない。それまでのバイタル一括は画面の中だけで持っていた）。
 // 以下はそれまでのバイタル一括の決まり（変えていない。KT の次の欄送りだけ、同じ方の主食へ＝計画B3）:
 //
@@ -71,7 +76,6 @@ import type { CellConflict, CellEditInput, VitalCellField, VitalTarget } from '.
 import { RecorderBar } from '../components/RecorderBar'
 import { useDaycareDayState } from '../hooks/useDaycareDayState'
 import { DaycareChangesUnreadNote } from '../components/DaycareTodoPanel'
-import { DaycareBlankTag, DaycareRowBlankMark, DaycareUnfilledCount } from '../components/DaycareUnfilledCount'
 import { ConfirmDialog, ErrorBlock, LoadingBlock } from '../components/ui'
 import { useDaycareNoteMarksDay } from '../components/DaycareNoteMarkDay'
 import { DaycareContactEntryButton, DaycareContactSectionDialog } from '../components/DaycareContactSectionDialog'
@@ -90,7 +94,6 @@ import {
   DAYCARE_VITAL_LABEL,
   DAYCARE_VITAL_UNIT,
   DC_BULK_VITAL_ORDER,
-  DC_VITALS_FILTERS,
   dcVitalSlotMark,
   LEVEL_WORD,
   bpPairError,
@@ -118,10 +121,8 @@ import {
 } from '../lib/daycare'
 import { writeDaycareHandoffFor } from '../lib/daycareHandoff'
 import {
-  DAYCARE_BLANK_CELL_CLS,
   DAYCARE_CATEGORY_CLS,
   applyUnmeasuredOps,
-  bulkBlankSummary,
   daycareCameShort,
   daycareCountSeq,
   daycareRowTone,
@@ -138,8 +139,11 @@ import {
 } from '../lib/daycareProgress'
 import type { DaycareVitalUnmeasured, UnmeasuredOp } from '../lib/daycareProgress'
 import { personPath, readPersonDay } from '../lib/daycarePerson'
-import { vitalsMealsPath } from '../lib/daycareRoutes'
+import { DAYCARE_TODAY_PATH, vitalsMealsPath } from '../lib/daycareRoutes'
+import { FOUR_BLANK_CLS, FOUR_DONE_CLS, FOUR_FILTERS, FOUR_FILTER_LABEL, fourArrived, fourCounts, fourFilterMatch, fourNameLine, fourRemaining } from '../lib/daycareFour'
+import type { FourFilter, FourRemaining } from '../lib/daycareFour'
 import { useDaycareLunchColumns } from './DaycareLunchColumns'
+import { useDaycareFourColumns } from './DaycareFourColumns'
 import type { DaycareBoardRow, DaycareReleaseIssue, DaycareVitalField, DaycareVitalSlot, DcVitalsFilter, KeyedVital } from '../lib/daycare'
 import { useVitalLimits } from '../hooks/useVitalLimits'
 import { vitalThresholds } from '../lib/vitalThresholds'
@@ -168,10 +172,8 @@ const MSG_LUNCH_UNREAD = '昼食と水分を読み込めませんでした。通
 const MSG_GATE_UNKNOWN =
   'デイの記録を使える期間かどうかを確認できませんでした（通信エラー）。電波状態を確認して、再試行してください。記録の閲覧はこのままできます。'
 
-const FILTER_LABEL: Record<DcVitalsFilter, string> = {
-  planned: '予定の方',
-  all: '全員（休み・入院を含む）',
-}
+/** 「休み・入院の方も出す」の押した状態（端末の UI 状態 cl_dcVitalsFilter の 'all'。既定は 'planned'＝出さない） */
+const FILTER_ALL_LABEL = '休み・入院も出す'
 
 function readFilter(): DcVitalsFilter {
   try {
@@ -271,11 +273,23 @@ export function DaycareVitalsMealsPage({ staff = undefined, actorId = null }: Da
   const limits = useVitalLimits(reloadKey)
   const [gate, setGate] = useState<{ value: boolean; observed: boolean; forbidden?: true; outdated?: true } | null>(null)
   const [filter, setFilterState] = useState<DcVitalsFilter>(readFilter)
+  /** 上の札の絞り込み（2026-12-26・画面の中だけで持つ。開き直すと「全員」） */
+  const [fourFilter, setFourFilterState] = useState<FourFilter>('all')
+  /**
+   * 絞り込みの間、さわっている方の行は残す（その方の番号）。未入力だけに絞っている時に、入れ終えた瞬間に行が消えて
+   * 次の欄・テンキー・フォーカスの行き先が無くならないように（ほかの方の行へ移ったら外れる）
+   */
+  const [heldId, setHeldId] = useState<number | null>(null)
   const [extraSeqs, setExtraSeqs] = useState<Map<number, number[]>>(new Map())
   /** 入れたが送っていない値（血圧の上を下と組で送るまで持つ・送信中の値） */
   const [drafts, setDrafts] = useState<Map<string, Partial<Record<DaycareVitalField, number | null>>>>(new Map())
   const [slotState, setSlotState] = useState<Map<string, SlotState>>(new Map())
   const [active, setActive] = useState<Active | null>(null)
+  // 2026-12-26 反証レビュー: テンキーで入れている方の行は、テンキーを閉じた後も絞り込みに残す（iPad の Safari はボタンを押してもフォーカスが入らない＝
+  // フォーカス頼みの heldId だけでは、最後の欄を入れた瞬間に行が消えて〔＋再測定〕や食い違いの知らせに届かない）
+  useEffect(() => {
+    if (active !== null) setHeldId(active.residentId)
+  }, [active])
   const [buf, setBuf] = useState('')
   const [kpError, setKpError] = useState<string | null>(null)
   /**
@@ -428,6 +442,7 @@ export function DaycareVitalsMealsPage({ staff = undefined, actorId = null }: Da
     reloadTimer.current = window.setTimeout(() => {
       reloadTimer.current = null
       void load(dayRef.current, true)
+      fourReloadRef.current()
     }, 400)
   }, [load])
   /**
@@ -435,6 +450,8 @@ export function DaycareVitalsMealsPage({ staff = undefined, actorId = null }: Da
    * 減った時に、ここから昼食の列も読み直す。それまでの食事一括が持っていた購読と同じ契機）。中身は昼食のフックの reload
    */
   const lunchReloadRef = useRef<() => void>(() => {})
+  /** 機能訓練の列の読み直し（2026-12-26・読むだけ）。写し・出欠の変更と、送信待ちが送れて減った時に、この画面の読み直しと一緒に呼ぶ */
+  const fourReloadRef = useRef<() => void>(() => {})
   useEffect(() => {
     const onChange = (table: string, info?: { event: string; row: Record<string, unknown> | null }) => {
       if (info?.row && isSelfWrite(table, info.row)) return
@@ -570,24 +587,43 @@ export function DaycareVitalsMealsPage({ staff = undefined, actorId = null }: Da
   const canWrite = gate !== null && gate.observed && gate.value === true && !(data?.missing ?? false) && day <= today
   // 申し送りの印（2026-11-10 計画D・仮置き）。使えるかはこの画面の旗のまま（テンキーは使える時だけ開く）。〔元に戻す〕は昼食と同じ知らせの部品
   // （テンキーを開いている間は見出しの下に出す決まりのまま）。記録者・19時のロックは部品が見る
+  const blockedReason = canWrite
+    ? null
+    : data?.missing
+      ? 'デイの記録はまだ使えません（サーバー側の設定待ち）。'
+      : gate?.forbidden
+        ? FORBIDDEN_REASON
+        : gate?.outdated
+          ? OUTDATED_REASON
+          : gate?.observed
+            ? `${kindBlockedMessage('daycare')}。`
+            : MSG_GATE_UNKNOWN
   const marks = useDaycareNoteMarksDay({
     day,
     actorId,
     canWrite,
-    blockedReason: canWrite
-      ? null
-      : data?.missing
-        ? 'デイの記録はまだ使えません（サーバー側の設定待ち）。'
-        : gate?.forbidden
-          ? FORBIDDEN_REASON
-          : gate?.outdated
-            ? OUTDATED_REASON
-            : gate?.observed
-              ? `${kindBlockedMessage('daycare')}。`
-              : MSG_GATE_UNKNOWN,
+    blockedReason,
     refreshKey: reloadKey,
     show: lunch.show,
   })
+  // 4項目の表の 機能訓練｜排泄｜特記 の列（2026-12-26 本人の指示・DaycareFourColumns.tsx）。機能訓練と排泄は読むだけ（表示はその読み込みを待たない）。
+  // 特記は印の部品が読んだその日の申し送りを使う（読み取りを増やさない）
+  const handoff = () => writeDaycareHandoffFor({ rows: board?.rows ?? null, residents, boardDay: data?.day ?? null, today })
+  const four = useDaycareFourColumns({
+    day,
+    today,
+    actorId,
+    residents,
+    staff: staff ?? null,
+    reloadKey,
+    canWrite,
+    blockedReason,
+    dayNotes: marks.dayNotes,
+    reloadNotes: marks.reload,
+    show: lunch.show,
+    handoff,
+  })
+  fourReloadRef.current = four.reload
 
   const setState = (key: string, st: SlotState | null) =>
     setSlotState((prev) => {
@@ -1249,6 +1285,9 @@ export function DaycareVitalsMealsPage({ staff = undefined, actorId = null }: Da
   // 確認の反証 軽1: 数える回は行に出している回から選ぶ（印の回が行に無い時は最初の行の回＝空の枠を光らせる回と数える回をそろえる）。
   // countSeqOfRow＝その方の数える回（空の枠を光らせる回）
   const countSeqOfRow = new Map<number, number | null>()
+  // 2026-12-26 4項目の表: 1人の残り（バイタル・機能訓練・食事のうち未入力の項目・最大3＝daycareFour.ts の fourRemaining）。到着した方（在席・帰宅）
+  // だけを数える（来所前・休みの方は null＝黒くしない・数えない）。排泄は数えない。昼食・機能訓練を読めていない間は、その項目を数えない
+  const remOf = new Map<number, FourRemaining | null>()
   const blankOf = new Map<number, number>(
     countRows.map((r) => {
       const slots = slotsOf(r.residentId)
@@ -1263,15 +1302,35 @@ export function DaycareVitalsMealsPage({ staff = undefined, actorId = null }: Da
       if (first !== undefined) for (const f of DAYCARE_VITAL_FIELDS) vals[f] = valueOf(first, f).v
       // 2026-11-10 未測定: 数える回の〔未測定〕の印のある欄は入力済み（昼食の拒食と同じ）
       const vitalBlank = vitalBlankFields(first === undefined ? null : vals, unmeasuredFieldsOf(data?.unmeasured, r.residentId, day, cs ?? first?.seq ?? 1))
+      remOf.set(
+        r.residentId,
+        fourRemaining({
+          arrived: fourArrived(r.state),
+          vitalBlank,
+          trainingFilled: four.trainingFilledOf(r.residentId),
+          lunchBlank: lunchReady ? lunch.fourBlankOf(r.residentId) : null,
+        }),
+      )
       return [r.residentId, lunchReady ? (vitalsMealsBlankFields(vitalBlank, lunch.blankOf(r.residentId)) ?? 0) : vitalBlank]
     }),
   )
-  const unfilled = bulkBlankSummary([...blankOf.values()])
+  // 上の札の数（全員＝並べる方・ほかは残っている方の数）と、表に出す方（絞り込みに合う方。さわっている方・テンキーで入れている方の行は残す）
+  const fourCount = fourCounts(countRows.map((r) => remOf.get(r.residentId) ?? null))
+  /** 読めていない項目がある方がいる（絞り込みの「いません」を言い切らない・2026-12-26 反証レビュー） */
+  const fourUnknown = countRows.some((r) => remOf.get(r.residentId)?.unknown === true)
+  const tableRows =
+    fourFilter === 'all'
+      ? shownRows
+      : shownRows.filter((r) => fourFilterMatch(fourFilter, remOf.get(r.residentId) ?? null) || r.residentId === active?.residentId || r.residentId === heldId)
+  const setFourFilter = (f: FourFilter) => {
+    setHeldId(null)
+    setFourFilterState(f)
+  }
   // 上の段は詰める（日付と「表示する方」を1段に・余白と文字を小さく＝2026-11-09 代表者の指示「一括入力の画面で、もっと多くの行が出るように」）
   const header = (
     <div className="space-y-2">
       <div className="flex flex-wrap items-center justify-between gap-gap">
-        <DaycareNav current="vitalsMeals" handoff={() => writeDaycareHandoffFor({ rows: board?.rows ?? null, residents, boardDay: data?.day ?? null, today })} />
+        <DaycareNav current="vitalsMeals" handoff={handoff} />
         <RecorderBar actorId={actorId} staff={staff ?? null} />
       </div>
       {/* 段の間は 12px（2026-11-09 反証 軽1: 未入力の数を同じ段に入れるため 16px から詰めた。押す所どうしは 8px 以上のまま） */}
@@ -1318,36 +1377,55 @@ export function DaycareVitalsMealsPage({ staff = undefined, actorId = null }: Da
             最新に更新
           </button>
         </div>
-        <div className="flex flex-wrap gap-gap" role="group" aria-label="表示する方">
-          {DC_VITALS_FILTERS.map((f) => (
-            <button
-              key={f}
-              type="button"
-              onClick={() => setFilter(f)}
-              aria-pressed={filter === f}
-              className={
-                filter === f
-                  ? 'min-h-tap rounded border border-primary bg-primary px-3 text-sm font-bold text-primary-ink'
-                  : 'min-h-tap rounded border border-border-strong bg-surface px-3 text-sm text-ink'
-              }
-            >
-              {filter === f ? <span aria-hidden="true">✓ </span> : null}
-              {FILTER_LABEL[f]}
-            </button>
-          ))}
+        {/* 2026-12-26 4項目の表（本人の指示）: 上の札＝「全員 n」「未入力だけ n」「バイタル n」「機能訓練 n」「食事 n」（n は残っている方の数・0 は薄く）。
+            押すとその条件の方だけに絞る。それまでの「▲ 未入力 n名（m欄）」「予定の方 n人」は札の数に替えた */}
+        <div className="flex flex-wrap gap-gap" role="group" aria-label="表示する方を絞る">
+          {FOUR_FILTERS.map((f) => {
+            const on = fourFilter === f
+            const n = fourCount[f]
+            return (
+              <button
+                key={f}
+                type="button"
+                onClick={() => setFourFilter(f)}
+                aria-pressed={on}
+                className={
+                  on
+                    ? 'inline-flex min-h-tap items-center gap-1.5 rounded border border-primary bg-primary px-3 text-base font-bold text-primary-ink'
+                    : 'inline-flex min-h-tap items-center gap-1.5 rounded border border-border-strong bg-surface px-3 text-base text-ink'
+                }
+              >
+                {FOUR_FILTER_LABEL[f]}
+                {f === 'all' ? (
+                  <span className="font-num">{n}</span>
+                ) : n > 0 ? (
+                  <span className={`rounded px-1.5 font-num text-sm font-bold ${FOUR_BLANK_CLS}`}>{n}</span>
+                ) : (
+                  <span className={`font-num text-sm ${on ? '' : 'text-ink3'}`}>0</span>
+                )}
+                <span className="sr-only">{f === 'all' ? '人' : '人が未入力'}</span>
+              </button>
+            )
+          })}
         </div>
-        {/* 未入力の数は日付と「表示する方」の段の右（新しい段を足さない）。1024px 以上は、残りの幅が 16rem 以上あれば同じ段に置く
-            （反証 軽1・iPad 横 1180px で残りは約 340px）。入らない時だけ次の段へ回る。2026-11-09 計画B2: 「未到着 n名」は出さない
-            （到着を問わず数えるため）ので、1024px 未満で隠す指定は外した */}
-        {/* 2026-11-09 計画B3: それまでの食事一括の「予定の方 n人」も同じ所に並べる（入らない時は折り返す） */}
-        {countRows.length > 0 ? (
-          <div className="flex min-w-0 grow flex-wrap items-baseline gap-x-4 gap-y-1 lg:basis-64">
-            {lunchReady ? <DaycareUnfilledCount counts={unfilled} /> : null}
-            <p className="text-sm text-ink2">
-              予定の方 <span className="font-num font-bold text-ink">{countRows.length}</span>人
-            </p>
-          </div>
-        ) : null}
+        {/* 休み・入院中の方も並べる（それまでの「表示する方」の「全員（休み・入院を含む）」＝端末の UI 状態 cl_dcVitalsFilter。数には入れない） */}
+        <button
+          type="button"
+          onClick={() => setFilter(filter === 'all' ? 'planned' : 'all')}
+          aria-pressed={filter === 'all'}
+          className={
+            filter === 'all'
+              ? 'min-h-tap rounded border-2 border-primary bg-surface2 px-3 text-sm font-bold text-ink'
+              : 'min-h-tap rounded border border-border-strong bg-surface px-3 text-sm text-ink'
+          }
+        >
+          {filter === 'all' ? <span aria-hidden="true">✓ </span> : null}
+          {FILTER_ALL_LABEL}
+        </button>
+        {/* 水分はこの表から外した（2026-12-26 本人の指示「水分量は別で入力すればよい」）。入れるのは1人の画面＝今日の一覧から開く */}
+        <Link to={DAYCARE_TODAY_PATH} className="inline-flex min-h-tap items-center px-1 text-sm text-link underline-offset-2 hover:underline">
+          水分は別の画面<span aria-hidden="true"> ›</span>
+        </Link>
       </div>
       {releasing ? (
         <p role="status" className="text-base text-ink2">
@@ -1383,8 +1461,8 @@ export function DaycareVitalsMealsPage({ staff = undefined, actorId = null }: Da
           凡例だけで 1296px（15px・ヘッドレス Chrome）になり、iPad 横 1180px（枠 1052px）で今の2段（凡例・食事の説明）に収まらないので、
           食事の説明（2026-11-09 計画B3 のそれまでの食事一括の説明）を短くして同じ段落の続きに置いた（2段・2段目の余り約 54px） */}
       <p className="text-sm leading-tight text-ink2">
-        記号: ↑↑ 危険（高い）・↑ 注意（高い）・↓ 注意（低い）・↓↓ 危険（低い）・—＝記録なし（数えない回）・未測定＝測らなかった記録・未＝未入力。範囲外と血圧の上下逆は保存しません。{' '}
-        <span>主食・副食は選ぶとすぐ保存します。水分は数を入れて改行キーか〔＋〕で足します（1人の画面と同じ記録）。</span>
+        記号: ↑↑ 危険（高い）・↑ 注意（高い）・↓ 注意（低い）・↓↓ 危険（低い）・—＝記録なし（数えない回）・未測定＝測らなかった記録・未（黒地）＝未入力・グレー＝入力済み。範囲外と血圧の上下逆は保存しません。{' '}
+        <span>主食・副食は選ぶとすぐ保存します。機能訓練・排泄は欄を押して入れます。</span>
       </p>
       {gate !== null && !(gate.observed && gate.value === true) ? (
         <p role="status" className="rounded-lg border border-warn bg-warn-bg px-3 py-1.5 text-base text-ink">
@@ -1589,10 +1667,21 @@ export function DaycareVitalsMealsPage({ staff = undefined, actorId = null }: Da
       {header}
       {limits.failed ? <VitalLimitsFailedNote className="" onRetry={() => void limits.refresh()} /> : null}
       <div className="min-w-0 space-y-2">
-        {shownRows.length === 0 ? (
+        {shownRows.length > 0 && tableRows.length === 0 ? (
+          // 絞り込みに合う方がいない（2026-12-26）: その項目は全員入力済み（来所前・休みの方は数えない）
           <div className="rounded-lg border border-border bg-surface p-4">
             <p className="text-base text-ink">
-              {filter === 'all' ? 'この日のデイの予定・記録はまだありません。' : 'この日の予定の方がいません（休み・入院中の方は「全員」で出せます）。'}
+              {fourUnknown ? null : <span aria-hidden="true">✓ </span>}
+              {fourUnknown ? '読めていない項目があります。〔最新に更新〕を押して確かめてください。' : `${fourFilter === 'blank' ? '未入力の方はいません' : `${FOUR_FILTER_LABEL[fourFilter]}が未入力の方はいません`}（到着した方の分）。`}
+            </p>
+            <button type="button" onClick={() => setFourFilter('all')} className="mt-2 min-h-tap rounded border border-border-strong bg-surface px-3 text-base text-ink">
+              全員を出す
+            </button>
+          </div>
+        ) : shownRows.length === 0 ? (
+          <div className="rounded-lg border border-border bg-surface p-4">
+            <p className="text-base text-ink">
+              {filter === 'all' ? 'この日のデイの予定・記録はまだありません。' : 'この日の予定の方がいません（休み・入院中の方は「休み・入院も出す」で出せます）。'}
             </p>
             {/* 2026-11-09 計画B3 の反証 軽7: それまでの食事一括の案内の文に戻した（「今日（到着・休み）」は狭い画面では「今日」と出るため） */}
             <p className="mt-2 text-base text-ink2">予定外で来た方は、今日の画面の〔予定にない方を追加〕で足したカードを押し、〔予定外で到着〕を押すと、ここに出ます。</p>
@@ -1645,12 +1734,18 @@ export function DaycareVitalsMealsPage({ staff = undefined, actorId = null }: Da
             <div
               ref={setTableBox}
               role="region"
-              aria-label={`${fmtDayLabel(day)}のデイのバイタルと昼食の入力表${tableScrolls ? '（横にスクロールできます）' : ''}`}
+              aria-label={`${fmtDayLabel(day)}のデイのバイタル・機能訓練・昼食・排泄の表${tableScrolls ? '（横にスクロールできます）' : ''}`}
               tabIndex={tableScrolls || tableScrollsY ? 0 : undefined}
               className="dc-table-fit relative isolate overflow-auto"
+              // 2026-12-26 4項目の表: 絞り込みの間、さわっている方の行は残す（フォーカスが入った行の方の番号を持つ＝入力の途中で行が消えない）
+              onFocusCapture={(e) => {
+                const tr = e.target instanceof Element ? e.target.closest('tr[data-dc-rid]') : null
+                const id = tr === null ? NaN : Number(tr.getAttribute('data-dc-rid'))
+                if (Number.isInteger(id) && id !== heldId) setHeldId(id)
+              }}
             >
               <table className="w-full min-w-max border-collapse text-base">
-                <caption className="sr-only">{fmtDayLabel(day)}のデイのバイタルと昼食の入力表（主食・副食は選ぶとすぐ保存・水分は数を入れて足す）</caption>
+                <caption className="sr-only">{fmtDayLabel(day)}のデイのバイタル・機能訓練・昼食・排泄の表（主食・副食は選ぶとすぐ保存・機能訓練と排泄は読むだけ）</caption>
                 <thead>
                   <tr className="border-b border-border-strong bg-surface2 text-left">
                     {/* 氏名の列は横スクロールしても左に残す（sticky）。背景は見出し行と同じ色 */}
@@ -1665,7 +1760,7 @@ export function DaycareVitalsMealsPage({ staff = undefined, actorId = null }: Da
                       血圧
                     </th>
                     {DC_BULK_VITAL_ORDER.filter((f) => f !== 'sys_bp' && f !== 'dia_bp').map((f) => (
-                      <th key={f} scope="col" className={`sticky top-0 z-20 ${f === 'temp' ? 'w-23' : 'w-22'} ${DAYCARE_CATEGORY_CLS.vitals.band} px-2 py-2 text-sm font-bold text-ink`}>
+                      <th key={f} scope="col" className={`sticky top-0 z-20 w-18 ${DAYCARE_CATEGORY_CLS.vitals.band} px-1 py-2 text-sm font-bold text-ink`}>
                         <span aria-hidden="true">{DAYCARE_VITAL_HEAD[f]}</span>
                         <span className="sr-only">{DAYCARE_VITAL_LABEL[f]}</span>
                       </th>
@@ -1676,19 +1771,27 @@ export function DaycareVitalsMealsPage({ staff = undefined, actorId = null }: Da
                     <th scope="col" className="sticky top-0 z-20 bg-surface2 px-1 py-2 text-sm font-bold text-ink2">
                       状態<span className="sr-only">・再測定</span>
                     </th>
+                    {/* 2026-12-26 4項目の表（本人の指示）: 列は 氏名｜バイタル｜状態｜機能訓練（内容・指導員を2段で）｜食事 昼（主食・副食〔完食〕）｜排泄（今日の回数・〔開く ›〕を2段で）｜特記。
+                        水分の列は外した。見出しは1段のまま（行を多く出す）で、項目の境目は帯の色（機能訓練＝ローズ・食事＝イエロー）で分ける */}
+                    <th scope="col" className={`sticky top-0 z-20 ${DAYCARE_CATEGORY_CLS.training.band} px-2 py-2 text-sm font-bold text-ink`}>
+                      機能訓練<span className="sr-only">（内容と指導員）</span>
+                    </th>
                     <th scope="col" className={`sticky top-0 z-20 ${DAYCARE_CATEGORY_CLS.meals.band} px-2 py-2 text-sm font-bold text-ink`}>
                       主食
                     </th>
                     <th scope="col" className={`sticky top-0 z-20 ${DAYCARE_CATEGORY_CLS.meals.band} px-2 py-2 text-sm font-bold text-ink`}>
                       副食
                     </th>
-                    <th scope="col" className={`sticky top-0 z-20 ${DAYCARE_CATEGORY_CLS.meals.band} px-2 py-2 text-sm font-bold text-ink`}>
-                      水分 計（cc）
+                    <th scope="col" className="sticky top-0 z-20 bg-surface2 px-2 py-2 text-sm font-bold text-ink2">
+                      排泄<span className="sr-only">（排泄ケアアプリの今日の回数）</span>
+                    </th>
+                    <th scope="col" className="sticky top-0 z-20 bg-surface2 px-2 py-2 text-sm font-bold text-ink2">
+                      特記
                     </th>
                   </tr>
                 </thead>
                 <tbody>
-                  {shownRows.map((row, pi) => {
+                  {tableRows.map((row, pi) => {
                     // 行の地は1人ずつ交互（2026-11-09 計画B3・代表者の指示「１名ずつ行のバックの色を少し変えて」）。その方の再測定の行・知らせの行と、
                     // 左に残る氏名の列（sticky）も同じ地にそろえる
                     const rowBg = daycareRowTone(pi)
@@ -1714,6 +1817,15 @@ export function DaycareVitalsMealsPage({ staff = undefined, actorId = null }: Da
                     const cm = daycareCameShort(row)
                     // 申し送りの印（2026-11-10 計画D・仮置き）: 付いている・送信待ち（氏名の段の右の「⚑」）
                     const markMk = marks.markState(row.residentId, { kind: 'vital' })
+                    // 2026-12-26 4項目の表: その方の残り（null＝来所前・休み・入院中＝黒くしない・数えない）。氏名の欄は、未入力が1つでも残れば黒地に白＋
+                    // 「残り n」・全部済んだらグレー＋「済」。字の色は地に合わせる（黒地は surface・グレーは ink3・ほかは今のまま）
+                    const rem = remOf.get(row.residentId) ?? null
+                    // 2026-12-26 反証レビュー: 氏名を黒くするのはバイタルが未入力の時だけ（午前は昼食・機能訓練がまだで全員が黒になり、測り忘れを見分けられないため。
+                    // 機能訓練・食事の未入力は、その欄の黒と「残り n」で分かる）。読めていない項目がある間は「済」のグレーにしない
+                    const nameBg = rem === null ? rowBg : rem.vitals ? 'bg-ink' : rem.count > 0 || rem.unknown ? rowBg : 'bg-surface2'
+                    const nameInk = rem === null ? 'text-link' : rem.vitals ? 'text-surface' : rem.count > 0 || rem.unknown ? 'text-ink' : 'text-ink3'
+                    const nameSub = rem === null ? 'text-ink2' : rem.vitals ? 'text-surface' : rem.count > 0 || rem.unknown ? 'text-ink' : 'text-ink3'
+                    const remLine = fourNameLine(rem)
                     return slots.map((slot, si) => {
                       const st = slotState.get(slot.key)
                       // 空の枠を目立たせるのは、数える方の最初の回だけ（数えた欄と光る欄をそろえる・2026-11-09 計画B2）
@@ -1752,9 +1864,10 @@ export function DaycareVitalsMealsPage({ staff = undefined, actorId = null }: Da
                       const line2 = urgent ?? (showTime ? null : mark)
                       return (
                         <Fragment key={slot.key}>
-                          <tr className={`align-middle ${rowBg} ${below || !isLast ? '' : 'border-b border-border'}`}>
-                            {/* 氏名の列は横スクロールしても左に残す（sticky）。背景は行と同じ地（下を流れる欄を透かさない） */}
-                            <th scope="row" className={`sticky left-0 z-10 ${rowBg} px-2 py-1 text-left font-normal`}>
+                          <tr data-dc-rid={row.residentId} className={`align-middle ${rowBg} ${below || !isLast ? '' : 'border-b border-border'}`}>
+                            {/* 氏名の列は横スクロールしても左に残す（sticky）。背景は行と同じ地（下を流れる欄を透かさない）。
+                                2026-12-26: 1回目の行の氏名の欄は残りの地（黒・グレー）。再測定の行は行の地のまま */}
+                            <th scope="row" className={`sticky left-0 z-10 ${si === 0 ? nameBg : rowBg} px-2 py-1 text-left font-normal`}>
                               {/* 氏名の列の幅は dc-vital-name で決める（札が長くても列を広げず、中で折り返す＝確認の反証 重） */}
                               <div className="dc-vital-name">
                                 {si === 0 ? (
@@ -1766,11 +1879,11 @@ export function DaycareVitalsMealsPage({ staff = undefined, actorId = null }: Da
                                     <Link to={personPath(row.residentId, day, today)} className="flex min-h-tap flex-col justify-center underline-offset-2 hover:underline">
                                       {/* 2026-11-10 計画D（仮置き）: 申し送りの印が付いた方は氏名と同じ段の右に「⚑」（読み上げは別に「申し送り済み」）。
                                           氏名は1段で、入らない時は省略記号で切る（行の高さ 53px を保つ。全文はテンキーの見出し） */}
-                                      <span className="flex min-w-0 items-baseline text-base font-bold leading-tight text-link">
+                                      <span className={`flex min-w-0 items-baseline text-base font-bold leading-tight ${nameInk}`}>
                                         <span className="min-w-0 truncate">{nameOf(row.residentId)}</span>
                                         {markMk !== null ? (
                                           // 送信待ちは「⚑↻」（2026-11-10 計画D の反証 軽7）・止まった印は「⚑▲」（反証の確認 軽3）
-                                          <span aria-hidden="true" className="ml-0.5 shrink-0 font-normal text-ink">
+                                          <span aria-hidden="true" className={`ml-0.5 shrink-0 font-normal ${rem === null ? 'text-ink' : ''}`}>
                                             {markMk === 'pending' ? '⚑↻' : markMk === 'stopped' ? '⚑▲' : '⚑'}
                                           </span>
                                         ) : null}
@@ -1779,14 +1892,20 @@ export function DaycareVitalsMealsPage({ staff = undefined, actorId = null }: Da
                                           {markMk === 'live' ? '（申し送り済み）' : markMk === 'pending' ? '（申し送りは送信待ち）' : markMk === 'stopped' ? '（申し送りは止まっています）' : ''}
                                         </span>
                                       </span>
-                                      <span className="text-sm leading-tight text-ink2">
-                                        {(blankCount ?? 0) > 0 ? <DaycareRowBlankMark lead /> : null}
-                                        {basis}
-                                      </span>
+                                      {remLine !== null ? (
+                                        // 「残り n」（バイタル・機能訓練・食事のうち未入力の項目の数）か「済」。個人の基準の方は「・個別」を添える（全文は読み上げ）
+                                        <span className={`whitespace-nowrap text-sm leading-tight ${nameSub}`}>
+                                          {remLine}
+                                          {basis !== '施設の基準' ? <span aria-hidden="true">・個別</span> : null}
+                                          <span className="sr-only">（{rem !== null && rem.count > 0 ? '未入力の項目の数' : '入力済み'}・{basis}）</span>
+                                        </span>
+                                      ) : (
+                                        <span className="text-sm leading-tight text-ink2">{basis}</span>
+                                      )}
                                     </Link>
                                     {/* 「1回目（時刻）」は再測定の回がある方だけ（再測定の行の「↳ 再測定 n（時刻）」と見比べるため） */}
                                     {slots.length > 1 ? (
-                                      <span className="block text-sm leading-tight text-ink2">1回目{time !== null ? `（${time}）` : ''}</span>
+                                      <span className={`block text-sm leading-tight ${nameSub}`}>1回目{time !== null ? `（${time}）` : ''}</span>
                                     ) : null}
                                   </>
                                 ) : (
@@ -1809,16 +1928,22 @@ export function DaycareVitalsMealsPage({ staff = undefined, actorId = null }: Da
                               const um = showsUnmeasured(v, unmeasuredRowOf(data.unmeasured, row.residentId, data.day, slot.seq, f) !== null)
                               // 入れている欄は空の枠にしない（「未」を出さない＝反証 重1）
                               const blank = countedSlot && v === null && !isActive && !um
-                              // 欄の間（2026-11-09 計画B2）: 欄の幅は 80px（体温は 84px。2026-12-26 に〔完食〕の分だけ 88px から詰めた。列の幅 − 左右の余白）。ほかの欄の間は 8px（4px＋4px）、
+                              // 2026-12-26 4項目の表: 到着した方の空の欄は黒地に白の「未」（black）・入った欄（基準内の値・未測定）はグレーに沈める（done）。
+                              // 基準を外れた値の色と記号（levelTone・↑↑ など）はそのまま＝優先。来所前・休みの方は今の見た目のまま（黒くしない）
+                              const black = blank && rem !== null
+                              const done = rem !== null && !isActive && !black && lv === null && (v !== null || um)
+                              const tdBg = black ? 'bg-ink' : done ? 'bg-surface2' : ''
+                              // 欄の間（2026-11-09 計画B2）: 欄の幅は 64px（2026-12-26 4項目の表: 機能訓練・排泄・特記の列を足して iPad 横に収めるため 80px から詰めた。列の幅 − 左右の余白。
+                              // 基準を外れた値は中身に合わせて列が広がる）。ほかの欄の間は 8px（4px＋4px）、
                               // 血圧の上と下の間は 14px（6px＋8px・間に「/」）、血圧の下と P の間は 12px（8px＋4px）。
                               // 確認の反証 軽2: 12px では押している欄の外側の線（2px）が「/」に触れたので 14px にした。上の列の
                               // 右の余白 6px と下の列の左の余白 8px で、「/」が間のまん中に来る
-                              const tdCls = f === 'sys_bp' ? 'w-22 py-1 pl-0.5 pr-1.5' : f === 'dia_bp' ? 'relative w-24 py-1 pl-2 pr-2' : 'px-1 py-1'
+                              const tdCls = f === 'sys_bp' ? 'w-18 py-1 pl-0.5 pr-1.5' : f === 'dia_bp' ? 'relative w-20 py-1 pl-2 pr-2' : 'px-1 py-1'
                               return (
-                                <td key={f} className={tdCls}>
+                                <td key={f} className={`${tdCls} ${tdBg}`}>
                                   {f === 'dia_bp' ? (
                                     // 上の枠と下の枠の間の「/」（読み上げない・押すのを妨げない）。上と下の間 14px のまん中（下の列の左の端から 1px）
-                                    <span aria-hidden="true" className="pointer-events-none absolute left-px top-1/2 -translate-x-1/2 -translate-y-1/2 text-lg font-bold text-ink2">
+                                    <span aria-hidden="true" className={`pointer-events-none absolute left-px top-1/2 -translate-x-1/2 -translate-y-1/2 text-lg font-bold ${black ? 'text-surface' : done ? 'text-ink3' : 'text-ink2'}`}>
                                       /
                                     </span>
                                   ) : null}
@@ -1833,28 +1958,35 @@ export function DaycareVitalsMealsPage({ staff = undefined, actorId = null }: Da
                                     // 空の枠（数える方の最初の回で値が無い）は注意の地＋太い点線＋「未」（2026-11-09 計画B2）。入れている欄の見た目が先
                                     // （反証 重1: 入れている欄は「未」を出さず、白い地＋primary の実線＝ACTIVE_CELL_CLS）
                                     className={`flex min-h-tap w-full flex-col items-center justify-center rounded px-1 text-center ${
-                                      isActive ? ACTIVE_CELL_CLS : blank ? DAYCARE_BLANK_CELL_CLS : levelTone(lv)
+                                      isActive ? ACTIVE_CELL_CLS : black ? `border border-ink ${FOUR_BLANK_CLS}` : done ? `border border-border ${FOUR_DONE_CLS}` : levelTone(lv)
                                     } disabled:opacity-100`}
                                   >
                                     {um ? (
                                       // 〔未測定〕の印（2026-11-10）: 「未測定」の字（15px・ink2）。枠は今の細い実線・注意の地なし（levelTone(null)）
-                                      <span className="whitespace-nowrap text-sm leading-tight text-ink2">未測定</span>
+                                      <span className={`whitespace-nowrap text-sm leading-tight ${done ? '' : 'text-ink2'}`}>未測定</span>
                                     ) : v === null ? (
                                       // 空の欄だけ前回の値を出す（定時バイタルと同じ・親の回答 4）。入れた値と見分けがつくよう小さく薄く、「前回」を付ける
                                       // （2026-11-09 計画B2: 14px・text-ink3）。空の枠には「未」の字を添える（前回が無い時は「未」だけ）。
                                       // 「未」と「前回…」は横に並べる（文字を大きくしても枠が高くならない＝反証 軽2）。左右の余白（px-1）の分だけ
                                       // 中身を広げる（-mx-1）: 体温の「未 前回36.4」も 84px の枠の線の内側に1行で収め、列の幅を広げない
-                                      <span className="-mx-1 flex items-center gap-1 whitespace-nowrap">
-                                        {blank ? <DaycareBlankTag /> : null}
-                                        {pv || !blank ? (
+                                      black ? (
+                                        // 到着した方の空の欄＝黒地に白の「未」だけ（2026-12-26。前回の値はテンキーの案内の行に出る）
+                                        <span aria-hidden="true" className="text-base font-bold leading-tight">
+                                          未
+                                        </span>
+                                      ) : (
+                                        <span className="-mx-1 flex items-center gap-1 whitespace-nowrap">
                                           <span className="font-num text-xs leading-tight text-ink3" aria-hidden="true">
                                             {pv ? `前回${fmtVal(f, pv.value)}` : '—'}
                                           </span>
-                                        ) : null}
-                                      </span>
+                                        </span>
+                                      )
+                                    ) : done ? (
+                                      // 入った値（基準内）＝グレーに沈める（太字にしない・2026-12-26）
+                                      <span className="font-num text-lg">{fmtVal(f, v)}</span>
                                     ) : (
                                       <>
-                                        <span className="font-num text-xl font-bold text-ink">
+                                        <span className="whitespace-nowrap font-num text-lg font-bold text-ink">
                                           {fmtVal(f, v)}
                                           {lv !== null ? <span aria-hidden="true">{LEVEL_MARK[lv]}</span> : null}
                                         </span>
@@ -1906,16 +2038,18 @@ export function DaycareVitalsMealsPage({ staff = undefined, actorId = null }: Da
                                 ) : null}
                               </div>
                             </td>
+                            {/* 機能訓練（内容｜指導員・読むだけ。押すと機能訓練の画面へ）。再測定の行と、「休み・入院も出す」で出した方の行は空の欄 */}
+                            {si === 0 && inBulk ? four.trainingCells(row.residentId, nameOf(row.residentId), rem !== null) : <td className="px-1 py-1" />}
                             {lunchRow ? (
-                              lunch.cells(row.residentId)
+                              lunch.cells(row.residentId, rem !== null ? 'four' : 'plain')
                             ) : si === 0 && inBulk && lunchFailed ? (
-                              // 昼食を読めない時は、昼食の3列に「読み込めません」（押せない。理由と〔最新に更新〕は表の上＝反証 軽3）
-                              <td colSpan={3} className="px-2 py-1 text-sm text-ink2">
+                              // 昼食を読めない時は、昼食の2列に「読み込めません」（押せない。理由と〔最新に更新〕は表の上＝反証 軽3）
+                              <td colSpan={2} className="px-2 py-1 text-sm text-ink2">
                                 <span aria-hidden="true">— </span>
                                 読み込めません
                               </td>
                             ) : (
-                              // 再測定の行と、昼食の欄を出さない方（「全員」で出した休み・入院中の方）の行は空の欄（列の数をそろえる）
+                              // 再測定の行と、昼食の欄を出さない方（「休み・入院も出す」で出した方）の行は空の欄（列の数をそろえる）
                               <>
                                 <td className="px-1 py-1">
                                   {si === 0 ? (
@@ -1928,9 +2062,11 @@ export function DaycareVitalsMealsPage({ staff = undefined, actorId = null }: Da
                                   ) : null}
                                 </td>
                                 <td className="px-1 py-1" />
-                                <td className="px-1 py-1" />
                               </>
                             )}
+                            {/* 排泄（今日の回数｜〔開く ›〕・排泄ケアアプリを読むだけ）と特記（〔＋特記〕か今日の特記の文）。1回目の行だけ */}
+                            {si === 0 ? four.excretionCells(row.residentId, nameOf(row.residentId)) : <td className="px-1 py-1" />}
+                            {si === 0 ? four.noteCell(row.residentId, nameOf(row.residentId)) : <td className="px-1 py-1" />}
                           </tr>
                           {below ? (
                             <tr className={`${rowBg} ${isLast ? 'border-b border-border' : ''}`}>
@@ -1938,7 +2074,7 @@ export function DaycareVitalsMealsPage({ staff = undefined, actorId = null }: Da
                                   表は自動の幅（min-w-max）なので、長い文の1行ぶんの幅が氏名の列に配られて表が広がり、
                                   欄が sticky の氏名の列の下に隠れて押せなくなる。幅0＋最小100% の箱で表の幅の計算から外し、
                                   文は表の枠の幅で折り返して、横スクロールしても左に残す（sticky） */}
-                              <td colSpan={DAYCARE_VITAL_FIELDS.length + 5} className="p-0">
+                              <td colSpan={DAYCARE_VITAL_FIELDS.length + 7} className="p-0">
                                 <div className="w-0 min-w-full">
                                   <div className="sticky left-0 space-y-1 px-2 pb-2" style={{ maxWidth: tableBoxWidth > 0 ? tableBoxWidth : undefined }}>
                                     {detail ? (
@@ -1967,7 +2103,7 @@ export function DaycareVitalsMealsPage({ staff = undefined, actorId = null }: Da
             </div>
             {/* 連絡帳の記載（2026-11-18 親の決定・仮置き）: 表のすぐ下に、表と同じ方ごとの今の文と〔書く〕／〔直す〕（表の幅・列は変えない）。
                 押せない時の理由の帯もこの中に出す */}
-            <DaycareContactSectionList fields={CONTACT_FIELDS_HERE} residentIds={shownRows.map((r) => r.residentId)} nameOf={nameOf} contacts={contacts} onOpen={setContactFor} />
+            <DaycareContactSectionList fields={CONTACT_FIELDS_HERE} residentIds={tableRows.map((r) => r.residentId)} nameOf={nameOf} contacts={contacts} onOpen={setContactFor} />
           </>
         )}
       </div>
@@ -1981,6 +2117,7 @@ export function DaycareVitalsMealsPage({ staff = undefined, actorId = null }: Da
         {lunch.toast}
       </div>
       {marks.dialogs}
+      {four.dialogs}
       <DaycareContactSectionDialog
         residentId={contactFor}
         name={contactFor === null ? '' : nameOf(contactFor)}

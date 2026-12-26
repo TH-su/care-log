@@ -138,11 +138,16 @@ describe('静的検査: 統合した画面（計画B3）', () => {
   const head = screen.slice(screen.indexOf('<thead>'), screen.indexOf('</thead>'))
   const body = screen.slice(screen.indexOf('<tbody>'), screen.indexOf('</tbody>'))
   it('列は 氏名｜血圧（上 / 下）｜P｜SpO2｜KT｜状態（再測定）‖ 主食｜副食｜水分（cc）。境目は見出しの帯の色（バイタル＝ティール・食事＝イエロー）', () => {
-    const order = ['>氏名<', '血圧', 'DC_BULK_VITAL_ORDER.filter', '状態<span className="sr-only">・再測定</span>', '主食', '副食', '水分 計（cc）'].map((w) => head.indexOf(w))
+    // 2026-12-26 4項目の表（本人の指示「4項目を同じ画面に・未入力だけ目立つ・入力済みはグレー・水分は別」・固定し直し・仕様の変更）: 列は 氏名｜血圧（上 / 下）｜P｜SpO2｜KT｜状態（再測定）‖ 機能訓練 ‖ 主食｜副食 ‖ 排泄｜特記。
+    // 水分の列は外した（水分は別の画面＝上の「水分は別の画面 ›」）。境目は見出しの帯の色（バイタル＝ティール・機能訓練＝ローズ・食事＝イエロー）のまま
+    const order = ['>氏名<', '血圧', 'DC_BULK_VITAL_ORDER.filter', '状態<span className="sr-only">・再測定</span>', '機能訓練<span className="sr-only">（内容と指導員）</span>', '主食', '副食', '排泄<span className="sr-only">（排泄ケアアプリの今日の回数）</span>', '特記'].map((w) => head.indexOf(w))
     assert.ok(order.every((i, k) => i > 0 && (k === 0 || i > order[k - 1])), `列の並び ${order}`)
     // バイタルの4つの見出し（血圧は2列）は vitals の帯・食事の3つは meals の帯。氏名と状態は今の灰（帯の切れ目が境目）
     assert.equal((head.match(/\$\{DAYCARE_CATEGORY_CLS\.vitals\.band\}/g) ?? []).length, 2, '血圧＋P・SpO2・KT の map')
-    assert.equal((head.match(/\$\{DAYCARE_CATEGORY_CLS\.meals\.band\}/g) ?? []).length, 3, '主食・副食・水分')
+    assert.equal((head.match(/\$\{DAYCARE_CATEGORY_CLS\.meals\.band\}/g) ?? []).length, 2, '主食・副食')
+    assert.equal((head.match(/\$\{DAYCARE_CATEGORY_CLS\.training\.band\}/g) ?? []).length, 1, '機能訓練')
+    assert.doesNotMatch(head, /水分/)
+    assert.match(screen, /<Link to=\{DAYCARE_TODAY_PATH\} className="inline-flex min-h-tap items-center [^"]*">\s*水分は別の画面<span aria-hidden="true"> ›<\/span>\s*<\/Link>/)
     assert.match(head, /<th scope="col" className="sticky top-0 z-20 bg-surface2 px-1 py-2 text-sm font-bold text-ink2">\s*状態/)
     // 帯の上の文字は text-ink（灰の文字を色の付いた面に載せない）
     for (const m of head.matchAll(/className=\{`sticky top-0 z-20 [^`]*DAYCARE_CATEGORY_CLS[^`]*`\}/g)) assert.match(m[0], /\btext-ink`/, m[0])
@@ -151,20 +156,26 @@ describe('静的検査: 統合した画面（計画B3）', () => {
     // 行の列も同じ並び（氏名 → バイタル → 状態 → 昼食の3列）
     const iVit = body.indexOf('{DC_BULK_VITAL_ORDER.map((f) => {')
     const iState = body.indexOf('onClick={() => addRecheck(row, slot)}')
-    const iLunch = body.indexOf('lunch.cells(row.residentId)')
-    assert.ok(body.indexOf('<th scope="row"') < iVit && iVit < iState && iState < iLunch)
+    // 2026-12-26 4項目の表（本人の指示・固定し直し）: 状態の後ろは 機能訓練 → 昼食の2列 → 排泄 → 特記（機能訓練・排泄・特記はフック useDaycareFourColumns の欄）
+    const iTrain = body.indexOf('four.trainingCells(row.residentId, nameOf(row.residentId), rem !== null)')
+    const iLunch = body.indexOf("lunch.cells(row.residentId, rem !== null ? 'four' : 'plain')")
+    const iEx = body.indexOf('four.excretionCells(row.residentId, nameOf(row.residentId))')
+    const iNote = body.indexOf('four.noteCell(row.residentId, nameOf(row.residentId))')
+    assert.ok(body.indexOf('<th scope="row"') < iVit && iVit < iState && iState < iTrain && iTrain < iLunch && iLunch < iEx && iEx < iNote)
     // 昼食の3列は、フックの cells（主食・副食の選択肢と水分の欄＝それまでの食事一括の欄のまま）
-    const cells = lunch.slice(lunch.indexOf('const cells = (rid: number)'), lunch.indexOf('const notes = (rid: number)'))
+    // 2026-12-26 4項目の表（本人の指示・固定し直し）: 昼食は2列（主食・副食の選択肢と〔完食〕）。水分の欄（form）は外した
+    const cells = lunch.slice(lunch.indexOf("const cells = (rid: number, tone: 'four' | 'plain' = 'plain')"), lunch.indexOf('const notes = (rid: number)'))
     assert.match(cells, /\{\(\['main_amount', 'side_amount'\] as const\)\.map\(\(f\) => \{/)
-    assert.ok(cells.indexOf('<select') > 0 && cells.indexOf('<select') < cells.indexOf('<form'))
+    assert.ok(cells.indexOf('<select') > 0 && cells.indexOf('<form') < 0)
     // 再測定の行と、昼食の欄を出さない方（「全員」で出した休み・入院中の方）は空の欄で列の数をそろえる
     // 2026-11-09 計画B3 の反証の直し（固定し直し・意図は同じ）（軽3）: 昼食を読めない時は、昼食の3列に「読み込めません」（押せない）
-    assert.match(body, /\{lunchRow \? \(\s*lunch\.cells\(row\.residentId\)\s*\) : si === 0 && inBulk && lunchFailed \? \(\s*<td colSpan=\{3\} className="px-2 py-1 text-sm text-ink2">\s*<span aria-hidden="true">— <\/span>\s*読み込めません\s*<\/td>\s*\) : \(/)
+    assert.match(body, /\{lunchRow \? \(\s*lunch\.cells\(row\.residentId, rem !== null \? 'four' : 'plain'\)\s*\) : si === 0 && inBulk && lunchFailed \? \(\s*(\/\/[^\n]*\n\s*)?<td colSpan=\{2\} className="px-2 py-1 text-sm text-ink2">\s*<span aria-hidden="true">— <\/span>\s*読み込めません\s*<\/td>\s*\) : \(/)
     assert.match(body, /const lunchRow = si === 0 && lunchHere/)
     assert.match(body, /const inBulk = blankCount !== undefined\s*const lunchHere = inBulk && lunchReady/)
     assert.match(body, /<span className="sr-only">昼食は対象外（休み・入院中）<\/span>/)
     // 行の下の知らせ（バイタル・昼食・水分）は10列にまたがる1行
-    assert.match(body, /<td colSpan=\{DAYCARE_VITAL_FIELDS\.length \+ 5\} className="p-0">/)
+    // 2026-12-26 4項目の表（本人の指示・固定し直し）: 列は12（氏名＋5欄＋状態＋機能訓練＋主食＋副食＋排泄＋特記）
+    assert.match(body, /<td colSpan=\{DAYCARE_VITAL_FIELDS\.length \+ 7\} className="p-0">/)
   })
   it('欄送り: KT の次はテンキーを閉じ（持っている血圧の上は送る）、同じ方の主食の選択肢へフォーカスを移す。主食の欄の目印は主食だけ', () => {
     const adv = screen.slice(screen.indexOf('const advance = (cur: Active) => {'), screen.indexOf('const commit = '))
@@ -185,27 +196,32 @@ describe('静的検査: 統合した画面（計画B3）', () => {
     assert.match(app, /<div className="min-h-screen bg-bg text-ink lg:pl-24">/)
     assert.match(app, /<main className="px-4 pb-24 pt-4 lg:pb-8">/)
     const box = 1180 - 96 - 32
-    // 列の幅（Tailwind の 4px 刻み）: 氏名（dc-vital-name 7rem＋左右 8px）・血圧の上 w-22・下 w-24・P/SpO2 w-22・KT w-23・
-    // 状態（〔＋再測定〕16px×4＋左右 4px＋枠 4px・「✓ 保存済み」15px×5＋間 4px のうち広い方＋欄の左右 8px＝88px。折り返さない）
+    // 2026-12-26 4項目の表（本人の指示「4項目を同じ画面に・未入力だけ目立つ・入力済みはグレー・水分は別」・固定し直し・意図は同じ）: 2026-12-26 にヘッドレス Chrome で自然な表の幅 1045px・枠 1052px を実測（架空の16名）。
+    // 列の幅（Tailwind の 4px 刻み）: 氏名（dc-vital-name 7rem＋左右 8px）・血圧の上 w-18・下 w-20・P/SpO2/KT w-18・
+    // 状態（〔＋再測定〕16px×4＋左右 4px＋枠 4px・「✓ 保存済み」15px×5＋間 4px のうち広い方＋欄の左右 8px。折り返さない）
     assert.match(read('../src/index.css'), /\.dc-vital-name \{\s*width: min\(7rem, 35vw\);/)
-    assert.match(body, /const tdCls = f === 'sys_bp' \? 'w-22 [^']*' : f === 'dia_bp' \? 'relative w-24 [^']*' : 'px-1 py-1'/)
+    assert.match(body, /const tdCls = f === 'sys_bp' \? 'w-18 [^']*' : f === 'dia_bp' \? 'relative w-20 [^']*' : 'px-1 py-1'/)
+    assert.match(read('../tailwind.config.js'), /\b18: '4\.5rem'/)
     assert.match(body, /className="min-h-tap w-full whitespace-nowrap rounded border-2 border-warn bg-warn-bg px-1 text-base font-bold text-ink disabled:opacity-60"/)
     assert.match(body, /<span role="status" className=\{`whitespace-nowrap text-sm font-bold leading-tight /)
     const state = Math.max(16 * 4 + 8 + 4, 15 * 5 + 4) + 8
-    const fixed = 112 + 16 + 88 + 96 + 88 * 2 + 92 + state
-    // 昼食の3列（2026-11-09 計画B3 の手直し（固定し直し・意図は同じ））: 選択肢は空の時「未」・いちばん広い「拒食」（2文字・18px）＋左右 4px＋端末の矢印（約 24px）＋欄の左右 4px。
-    // 水分は合計（64px 以上・15px の「計 1,200」）＋6px＋56px の欄＋8px＋〔＋〕44px＋左右 4px（合計と欄は横に並べる＝行の高さ 53px）
+    const fixed = 112 + 16 + 72 + 80 + 72 * 3 + state
+    // 昼食の2列: 選択肢は空の時「未」・いちばん広い「拒食」（2文字・18px）＋左右 4px＋端末の矢印（約 24px）＋欄の左右 4px。副食の右に〔完食〕（44px）と間 8px
     const options = read('../src/lib/daycarePerson.ts')
     assert.match(options, /\{ value: '', label: '未' \}/)
     assert.match(lunch, /const selectCls = 'min-h-tap min-w-tap rounded border border-border-strong bg-surface px-1 text-lg/)
     const longest = Math.max(...['未', '10', '拒食'].map((t) => t.length * 18))
     const select = longest + 8 + 24 + 8
-    assert.match(lunch, /className="block min-h-tap w-14 rounded border/)
-    assert.match(lunch, /<div className="flex items-center gap-x-1\.5">\s*<p className="min-w-12 whitespace-nowrap text-right text-sm text-ink">\s*<span className="sr-only">計 <\/span>/)
-    const fluid = Math.max(48, 5 * 9) + 6 + 56 + 8 + 44 + 8
-    // 2026-12-26 本人の指示: 副食の欄の右に〔完食〕（44px）と間 8px
     const full = 8 + 44
-    const total = fixed + select * 2 + full + fluid
+    // 機能訓練（内容と指導員を2段・幅は 96px で切る max-w-24＋リンクの左右 4px＋欄の左右 4px）・排泄（「尿2 便1」15px の約 53px か押せる幅 44px＋欄の左右 4px）・
+    // 特記（決まった文の4字 15px×4＋欄の左右 4px。長い文は先頭の4字＋「…」＝SPECIAL_NOTE_SHOWN）
+    const four = code('../src/pages/DaycareFourColumns.tsx')
+    assert.equal((four.match(/<span className="block max-w-24 truncate text-sm leading-tight">/g) ?? []).length, 2, '内容と指導員')
+    assert.match(code('../src/lib/daycareFour.ts'), /export const SPECIAL_NOTE_SHOWN = 4\b/)
+    const training = 96 + 8 + 8
+    const excretion = Math.max(44, 53) + 8
+    const special = 15 * 5 + 8
+    const total = fixed + training + select * 2 + full + excretion + special
     assert.ok(total <= box, `表の幅 ${total}px が枠 ${box}px に入る`)
     // 入らない時（文字を大きくした時・iPad 縦）は今までどおり枠の中で横に送り、手がかりを出す
     assert.match(screen, /表は横にスクロールできます（氏名の列は左に残ります）/)
@@ -227,10 +243,10 @@ describe('静的検査: 統合した画面（計画B3）', () => {
     // 2026-12-23 段1b（固定し直し・意図は同じ）: デイ利用表の当日の変更（changes）も画面から渡す
     assert.match(screen, /const lunch = useDaycareLunchColumns\(\{ day, today, actorId, residents, gate, reloadKey, materials: data, changes: dayChanges, queueTick \}\)/)
     assert.match(lunch, /export function useDaycareLunchColumns\(\{\s*day,\s*today,\s*actorId,\s*residents,\s*gate,\s*reloadKey,\s*materials,\s*changes,\s*queueTick,\s*\}: DaycareLunchColumnsInput\): DaycareLunchColumns \{/)
-    // 保存・送信待ち・水分の二重登録の防止（#56 の createFluidInputs）・〔元に戻す〕はそのまま
-    assert.match(lunch, /const \[fluidInputs\] = useState\(\(\) => createFluidInputs\('cc'\)\)/)
+    // 2026-12-26 4項目の表（本人の指示「4項目を同じ画面に・未入力だけ目立つ・入力済みはグレー・水分は別」・固定し直し・仕様の変更）: 水分の欄・足す処理・〔元に戻す〕はこの表から外した（水分は1人の画面で入れる）。
+    // 昼食の保存・送信待ちはそのまま。フックは水分を書かない（insertFluid・softDeleteFluid・createFluidInputs を持たない）
     assert.match(lunch, /await saveMealEdits\(t, send as CellEditInput<MealCellField>, \{/)
-    assert.match(lunch, /const r = await softDeleteFluid\(f\.id, f\.rev, \{ editedBy: actorId \}\)/)
+    assert.doesNotMatch(lunch, /insertFluid|softDeleteFluid|createFluidInputs|fluidAmountError/)
     // 〔元に戻す〕の知らせは画面の最後に置く
     assert.match(screen, /\{lunch\.toast\}/)
     // 昼食の知らせは1回目の行の下（バイタルの知らせと同じ行）
@@ -245,7 +261,10 @@ describe('静的検査: 行の高さ（計画B3 の手直し・ふつうの行�
     const name = body.slice(body.indexOf('{si === 0 ? ('), body.indexOf('↳ '))
     // 2026-11-10 計画D（固定し直し・意図は同じ）: 氏名は1段（入らない時は省略記号で切る・全文はテンキーの見出し）・同じ段の右に申し送りの印「⚑」。2段目は基準の札のまま
     // 2026-11-10 計画D の反証の確認（固定し直し・意図は同じ）: 止まった印の読み上げ「申し送りは止まっています」（⚑▲）を足した
-    assert.match(name, /<Link to=\{personPath\(row\.residentId, day, today\)\} className="flex min-h-tap flex-col justify-center underline-offset-2 hover:underline">\s*(\{\}\s*)?<span className="flex min-w-0 items-baseline text-base font-bold leading-tight text-link">\s*<span className="min-w-0 truncate">\{nameOf\(row\.residentId\)\}<\/span>\s*\{markMk !== null \? \([\s\S]*?\) : null\}\s*<span className="sr-only">\s*さんの1日の記録を開く\s*\{markMk === 'live' \? '（申し送り済み）' : markMk === 'pending' \? '（申し送りは送信待ち）' : markMk === 'stopped' \? '（申し送りは止まっています）' : ''\}\s*<\/span>\s*<\/span>\s*<span className="text-sm leading-tight text-ink2">\s*\{\(blankCount \?\? 0\) > 0 \? <DaycareRowBlankMark lead \/> : null\}\s*\{basis\}\s*<\/span>\s*<\/Link>/)
+    assert.match(name, /<Link to=\{personPath\(row\.residentId, day, today\)\} className="flex min-h-tap flex-col justify-center underline-offset-2 hover:underline">\s*(\{\}\s*)?<span className=\{`flex min-w-0 items-baseline text-base font-bold leading-tight \$\{nameInk\}`\}>\s*<span className="min-w-0 truncate">\{nameOf\(row\.residentId\)\}<\/span>\s*\{markMk !== null \? \([\s\S]*?\) : null\}\s*<span className="sr-only">\s*さんの1日の記録を開く\s*\{markMk === 'live' \? '（申し送り済み）' : markMk === 'pending' \? '（申し送りは送信待ち）' : markMk === 'stopped' \? '（申し送りは止まっています）' : ''\}\s*<\/span>\s*<\/span>\s*\{remLine !== null \? \([\s\S]{0,700}?\) : \(\s*<span className="text-sm leading-tight text-ink2">\{basis\}<\/span>\s*\)\}\s*<\/Link>/)
+    // 2026-12-26 4項目の表（本人の指示「4項目を同じ画面に・未入力だけ目立つ・入力済みはグレー・水分は別」・固定し直し・仕様の変更）: 2段目は、到着した方は「残り n」／「済」（1段・折り返さない＝行の高さ 53px のまま）、来所前・休みの方は基準の札。
+    // 氏名の字は欄の地（黒・グレー・行の地）に合わせる
+    assert.match(name, /<span className=\{`whitespace-nowrap text-sm leading-tight \$\{nameSub\}`\}>\s*\{remLine\}/)
     assert.match(name, /\{slots\.length > 1 \? \(/)
     assert.doesNotMatch(name, /time !== null \? \(|nameNotes|cm\.word|mark\.text/)
     // 昼食の保存の印は状態の列（mergeSaveMarks）・取り込みの印と外出／入院の記録は行の下の知らせ（フックの notes）
@@ -258,11 +277,16 @@ describe('静的検査: 行の高さ（計画B3 の手直し・ふつうの行�
     // 2026-11-09 計画B3 の確認の反証の直し（固定し直し・意図は同じ）（中1）
     assert.match(body, /\) : si === 0 && inBulk \? \(\s*<span className=\{`whitespace-nowrap text-sm leading-tight \$\{cm\.textCls\}`\}>/)
     assert.match(body, /const cm = daycareCameShort\(row\)/)
-    const cells = lunch.slice(lunch.indexOf('const cells = (rid: number)'), lunch.indexOf('const notes = (rid: number)'))
+    // 2026-12-26 4項目の表（本人の指示「4項目を同じ画面に・未入力だけ目立つ・入力済みはグレー・水分は別」・固定し直し・意図は同じ）: 水分の欄は外した。主食・副食の選択肢と〔完食〕は横に並べる（縦に積まない）
+    const cells = lunch.slice(lunch.indexOf("const cells = (rid: number, tone: 'four' | 'plain' = 'plain')"), lunch.indexOf('const notes = (rid: number)'))
+    assert.ok(cells.length > 200)
     assert.doesNotMatch(cells, /flex-col/)
-    assert.match(cells, /<div className="flex items-center gap-x-1\.5">/)
+    assert.match(cells, /<div className="flex items-center gap-gap">/)
     // 欄の高さは 44px・行の上下は 4px ずつ（py-1）のまま
     for (const m of (body + cells).matchAll(/<td [^>]*className="([^"]+)"/g)) assert.match(m[1], /\bpy-1\b|\bp-0\b/, m[1])
+    // 地の色を足した欄（バイタルの欄＝tdCls の3通り・昼食の欄・機能訓練／排泄／特記の欄）も上下 4px
+    assert.match(body, /<td key=\{f\} className=\{`\$\{tdCls\} \$\{tdBg\}`\}>/)
+    for (const m of (cells + code('../src/pages/DaycareFourColumns.tsx')).matchAll(/<td [^>]*className=\{`([^`]+)`\}/g)) assert.match(m[1], /\bpy-1\b/, m[1])
   })
   it('来た・まだの短い形（daycareCameShort）: 記号と色は daycareCameMark と同じ・時刻は出さない・到着の記録が無い方は「在席」と出さない', () => {
     if (P === null) return
@@ -315,8 +339,10 @@ describe('静的検査: 行の地（1人ずつ交互・計画B3）', () => {
     for (const [k, p] of Object.entries(pages)) {
       const body = p.slice(p.indexOf('<tbody>'), p.indexOf('</tbody>'))
       assert.match(body, /const rowBg = daycareRowTone\(pi\)/, k)
-      assert.match(body, /<tr className=\{`align-middle \$\{rowBg\} /, k)
-      assert.match(body, /<th scope="row" className=\{`sticky left-0 z-10 \$\{rowBg\} px-2 py-1 text-left font-normal`\}>/, k)
+      // 2026-12-26 4項目の表（本人の指示「4項目を同じ画面に・未入力だけ目立つ・入力済みはグレー・水分は別」・固定し直し・意図は同じ）: バイタル・食事の画面は、行に方の番号（絞り込みの間さわっている行を残す）を持ち、1回目の行の氏名の欄は残りの地
+      // （未入力あり＝黒・全部済み＝グレー・来所前と休みの方＝行の地）。どれも不透明な地（下を流れる欄を透かさない）
+      assert.match(body, k === 'vitalsMeals' ? /<tr data-dc-rid=\{row\.residentId\} className=\{`align-middle \$\{rowBg\} / : /<tr className=\{`align-middle \$\{rowBg\} /, k)
+      assert.match(body, k === 'vitalsMeals' ? /<th scope="row" className=\{`sticky left-0 z-10 \$\{si === 0 \? nameBg : rowBg\} px-2 py-1 text-left font-normal`\}>/ : /<th scope="row" className=\{`sticky left-0 z-10 \$\{rowBg\} px-2 py-1 text-left font-normal`\}>/, k)
       assert.match(body, /<tr className=\{`\$\{rowBg\} /, `${k}: 知らせの行`)
       assert.doesNotMatch(body, /className="sticky left-0 z-10 bg-bg/, `${k}: 氏名の列の地を固定の bg-bg にしない`)
     }
@@ -462,7 +488,7 @@ describe('反証の直し（計画B3）', () => {
       for (const k of ['0', '1', '5', '9', '０', '９']) assert.equal(DP.lunchSelectKeyBlocked(k), true, k)
       for (const k of ['ArrowDown', 'ArrowUp', 'Enter', ' ', 'Tab', 'Escape', 'Backspace', 'a', '.', '10', '']) assert.equal(DP.lunchSelectKeyBlocked(k), false, k)
     }
-    const cells = lunch.slice(lunch.indexOf('const cells = (rid: number)'), lunch.indexOf('const notes = (rid: number)'))
+    const cells = lunch.slice(lunch.indexOf("const cells = (rid: number, tone: 'four' | 'plain' = 'plain')"), lunch.indexOf('const notes = (rid: number)'))
     assert.match(cells, /<select[\s\S]*?onKeyDown=\{\(e\) => \{\s*if \(lunchSelectKeyBlocked\(e\.key\)\) e\.preventDefault\(\)\s*\}\}[\s\S]*?onChange=/)
     // 主食・副食の両方（同じ map の中の1つの select）
     assert.equal((cells.match(/<select/g) ?? []).length, 1)

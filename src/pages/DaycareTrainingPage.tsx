@@ -149,9 +149,24 @@ const MSG_DISCARD_BODY = 'このまま閉じると、入れた内容は記録に
 // ぶつかった相手が取り消しだった・読み直せなかった時（偽って「読み直しました」と出さない＝2026-11-28 反証）
 const MSG_GONE = 'この記録は、他の端末で取り消されたか、今は読み直せませんでした。閉じて一覧を確かめてください。'
 
+/**
+ * 1人分だけを小さな窓に出す形（2026-12-26 本人の指示「機能訓練もこの表の中で入力できるようにして」＝4項目の表から使う）。
+ * 見出し・日付の切り替え・対象者の表・職員の配置・期限の区画は出さず、その方の〔完了〕〔一部〕〔中止〕〔記録を開く〕と
+ * 今の小窓（編集・取り消しの確かめ）だけを1つの窓に出す。保存の処理・守りはこの画面のものをそのまま使う（写しを持たない）。
+ * 保存できたら窓を閉じる（知らせは show へ）。閉じた後に取り消した時は onSaved で呼び出し元に読み直してもらう
+ */
+export interface DaycareTrainingEmbed {
+  residentId: number
+  day: string
+  onClose: () => void
+  onSaved?: () => void
+  show?: (text: string, undo?: () => void) => void
+}
+
 export interface DaycareTrainingPageProps {
   staff?: Staff[] | null
   actorId?: number | null
+  embed?: DaycareTrainingEmbed
 }
 
 const nowMinutes = () => {
@@ -162,11 +177,12 @@ const nowMinutes = () => {
 /** この画面から書く連絡帳の欄（2026-11-18 本人指示。回ごとの備考 daycare_training_sessions.note とは別の欄） */
 const CONTACT_FIELDS_HERE: readonly ContactSectionField[] = ['training_note']
 
-export function DaycareTrainingPage({ staff = undefined, actorId = null }: DaycareTrainingPageProps = {}) {
+export function DaycareTrainingPage({ staff = undefined, actorId = null, embed = undefined }: DaycareTrainingPageProps = {}) {
   const [search] = useSearchParams()
   const navigate = useNavigate()
   const [today, setToday] = useState(todayIso())
-  const day = readPersonDay(search.get('day'), today)
+  // 小さな窓の形（embed）の時は、開いた時の日を使う（画面の住所の日は読まない）
+  const day = embed !== undefined ? embed.day : readPersonDay(search.get('day'), today)
   const [data, setData] = useState<TrainingData | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [loading, setLoading] = useState(true)
@@ -197,7 +213,9 @@ export function DaycareTrainingPage({ staff = undefined, actorId = null }: Dayca
    * undefined＝読み込み中。ids が null なら絞らない（読めない・照合できない予定がある＝多めに出す）
    */
   const [week, setWeek] = useState<WeekScope | undefined>(undefined)
-  const { toast, show } = useToast()
+  const { toast, show: showHere } = useToast()
+  // 小さな窓の形の時は、窓を閉じた後も知らせが残るように呼び出し元の知らせへ出す
+  const show = embed?.show ?? showHere
   const genRef = useRef(0)
   const dayRef = useRef(day)
   dayRef.current = day
@@ -569,15 +587,21 @@ export function DaycareTrainingPage({ staff = undefined, actorId = null }: Dayca
 
   /** 〔元に戻す〕（取り消し）。結果を必ず知らせる（取り消せなかった・送信待ち・止まった時も黙らない＝反証 軽2） */
   const undoSession = async (row: DaycareTrainingSession) => {
+    // 小さな窓の形では窓がもう閉じているので、結果は呼び出し元の知らせにも出す
+    const tell = (msg: Msg) => {
+      setRowMsg({ rid: row.resident_id, day: row.day, msg })
+      embed?.show?.(msg.text)
+    }
     try {
       const r = await softDeleteTrainingSession(row, { editedBy: actorId })
-      if (r === 'queued') setRowMsg({ rid: row.resident_id, day: row.day, msg: queuedMsg() })
-      else if (r === 'conflict') setRowMsg({ rid: row.resident_id, day: row.day, msg: { tone: 'warn', text: `取り消せませんでした。${MSG_CONFLICT}` } })
-      else setRowMsg({ rid: row.resident_id, day: row.day, msg: { tone: 'info', text: '記録を取り消しました。' } })
+      if (r === 'queued') tell(queuedMsg())
+      else if (r === 'conflict') tell({ tone: 'warn', text: `取り消せませんでした。${MSG_CONFLICT}` })
+      else tell({ tone: 'info', text: '記録を取り消しました。' })
     } catch (e) {
-      setRowMsg({ rid: row.resident_id, day: row.day, msg: { tone: 'danger', text: `取り消せませんでした。${errText(e, row.day)}` } })
+      tell({ tone: 'danger', text: `取り消せませんでした。${errText(e, row.day)}` })
     } finally {
       scheduleReload()
+      embed?.onSaved?.()
     }
   }
 
@@ -589,6 +613,8 @@ export function DaycareTrainingPage({ staff = undefined, actorId = null }: Dayca
       const r = await insertTrainingSession({ resident_id: rid, day: d, recorded_by: actorId, ...trainingPayload(input) })
       if (r.kind === 'queued') {
         setRowMsg({ rid, day: d, msg: queuedMsg() })
+        embed?.show?.(queuedMsg().text)
+        embed?.onClose()
       } else if (r.kind === 'taken') {
         setRowMsg({ rid, day: d, msg: { tone: 'warn', text: MSG_TAKEN } })
         if (r.row !== null) openRow(r.row, MSG_TAKEN)
@@ -601,6 +627,8 @@ export function DaycareTrainingPage({ staff = undefined, actorId = null }: Dayca
         show(`${nameOf(rid)}さんの機能訓練を「${TRAINING_RESULT_LABEL[row.result]}」で記録しました${detail}`, () => {
           void undoSession(row)
         })
+        // 1人分だけの窓の形: 保存できたら窓を閉じる（〔完了〕の1回押しも、小窓の〔記録する〕も）
+        embed?.onClose()
       }
       return true
     } catch (e) {
@@ -654,6 +682,10 @@ export function DaycareTrainingPage({ staff = undefined, actorId = null }: Dayca
       setEditor(null)
       if (r === 'queued') setRowMsg({ rid: ed.rid, day: ed.day, msg: queuedMsg() })
       else setRowMsg({ rid: ed.rid, day: ed.day, msg: { tone: 'info', text: '直しました。' } })
+      if (embed !== undefined) {
+        embed.show?.(r === 'queued' ? queuedMsg().text : '直しました。')
+        embed.onClose()
+      }
     } catch (e) {
       const text = errText(e, ed.day)
       setEditor((cur) => (cur === null ? cur : { ...cur, note: text }))
@@ -826,6 +858,22 @@ export function DaycareTrainingPage({ staff = undefined, actorId = null }: Dayca
     </div>
   )
 
+  if (embed !== undefined && ((loading && data === null) || data === null || data.day !== day)) {
+    // 1人分だけの窓の形: 読んでいる間・読めない時も窓の中に出す（閉じられる）
+    const failed = error !== null
+    return (
+      <ModalShell open label="機能訓練" onClose={embed.onClose}>
+        <div className="space-y-3 p-4">
+          {failed ? <ErrorBlock message={error} onRetry={() => setReloadKey((n) => n + 1)} /> : <LoadingBlock label="その日の機能訓練を読み込んでいます…" />}
+        </div>
+        <div className="flex justify-end border-t border-border p-4">
+          <button type="button" onClick={embed.onClose} className={btn}>
+            閉じる
+          </button>
+        </div>
+      </ModalShell>
+    )
+  }
   if ((loading && data === null) || (data !== null && data.day !== day && error === null)) {
     return (
       <div className="mx-auto w-full max-w-6xl space-y-2">
@@ -854,6 +902,311 @@ export function DaycareTrainingPage({ staff = undefined, actorId = null }: Dayca
         {text}
       </span>
     )
+
+  // 小窓の中身（この画面の小窓と、1人分だけの窓の形（embed）の両方で同じものを出す）
+  const editorPane = ed !== null && ed.askClose === true ? (
+          <>
+            <div className="space-y-2 p-4">
+              <h2 className="text-lg font-bold text-ink">{MSG_DISCARD_TITLE}</h2>
+              <p className="text-base text-ink">{MSG_DISCARD_BODY}</p>
+            </div>
+            <div className="flex flex-wrap justify-end gap-gap border-t border-border p-4">
+              <button type="button" ref={backRef} onClick={() => setEditor((cur) => (cur === null ? cur : { ...cur, askClose: undefined }))} className={btn}>
+                戻って書く
+              </button>
+              <button type="button" onClick={() => setEditor(null)} className={btn}>
+                保存せずに閉じる
+              </button>
+            </div>
+          </>
+        ) : ed !== null ? (
+          <>
+          <div className="min-h-0 flex-1 space-y-3 overflow-y-auto p-4">
+            <h2 className="text-lg font-bold text-ink">
+              {nameOf(ed.rid)}さんの機能訓練（{fmtDayLabel(ed.day)}）
+            </h2>
+            {ed.note !== undefined ? msgBox({ tone: 'warn', text: ed.note }) : null}
+            <fieldset disabled={!canWrite || busy} className="min-w-0 space-y-3">
+              <div role="group" aria-label="結果" className="flex flex-wrap gap-gap">
+                {TRAINING_RESULTS.map((r) => (
+                  <button
+                    key={r}
+                    type="button"
+                    aria-pressed={ed.input.result === r}
+                    onClick={() => setInput({ result: r, ...(r === 'cancelled' ? {} : { cancel_reason: null, cancel_note: '' }) })}
+                    className={chipCls(ed.input.result === r)}
+                  >
+                    {ed.input.result === r ? <span aria-hidden="true">✓ </span> : null}
+                    {TRAINING_RESULT_LABEL[r]}
+                  </button>
+                ))}
+              </div>
+              <div className="flex flex-wrap items-end gap-gap">
+                <label className="text-sm text-ink2">
+                  {ed.input.result === 'cancelled' ? '実施しようとした時刻' : '開始時刻'}
+                  <input
+                    type="time"
+                    value={ed.input.started_at}
+                    onChange={(e) => setInput({ started_at: e.target.value })}
+                    aria-invalid={ed.showErr === true && edErr.started_at !== undefined}
+                    aria-describedby={ed.showErr === true && edErr.started_at !== undefined ? 'tr-start-err' : undefined}
+                    className="mt-1 block min-h-tap rounded border border-border-strong bg-surface px-2 text-lg text-ink"
+                  />
+                  {errLine('tr-start-err', edErr.started_at)}
+                </label>
+                {ed.input.result !== 'cancelled' ? (
+                  <label className="text-sm text-ink2">
+                    時間（分）
+                    <input
+                      type="text"
+                      inputMode="numeric"
+                      value={ed.input.minutes}
+                      onChange={(e) => setInput({ minutes: e.target.value })}
+                      aria-invalid={ed.showErr === true && edErr.minutes !== undefined}
+                      aria-describedby={ed.showErr === true && edErr.minutes !== undefined ? 'tr-min-err' : undefined}
+                      className="mt-1 block min-h-tap w-24 rounded border border-border-strong bg-surface px-2 text-lg text-ink"
+                    />
+                    {errLine('tr-min-err', edErr.minutes)}
+                  </label>
+                ) : null}
+              </div>
+              <div className="space-y-1">
+                <div className="flex flex-wrap gap-gap" role="group" aria-label="内容の定型">
+                  {TRAINING_PROGRAM_CHIPS.map((c) => (
+                    <button key={c} type="button" onClick={() => setInput({ program: c })} className={chipCls(ed.input.program === c)}>
+                      {c}
+                    </button>
+                  ))}
+                </div>
+                <label className="block text-sm text-ink2">
+                  内容（{TRAINING_PROGRAM_MAX}字まで）
+                  <input
+                    type="text"
+                    value={ed.input.program}
+                    maxLength={TRAINING_PROGRAM_MAX * 2}
+                    onChange={(e) => setInput({ program: e.target.value })}
+                    aria-invalid={ed.showErr === true && edErr.program !== undefined}
+                    aria-describedby={ed.showErr === true && edErr.program !== undefined ? 'tr-prog-err' : undefined}
+                    className="mt-1 block min-h-tap w-full rounded border border-border-strong bg-surface px-2 text-lg text-ink"
+                  />
+                  {errLine('tr-prog-err', edErr.program)}
+                </label>
+              </div>
+              <div className="flex flex-wrap items-end gap-gap">
+                <label className="min-w-0 max-w-full text-sm text-ink2">
+                  指導員（直接行った職員）
+                  <select
+                    value={ed.input.instructor_id === null ? '' : String(ed.input.instructor_id)}
+                    onChange={(e) => setInput({ instructor_id: e.target.value === '' ? null : Number(e.target.value) })}
+                    aria-invalid={ed.showErr === true && edErr.instructor_id !== undefined}
+                    aria-describedby={ed.showErr === true && edErr.instructor_id !== undefined ? 'tr-ins-err' : undefined}
+                    className="mt-1 block min-h-tap max-w-full rounded border border-border-strong bg-surface px-2 text-lg text-ink"
+                  >
+                    <option value="">選んでください</option>
+                    {staffList.map((s) => (
+                      <option key={s.id} value={String(s.id)}>
+                        {s.name}
+                        {trainers.includes(s.id) ? '（配置の機能訓練指導員）' : ''}
+                      </option>
+                    ))}
+                  </select>
+                  {errLine('tr-ins-err', edErr.instructor_id)}
+                </label>
+                <label className="min-w-0 max-w-full text-sm text-ink2">
+                  補助（任意）
+                  <select
+                    value={ed.input.assisted_by === null ? '' : String(ed.input.assisted_by)}
+                    onChange={(e) => setInput({ assisted_by: e.target.value === '' ? null : Number(e.target.value) })}
+                    className="mt-1 block min-h-tap max-w-full rounded border border-border-strong bg-surface px-2 text-lg text-ink"
+                  >
+                    <option value="">なし</option>
+                    {staffList.map((s) => (
+                      <option key={s.id} value={String(s.id)}>
+                        {s.name}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+              </div>
+              {ed.input.instructor_id !== null && !trainers.includes(ed.input.instructor_id) ? (
+                <p role="status" className="text-sm text-warn">
+                  <span aria-hidden="true">▲ </span>この方は、この日の配置の機能訓練指導員に入っていません（保存はできます）。
+                </p>
+              ) : null}
+              {ed.input.result === 'cancelled' ? (
+                <div className="space-y-1">
+                  <div className="flex flex-wrap gap-gap" role="group" aria-label="中止の理由" aria-describedby={ed.showErr === true && edErr.cancel_reason !== undefined ? 'tr-why-err' : undefined}>
+                    {TRAINING_CANCEL_REASONS.map((r) => (
+                      <button key={r} type="button" aria-pressed={ed.input.cancel_reason === r} onClick={() => setInput({ cancel_reason: r })} className={chipCls(ed.input.cancel_reason === r)}>
+                        {ed.input.cancel_reason === r ? <span aria-hidden="true">✓ </span> : null}
+                        {TRAINING_CANCEL_REASON_LABEL[r]}
+                      </button>
+                    ))}
+                  </div>
+                  {errLine('tr-why-err', edErr.cancel_reason)}
+                  {ed.input.cancel_reason === 'other' ? (
+                    <label className="block text-sm text-ink2">
+                      その他の理由（{TRAINING_CANCEL_NOTE_MAX}字まで）
+                      <input
+                        type="text"
+                        value={ed.input.cancel_note}
+                        maxLength={TRAINING_CANCEL_NOTE_MAX * 2}
+                        onChange={(e) => setInput({ cancel_note: e.target.value })}
+                        aria-invalid={ed.showErr === true && edErr.cancel_note !== undefined}
+                        aria-describedby={ed.showErr === true && edErr.cancel_note !== undefined ? 'tr-cnote-err' : undefined}
+                        className="mt-1 block min-h-tap w-full rounded border border-border-strong bg-surface px-2 text-lg text-ink"
+                      />
+                      {errLine('tr-cnote-err', edErr.cancel_note)}
+                    </label>
+                  ) : null}
+                </div>
+              ) : null}
+              <label className="block text-sm text-ink2">
+                備考（任意・{TRAINING_NOTE_MAX}字まで）
+                <input
+                  type="text"
+                  value={ed.input.note}
+                  maxLength={TRAINING_NOTE_MAX * 2}
+                  onChange={(e) => setInput({ note: e.target.value })}
+                  aria-invalid={ed.showErr === true && edErr.note !== undefined}
+                  aria-describedby={ed.showErr === true && edErr.note !== undefined ? 'tr-note-err' : undefined}
+                  className="mt-1 block min-h-tap w-full rounded border border-border-strong bg-surface px-2 text-lg text-ink"
+                />
+                {errLine('tr-note-err', edErr.note)}
+              </label>
+            </fieldset>
+          </div>
+            <div className="flex flex-wrap justify-between gap-gap border-t border-border p-4">
+              {ed.row !== null ? (
+                <button
+                  type="button"
+                  disabled={!canWrite || busy}
+                  onClick={() => {
+                    const row = ed.row
+                    setEditor(null)
+                    if (row !== null) setDelSession({ row, name: nameOf(ed.rid) })
+                  }}
+                  className="min-h-tap rounded border border-danger px-4 text-base font-bold text-danger disabled:border-border disabled:text-ink3"
+                >
+                  <span aria-hidden="true">▲ </span>記録を取り消す
+                </button>
+              ) : (
+                <span />
+              )}
+              <div className="flex gap-gap">
+                <button type="button" ref={closeRef} disabled={busy} onClick={tryClose} className={btn}>
+                  閉じる
+                </button>
+                <button type="button" disabled={!canWrite || busy || ed.gone === true} onClick={() => void saveEditor()} className={primaryBtn}>
+                  {ed.row === null ? '記録する' : '直す'}
+                </button>
+              </div>
+            </div>
+          </>
+        ) : null
+  const delSessionDialog = (
+    <ConfirmDialog
+      open={delSession !== null}
+      title="機能訓練の記録を取り消しますか"
+      body={delSession === null ? '' : `${delSession.name}さんの ${fmtDayLabel(delSession.row.day)} の記録（${sessionText(delSession.row)}）を取り消します。変更の記録には残ります。`}
+      confirmLabel="取り消す"
+      danger
+      onConfirm={() => void cancelSession()}
+      onCancel={() => setDelSession(null)}
+    />
+  )
+
+  if (embed !== undefined) {
+    // 1人分だけの窓（2026-12-26 4項目の表から開く）。対象者の表の1行と同じ材料・同じ押す所（quickDone・openNew・openRow）を使う
+    const rid = embed.residentId
+    const s = sessionOf(sessions, rid, day)
+    const prev = previousProgram(data.recent, rid, day)
+    const add = pendingAdd(rid)
+    const waiting = add !== undefined
+    const p = s === null ? undefined : pendingRow('daycare_training_sessions', s.id)
+    const name = nameOf(rid)
+    const fresh = s === null && !waiting && data.sessions !== null ? freshInput(rid, day, 'done') : null
+    const stoppedNote = add?.stopped === true || p?.stopped === true
+    const m = rowMsg !== null && rowMsg.rid === rid && rowMsg.day === day ? rowMsg.msg : null
+    const closeEmbed = () => {
+      if (!busy) embed.onClose()
+    }
+    return (
+      <>
+        {/* 取り消しの確かめを出している間は、この窓を畳む（窓を2つ重ねない） */}
+        <ModalShell open={delSession === null} label={`${name}さんの機能訓練`} onClose={ed !== null ? tryClose : closeEmbed}>
+          {ed !== null ? (
+            editorPane
+          ) : (
+            <>
+              <div className="min-h-0 flex-1 space-y-3 overflow-y-auto p-4">
+                <h2 className="text-lg font-bold text-ink">
+                  {name}さんの機能訓練（{fmtDayLabel(day)}）
+                </h2>
+                {/* 押す所を先頭に置く（〔完了〕の1回押しで済む方は、欄→完了の2回で済む） */}
+                <div className="flex flex-wrap gap-gap">
+                  {s !== null ? (
+                    <button type="button" disabled={busy} onClick={() => openRow(s)} className={primaryBtn} aria-label={`${name}さんの機能訓練の記録を開く`}>
+                      記録を開く
+                    </button>
+                  ) : (
+                    <>
+                      <button type="button" disabled={!canWrite || busy || waiting} onClick={() => void quickDone(rid)} className={primaryBtn} aria-label={`${name}さんの機能訓練を完了で記録する`}>
+                        完了
+                      </button>
+                      <button type="button" disabled={!canWrite || busy || waiting} onClick={() => openNew(rid, 'partial')} className={btn} aria-label={`${name}さんの機能訓練を一部で記録する`}>
+                        一部
+                      </button>
+                      <button type="button" disabled={!canWrite || busy || waiting} onClick={() => openNew(rid, 'cancelled')} className={btn} aria-label={`${name}さんの機能訓練を中止で記録する`}>
+                        中止
+                      </button>
+                    </>
+                  )}
+                </div>
+                {s !== null ? (
+                  <p className="text-base text-ink">
+                    <span className="font-bold">記録済み</span>
+                    {p !== undefined ? <span className="text-ink2">（{p.stopped ? '止まっています' : '送信待ち'}）</span> : null}：{sessionText(s)}
+                  </p>
+                ) : waiting ? (
+                  <p className="text-base text-ink2">{add.stopped ? '記録（送れずに止まっています）' : '記録（送信待ち）'}</p>
+                ) : data.sessions === null ? (
+                  <p className="text-base text-ink2">{missing ? '（設定待ち）' : '（読み込めませんでした）'}</p>
+                ) : fresh !== null ? (
+                  <dl className="space-y-1 text-base text-ink2">
+                    <div>
+                      <dt className="inline">内容：</dt>
+                      <dd className="inline">{prev !== null ? `前回: ${prev}` : "—（前回の記録なし）"}</dd>
+                    </div>
+                    <div>
+                      <dt className="inline">時間：</dt>
+                      <dd className="inline">{TRAINING_DEFAULT_MIN}分</dd>
+                    </div>
+                    <div>
+                      <dt className="inline">指導員：</dt>
+                      <dd className="inline">{fresh.instructor_id !== null ? `予定: ${staffName(fresh.instructor_id)}` : '—（〔完了〕で選ぶ）'}</dd>
+                    </div>
+                  </dl>
+                ) : null}
+                {stoppedNote ? msgBox({ tone: 'warn', text: MSG_STOPPED }) : null}
+                {m !== null ? msgBox(m) : null}
+              </div>
+              <div className="flex flex-wrap items-center justify-between gap-gap border-t border-border p-4">
+                <Link to={trainingPath(day, today)} className="flex min-h-tap items-center rounded text-base text-link underline-offset-2 hover:underline">
+                  機能訓練の画面を開く<span aria-hidden="true"> ›</span>
+                </Link>
+                <button type="button" disabled={busy} onClick={closeEmbed} className={btn}>
+                  閉じる
+                </button>
+              </div>
+            </>
+          )}
+        </ModalShell>
+        {delSessionDialog}
+        {embed.show === undefined ? toast : null}
+      </>
+    )
+  }
 
   return (
     // 幅を広げ（max-w-3xl → 6xl）、区画の余白と見出しを詰める（2026-11-09 代表者の指示「一括入力の画面で、もっと多くの行が出るように」）。
@@ -1263,216 +1616,9 @@ export function DaycareTrainingPage({ staff = undefined, actorId = null }: Dayca
       />
 
       <ModalShell open={ed !== null} label={ed?.row === null ? '機能訓練を記録する' : '機能訓練の記録'} onClose={tryClose}>
-        {ed !== null && ed.askClose === true ? (
-          <>
-            <div className="space-y-2 p-4">
-              <h2 className="text-lg font-bold text-ink">{MSG_DISCARD_TITLE}</h2>
-              <p className="text-base text-ink">{MSG_DISCARD_BODY}</p>
-            </div>
-            <div className="flex flex-wrap justify-end gap-gap border-t border-border p-4">
-              <button type="button" ref={backRef} onClick={() => setEditor((cur) => (cur === null ? cur : { ...cur, askClose: undefined }))} className={btn}>
-                戻って書く
-              </button>
-              <button type="button" onClick={() => setEditor(null)} className={btn}>
-                保存せずに閉じる
-              </button>
-            </div>
-          </>
-        ) : ed !== null ? (
-          <>
-          <div className="min-h-0 flex-1 space-y-3 overflow-y-auto p-4">
-            <h2 className="text-lg font-bold text-ink">
-              {nameOf(ed.rid)}さんの機能訓練（{fmtDayLabel(ed.day)}）
-            </h2>
-            {ed.note !== undefined ? msgBox({ tone: 'warn', text: ed.note }) : null}
-            <fieldset disabled={!canWrite || busy} className="min-w-0 space-y-3">
-              <div role="group" aria-label="結果" className="flex flex-wrap gap-gap">
-                {TRAINING_RESULTS.map((r) => (
-                  <button
-                    key={r}
-                    type="button"
-                    aria-pressed={ed.input.result === r}
-                    onClick={() => setInput({ result: r, ...(r === 'cancelled' ? {} : { cancel_reason: null, cancel_note: '' }) })}
-                    className={chipCls(ed.input.result === r)}
-                  >
-                    {ed.input.result === r ? <span aria-hidden="true">✓ </span> : null}
-                    {TRAINING_RESULT_LABEL[r]}
-                  </button>
-                ))}
-              </div>
-              <div className="flex flex-wrap items-end gap-gap">
-                <label className="text-sm text-ink2">
-                  {ed.input.result === 'cancelled' ? '実施しようとした時刻' : '開始時刻'}
-                  <input
-                    type="time"
-                    value={ed.input.started_at}
-                    onChange={(e) => setInput({ started_at: e.target.value })}
-                    aria-invalid={ed.showErr === true && edErr.started_at !== undefined}
-                    aria-describedby={ed.showErr === true && edErr.started_at !== undefined ? 'tr-start-err' : undefined}
-                    className="mt-1 block min-h-tap rounded border border-border-strong bg-surface px-2 text-lg text-ink"
-                  />
-                  {errLine('tr-start-err', edErr.started_at)}
-                </label>
-                {ed.input.result !== 'cancelled' ? (
-                  <label className="text-sm text-ink2">
-                    時間（分）
-                    <input
-                      type="text"
-                      inputMode="numeric"
-                      value={ed.input.minutes}
-                      onChange={(e) => setInput({ minutes: e.target.value })}
-                      aria-invalid={ed.showErr === true && edErr.minutes !== undefined}
-                      aria-describedby={ed.showErr === true && edErr.minutes !== undefined ? 'tr-min-err' : undefined}
-                      className="mt-1 block min-h-tap w-24 rounded border border-border-strong bg-surface px-2 text-lg text-ink"
-                    />
-                    {errLine('tr-min-err', edErr.minutes)}
-                  </label>
-                ) : null}
-              </div>
-              <div className="space-y-1">
-                <div className="flex flex-wrap gap-gap" role="group" aria-label="内容の定型">
-                  {TRAINING_PROGRAM_CHIPS.map((c) => (
-                    <button key={c} type="button" onClick={() => setInput({ program: c })} className={chipCls(ed.input.program === c)}>
-                      {c}
-                    </button>
-                  ))}
-                </div>
-                <label className="block text-sm text-ink2">
-                  内容（{TRAINING_PROGRAM_MAX}字まで）
-                  <input
-                    type="text"
-                    value={ed.input.program}
-                    maxLength={TRAINING_PROGRAM_MAX * 2}
-                    onChange={(e) => setInput({ program: e.target.value })}
-                    aria-invalid={ed.showErr === true && edErr.program !== undefined}
-                    aria-describedby={ed.showErr === true && edErr.program !== undefined ? 'tr-prog-err' : undefined}
-                    className="mt-1 block min-h-tap w-full rounded border border-border-strong bg-surface px-2 text-lg text-ink"
-                  />
-                  {errLine('tr-prog-err', edErr.program)}
-                </label>
-              </div>
-              <div className="flex flex-wrap items-end gap-gap">
-                <label className="min-w-0 max-w-full text-sm text-ink2">
-                  指導員（直接行った職員）
-                  <select
-                    value={ed.input.instructor_id === null ? '' : String(ed.input.instructor_id)}
-                    onChange={(e) => setInput({ instructor_id: e.target.value === '' ? null : Number(e.target.value) })}
-                    aria-invalid={ed.showErr === true && edErr.instructor_id !== undefined}
-                    aria-describedby={ed.showErr === true && edErr.instructor_id !== undefined ? 'tr-ins-err' : undefined}
-                    className="mt-1 block min-h-tap max-w-full rounded border border-border-strong bg-surface px-2 text-lg text-ink"
-                  >
-                    <option value="">選んでください</option>
-                    {staffList.map((s) => (
-                      <option key={s.id} value={String(s.id)}>
-                        {s.name}
-                        {trainers.includes(s.id) ? '（配置の機能訓練指導員）' : ''}
-                      </option>
-                    ))}
-                  </select>
-                  {errLine('tr-ins-err', edErr.instructor_id)}
-                </label>
-                <label className="min-w-0 max-w-full text-sm text-ink2">
-                  補助（任意）
-                  <select
-                    value={ed.input.assisted_by === null ? '' : String(ed.input.assisted_by)}
-                    onChange={(e) => setInput({ assisted_by: e.target.value === '' ? null : Number(e.target.value) })}
-                    className="mt-1 block min-h-tap max-w-full rounded border border-border-strong bg-surface px-2 text-lg text-ink"
-                  >
-                    <option value="">なし</option>
-                    {staffList.map((s) => (
-                      <option key={s.id} value={String(s.id)}>
-                        {s.name}
-                      </option>
-                    ))}
-                  </select>
-                </label>
-              </div>
-              {ed.input.instructor_id !== null && !trainers.includes(ed.input.instructor_id) ? (
-                <p role="status" className="text-sm text-warn">
-                  <span aria-hidden="true">▲ </span>この方は、この日の配置の機能訓練指導員に入っていません（保存はできます）。
-                </p>
-              ) : null}
-              {ed.input.result === 'cancelled' ? (
-                <div className="space-y-1">
-                  <div className="flex flex-wrap gap-gap" role="group" aria-label="中止の理由" aria-describedby={ed.showErr === true && edErr.cancel_reason !== undefined ? 'tr-why-err' : undefined}>
-                    {TRAINING_CANCEL_REASONS.map((r) => (
-                      <button key={r} type="button" aria-pressed={ed.input.cancel_reason === r} onClick={() => setInput({ cancel_reason: r })} className={chipCls(ed.input.cancel_reason === r)}>
-                        {ed.input.cancel_reason === r ? <span aria-hidden="true">✓ </span> : null}
-                        {TRAINING_CANCEL_REASON_LABEL[r]}
-                      </button>
-                    ))}
-                  </div>
-                  {errLine('tr-why-err', edErr.cancel_reason)}
-                  {ed.input.cancel_reason === 'other' ? (
-                    <label className="block text-sm text-ink2">
-                      その他の理由（{TRAINING_CANCEL_NOTE_MAX}字まで）
-                      <input
-                        type="text"
-                        value={ed.input.cancel_note}
-                        maxLength={TRAINING_CANCEL_NOTE_MAX * 2}
-                        onChange={(e) => setInput({ cancel_note: e.target.value })}
-                        aria-invalid={ed.showErr === true && edErr.cancel_note !== undefined}
-                        aria-describedby={ed.showErr === true && edErr.cancel_note !== undefined ? 'tr-cnote-err' : undefined}
-                        className="mt-1 block min-h-tap w-full rounded border border-border-strong bg-surface px-2 text-lg text-ink"
-                      />
-                      {errLine('tr-cnote-err', edErr.cancel_note)}
-                    </label>
-                  ) : null}
-                </div>
-              ) : null}
-              <label className="block text-sm text-ink2">
-                備考（任意・{TRAINING_NOTE_MAX}字まで）
-                <input
-                  type="text"
-                  value={ed.input.note}
-                  maxLength={TRAINING_NOTE_MAX * 2}
-                  onChange={(e) => setInput({ note: e.target.value })}
-                  aria-invalid={ed.showErr === true && edErr.note !== undefined}
-                  aria-describedby={ed.showErr === true && edErr.note !== undefined ? 'tr-note-err' : undefined}
-                  className="mt-1 block min-h-tap w-full rounded border border-border-strong bg-surface px-2 text-lg text-ink"
-                />
-                {errLine('tr-note-err', edErr.note)}
-              </label>
-            </fieldset>
-          </div>
-            <div className="flex flex-wrap justify-between gap-gap border-t border-border p-4">
-              {ed.row !== null ? (
-                <button
-                  type="button"
-                  disabled={!canWrite || busy}
-                  onClick={() => {
-                    const row = ed.row
-                    setEditor(null)
-                    if (row !== null) setDelSession({ row, name: nameOf(ed.rid) })
-                  }}
-                  className="min-h-tap rounded border border-danger px-4 text-base font-bold text-danger disabled:border-border disabled:text-ink3"
-                >
-                  <span aria-hidden="true">▲ </span>記録を取り消す
-                </button>
-              ) : (
-                <span />
-              )}
-              <div className="flex gap-gap">
-                <button type="button" ref={closeRef} disabled={busy} onClick={tryClose} className={btn}>
-                  閉じる
-                </button>
-                <button type="button" disabled={!canWrite || busy || ed.gone === true} onClick={() => void saveEditor()} className={primaryBtn}>
-                  {ed.row === null ? '記録する' : '直す'}
-                </button>
-              </div>
-            </div>
-          </>
-        ) : null}
+        {editorPane}
       </ModalShell>
-      <ConfirmDialog
-        open={delSession !== null}
-        title="機能訓練の記録を取り消しますか"
-        body={delSession === null ? '' : `${delSession.name}さんの ${fmtDayLabel(delSession.row.day)} の記録（${sessionText(delSession.row)}）を取り消します。変更の記録には残ります。`}
-        confirmLabel="取り消す"
-        danger
-        onConfirm={() => void cancelSession()}
-        onCancel={() => setDelSession(null)}
-      />
+      {delSessionDialog}
       <ConfirmDialog
         open={delStaff !== null}
         title="配置から外しますか"

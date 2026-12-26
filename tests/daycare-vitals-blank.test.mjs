@@ -191,7 +191,8 @@ describe('静的検査: バイタル一括の列と欄送り（計画B2）', () 
     // 2026-11-09 計画B3（固定し直し・意図は同じ）: バイタルの見出しの地は分類の色の帯（ティール・DAYCARE_CATEGORY_CLS.vitals.band・帯の上の文字は text-ink）。
     // 再測定と状態は1つの列（状態・読み上げは「状態・再測定」）に詰め、右に昼食の3列
     assert.match(head, /<th scope="col" colSpan=\{2\} className=\{`sticky top-0 z-20 \$\{DAYCARE_CATEGORY_CLS\.vitals\.band\} px-2 py-2 text-sm font-bold text-ink`\}>\s*血圧\s*<\/th>/)
-    assert.match(head, /\{DC_BULK_VITAL_ORDER\.filter\(\(f\) => f !== 'sys_bp' && f !== 'dia_bp'\)\.map\(\(f\) => \(\s*<th key=\{f\} scope="col" className=\{`sticky top-0 z-20 \$\{f === 'temp' \? 'w-23' : 'w-22'\} \$\{DAYCARE_CATEGORY_CLS\.vitals\.band\} px-2 py-2 text-sm font-bold text-ink`\}>/)
+    // 2026-12-26 4項目の表（本人の指示・固定し直し・意図は同じ）: 機能訓練・排泄・特記の列を足すため、P・SpO2・KT の列は 72px（w-18）・左右の余白 4px に詰めた
+    assert.match(head, /\{DC_BULK_VITAL_ORDER\.filter\(\(f\) => f !== 'sys_bp' && f !== 'dia_bp'\)\.map\(\(f\) => \(\s*<th key=\{f\} scope="col" className=\{`sticky top-0 z-20 w-18 \$\{DAYCARE_CATEGORY_CLS\.vitals\.band\} px-1 py-2 text-sm font-bold text-ink`\}>/)
     assert.ok(head.indexOf('氏名') < head.indexOf('血圧') && head.indexOf('血圧') < head.indexOf('DC_BULK_VITAL_ORDER') && head.indexOf('DC_BULK_VITAL_ORDER') < head.indexOf('再測定'))
     assert.doesNotMatch(head, />\s*[上下]\s*</, '「上」「下」の見出しの文字は無い')
     assert.doesNotMatch(head, /DAYCARE_VITAL_FIELDS/)
@@ -199,7 +200,9 @@ describe('静的検査: バイタル一括の列と欄送り（計画B2）', () 
     assert.match(body, /aria-label=\{`\$\{nameOf\(row\.residentId\)\} \$\{DAYCARE_VITAL_LABEL\[f\]\} /)
     // 列の数は今と同じ（氏名＋5欄＋再測定＋状態）＝行の下の詳しい文の colSpan はそのまま
     // 2026-11-09 計画B3（固定し直し・意図は同じ）: 列は 氏名＋5欄＋状態（再測定を含む）＋昼食の3列＝10
-    assert.match(body, /<td colSpan=\{DAYCARE_VITAL_FIELDS\.length \+ 5\} className="p-0">/)
+    // 2026-12-26 4項目の表（本人の指示・固定し直し）: 列は 氏名＋5欄＋状態＋機能訓練＋主食＋副食＋排泄＋特記＝12（水分の列は外した）
+    assert.match(body, /<td colSpan=\{DAYCARE_VITAL_FIELDS\.length \+ 7\} className="p-0">/)
+    assert.equal((head.match(/<th /g) ?? []).length, 9, '見出しの th は9つ（血圧は2列にまたがる・P・SpO2・KT は1つの map）')
   })
   it('欄の並びは DC_BULK_VITAL_ORDER（上 → 下 → P → SpO2 → KT）・欄の高さは 44px のまま', () => {
     assert.match(body, /\{DC_BULK_VITAL_ORDER\.map\(\(f\) => \{\s*const \{ v, local \} = valueOf\(slot, f\)/)
@@ -225,11 +228,12 @@ describe('静的検査: バイタル一括の列と欄送り（計画B2）', () 
     const other = pad(otherCls)
     // 2026-12-26（固定し直し・意図は同じ）: 昼食の〔完食〕を入れるため、欄を 88px から 80px（いちばん長い体温は 84px）に詰めた。P・SpO2 の列は見出しの w-22（88px）・KT は w-23（92px）
     // 2026-11-09 計画B3（固定し直し・意図は同じ）: 見出しの地は分類の色の帯
-    assert.match(head, /\$\{f === 'temp' \? 'w-23' : 'w-22'\} \$\{DAYCARE_CATEGORY_CLS\.vitals\.band\}/)
-    assert.equal(width(sysCls) - sys.l - sys.r, 80, '血圧の上の欄 80px')
-    assert.equal(width(diaCls) - dia.l - dia.r, 80, '血圧の下の欄 80px')
-    assert.equal(88 - other.l - other.r, 80, 'P・SpO2 の欄 80px')
-    assert.equal(92 - other.l - other.r, 84, 'KT の欄 84px')
+    // 2026-12-26 4項目の表（本人の指示・固定し直し・意図は同じ）: 機能訓練・排泄・特記の列を足して iPad 横 1180px に収めるため、欄を 80px から 64px に詰めた（P・SpO2・KT の列は見出しの w-18＝72px。
+    // 基準を外れた値「38.6↑↑」は中身に合わせて列が広がる）。押せる高さ 44px・欄の間はそのまま
+    assert.match(head, /z-20 w-18 \$\{DAYCARE_CATEGORY_CLS\.vitals\.band\}/)
+    assert.equal(width(sysCls) - sys.l - sys.r, 64, '血圧の上の欄 64px')
+    assert.equal(width(diaCls) - dia.l - dia.r, 64, '血圧の下の欄 64px')
+    assert.equal(72 - other.l - other.r, 64, 'P・SpO2・KT の欄 64px')
     const gapSysDia = sys.r + dia.l
     const gapDiaP = dia.r + other.l
     const gapOther = other.r + other.l
@@ -243,7 +247,8 @@ describe('静的検査: バイタル一括の列と欄送り（計画B2）', () 
     assert.match(diaCls, /\brelative\b/)
     assert.match(
       body,
-      /\{f === 'dia_bp' \? \(\s*<span aria-hidden="true" className="pointer-events-none absolute left-px top-1\/2 -translate-x-1\/2 -translate-y-1\/2 text-lg font-bold text-ink2">\s*\/\s*<\/span>\s*\) : null\}/,
+      // 2026-12-26 4項目の表（本人の指示・固定し直し・意図は同じ）: 「/」の字の色は欄の地に合わせる（黒地＝surface・グレー＝ink3・ほかは ink2）。置き方は同じ
+      /\{f === 'dia_bp' \? \(\s*<span aria-hidden="true" className=\{`pointer-events-none absolute left-px top-1\/2 -translate-x-1\/2 -translate-y-1\/2 text-lg font-bold \$\{black \? 'text-surface' : done \? 'text-ink3' : 'text-ink2'\}`\}>\s*\/\s*<\/span>\s*\) : null\}/,
     )
     assert.equal((dia.l - sys.r) / 2, 1, '「/」は間のまん中（下の列の左の端から left-px＝1px）')
     // 押している欄の外側の線（2px）と「/」の箱（text-lg の太字で幅 約9.4px・Chrome で実測）が触れない: 間の半分 − 線 ≧ 箱の半分
@@ -275,7 +280,16 @@ describe('静的検査: 空の枠の見た目（一括の4画面・計画B2）',
   it('共通の見た目は1か所（DAYCARE_BLANK_CELL_CLS＝注意の地＋太い点線）と「未」の字（DaycareBlankTag・15px）', () => {
     assert.match(prog, /export const DAYCARE_BLANK_CELL_CLS = 'border-2 border-dashed border-warn bg-warn-bg'/)
     assert.match(cmp, /export function DaycareBlankTag\(\) \{\s*return \(\s*<span aria-hidden="true" className="text-sm font-bold leading-tight text-warn">\s*未\s*<\/span>/)
-    for (const [k, p] of Object.entries({ V, M, A, T })) {
+    // 2026-12-26 4項目の表（本人の指示「未入力だけ目立つ・入力済みはグレー」・固定し直し・仕様の変更）: バイタル・食事の画面（V）と昼食の欄（M）の空の見た目は、
+    // 黒地に白（FOUR_BLANK_CLS＝daycareFour.ts の1か所）に替えた。活動一括・機能訓練は今までどおり注意の地＋太い点線
+    const four = code('../src/lib/daycareFour.ts')
+    assert.match(four, /export const FOUR_BLANK_CLS = 'bg-ink text-surface'/)
+    assert.match(four, /export const FOUR_DONE_CLS = 'bg-surface2 text-ink3'/)
+    for (const [k, p] of Object.entries({ V, M })) {
+      assert.match(p, /FOUR_BLANK_CLS/, k)
+      assert.doesNotMatch(p, /DAYCARE_BLANK_CELL_CLS|border-dashed border-warn|bg-ink text-surface/, `${k}: 黒地に白は共通の定数だけ`)
+    }
+    for (const [k, p] of Object.entries({ A, T })) {
       assert.match(p, /DAYCARE_BLANK_CELL_CLS/, k)
       // 枠の見た目を各画面で書き直さない（共通の定数だけ）
       assert.doesNotMatch(p, /border-dashed border-warn/, k)
@@ -286,15 +300,18 @@ describe('静的検査: 空の枠の見た目（一括の4画面・計画B2）',
     assert.match(V, /const countedSlot = slot\.seq === countSeqOfRow\.get\(row\.residentId\) && blankCount !== undefined/)
     // 反証 重1: 入れている（押している）欄は空の枠にしない（「未」を出さない）
     assert.match(V, /const blank = countedSlot && v === null && !isActive/)
-    assert.match(V, /isActive \? ACTIVE_CELL_CLS : blank \? DAYCARE_BLANK_CELL_CLS : levelTone\(lv\)/)
-    assert.match(V, /\{blank \? <DaycareBlankTag \/> : null\}/)
+    // 2026-12-26 4項目の表（本人の指示「未入力だけ目立つ・入力済みはグレー」・固定し直し・仕様の変更）: 到着した方（rem !== null）の空の欄は黒地に白の「未」（black）、
+    // 入った欄（基準内の値・未測定）はグレー（done）。押している欄が先・基準を外れた値の色（levelTone）は消さないのは同じ。来所前・休みの方の空の欄は
+    // 今までどおりの細い枠に小さく薄い「前回…」（黒くしない・「未」を出さない）
+    assert.match(V, /const black = blank && rem !== null/)
+    assert.match(V, /isActive \? ACTIVE_CELL_CLS : black \? `border border-ink \$\{FOUR_BLANK_CLS\}` : done \? `border border-border \$\{FOUR_DONE_CLS\}` : levelTone\(lv\)/)
+    assert.match(V, /black \? \(\s*(\/\/[^\n]*\n\s*)?<span aria-hidden="true" className="text-base font-bold leading-tight">\s*未\s*<\/span>/)
+    assert.doesNotMatch(V, /DaycareBlankTag/)
     assert.match(V, /<span className="font-num text-xs leading-tight text-ink3" aria-hidden="true">\s*\{pv \? `前回\$\{fmtVal\(f, pv\.value\)\}` : '—'\}/)
     // 反証 軽2: 「未」と「前回…」は横に並べる（間 4px）。左右の余白（px-1）の分だけ中身を広げ（-mx-1）、体温の「未 前回36.4」も 88px の枠に1行で収める
     // 2026-11-10 未測定（固定し直し・意図は同じ）: 〔未測定〕の印のある欄は先に「未測定」の字を出す（その後の値の無い欄の中身は同じ）
-    assert.match(
-      V,
-      /\) : v === null \? \(\s*(\{\}\s*)?<span className="-mx-1 flex items-center gap-1 whitespace-nowrap">\s*\{blank \? <DaycareBlankTag \/> : null\}\s*\{pv \|\| !blank \? \(\s*<span className="font-num text-xs leading-tight text-ink3"/,
-    )
+    // 2026-12-26 4項目の表（本人の指示「未入力だけ目立つ・入力済みはグレー」・固定し直し・意図は同じ）: 黒地の欄は「未」だけ（前回の値はテンキーの案内の行）。黒くしない欄の「前回…」は横1行のまま
+    assert.match(V, /\) : \(\s*<span className="-mx-1 flex items-center gap-1 whitespace-nowrap">\s*<span className="font-num text-xs leading-tight text-ink3"/)
     assert.doesNotMatch(V, /flex-col[^`'"]*-mx-1|-mx-1[^`'"]*flex-col/, '中身は縦に積まない')
     // 「前回」の字を必ず付ける（値だけを出さない）
     assert.doesNotMatch(V, /\{pv \? fmtVal\(f, pv\.value\)/)
@@ -319,7 +336,8 @@ describe('静的検査: 空の枠の見た目（一括の4画面・計画B2）',
   it('凡例（反証 軽3）: 「— 未測定」はそのまま、「未＝未入力」を足した（確認の反証 軽1: 1180px で1行に収めるため「（点線の枠）」は付けない）', () => {
     // 2026-11-10 未測定（固定し直し・意図は同じ）・2026-11-10 未測定の反証（固定し直し・意図は同じ）（軽6）: 記号の4語は元のまま、「—＝記録なし（数えない回）」「未測定＝測らなかった記録」
     // 「未＝未入力」を足した。凡例だけで 1296px になり、1180px（枠 1052px）で2段に収めるため、食事の説明を短くして同じ段落の続きに置いた
-    assert.match(V, /記号: ↑↑ 危険（高い）・↑ 注意（高い）・↓ 注意（低い）・↓↓ 危険（低い）・—＝記録なし（数えない回）・未測定＝測らなかった記録・未＝未入力。範囲外と血圧の上下逆は保存しません。\{' '\}\s*<span>主食・副食は/)
+    assert.match(V, /記号: ↑↑ 危険（高い）・↑ 注意（高い）・↓ 注意（低い）・↓↓ 危険（低い）・—＝記録なし（数えない回）・未測定＝測らなかった記録・未（黒地）＝未入力・グレー＝入力済み。範囲外と血圧の上下逆は保存しません。\{' '\}\s*<span>主食・副食は/)
+    // 2026-12-26 4項目の表（本人の指示「未入力だけ目立つ・入力済みはグレー」・固定し直し）: 「未＝未入力」は「未（黒地）＝未入力・グレー＝入力済み」に
     assert.doesNotMatch(V, /（点線の枠）/)
   })
   it('横に送った後も押している欄の外側の線を氏名の列の下に隠さない（確認の反証 軽3）: 枠の scroll-padding-left は氏名の列の幅＋4px', () => {
@@ -345,8 +363,14 @@ describe('静的検査: 空の枠の見た目（一括の4画面・計画B2）',
   it('食事一括: 選択肢が「—（未入力）」の時だけ空の見た目（枠と地は排他・selectCls は今のまま）。拒食は入力済み', () => {
     // 2026-11-09 計画B3 の手直し（固定し直し・意図は同じ）: 左右の余白は 4px（1180px に収める）。枠と地の排他・押せる範囲・文字の大きさは同じ
     assert.match(M, /const selectCls = 'min-h-tap min-w-tap rounded border border-border-strong bg-surface px-1 text-lg text-ink disabled:text-ink3'/)
-    assert.match(M, /const selectBlankCls = `min-h-tap min-w-tap rounded \$\{DAYCARE_BLANK_CELL_CLS\} px-1 text-lg text-ink disabled:text-ink3`/)
-    assert.match(M, /className=\{v === '' \? selectBlankCls : selectCls\}/)
+    // 2026-12-26 4項目の表（本人の指示「未入力だけ目立つ・入力済みはグレー」・固定し直し・仕様の変更）: 到着した方（tone＝four）の空の選択肢は黒地に白・入った選択肢はグレー。
+    // 来所前・休みの方（plain）は selectCls のまま。押せる範囲（44px）・文字の大きさ（text-lg）・枠と地が1つずつなのは同じ
+    assert.match(M, /const selectBlankCls = `min-h-tap min-w-tap rounded border border-ink \$\{FOUR_BLANK_CLS\} px-1 text-lg font-bold`/)
+    assert.match(M, /const selectDoneCls = `min-h-tap min-w-tap rounded border border-border \$\{FOUR_DONE_CLS\} px-1 text-lg`/)
+    assert.match(M, /const black = tone === 'four' && v === ''/)
+    assert.match(M, /className=\{tone !== 'four' \? selectCls : black \? selectBlankCls : selectDoneCls\}/)
+    // 選択肢の一覧（option）はふつうの地と字（黒地の上に黒い字にならない）
+    assert.match(M, /<option key=\{o\.value\} value=\{o\.value\} className="bg-surface font-normal text-ink">/)
     // 「未入力」の字は選択肢の文字（—（未入力））で出る
     // 2026-11-09 計画B3 の手直し（固定し直し・意図は同じ）: 選択肢の文字は「未」（バイタルの空の枠と同じ字・凡例の「未＝未入力」）
     assert.match(read('../src/lib/daycarePerson.ts'), /\{ value: '', label: '未' \}/)
@@ -394,13 +418,19 @@ describe('静的検査: 全部の枠が埋まるまでの知らせ（計画B2）
     // バイタル一括（氏名は文字）・食事一括（リンクに aria-label が無い）は印の中で読む。
     // 反証 中1: バイタル一括は札の行の頭（「▲未 施設の基準」）。氏名の横は iPad 縦（氏名の列 112px）で折り返して行が伸びたため
     // 2026-11-09 計画B3 の手直し（固定し直し・意図は同じ）: 札の行は氏名のリンクの2段目（活動一括と同じ形）。印は札の行の頭のまま
-    assert.match(BULK.vitals, /<span className="text-sm leading-tight text-ink2">\s*\{\(blankCount \?\? 0\) > 0 \? <DaycareRowBlankMark lead \/> : null\}\s*\{basis\}\s*<\/span>\s*<\/Link>/)
+    // 2026-12-26 4項目の表（本人の指示「未入力だけ目立つ・入力済みはグレー」・固定し直し・仕様の変更）: バイタル・食事の画面の行の印「▲未」は、氏名の欄の地（未入力あり＝黒地に白・全部済み＝グレー）と
+    // 2段目の「残り n」／「済」（fourNameLine）に替えた。来所前・休みの方（rem === null）は基準の札だけ（印を出さない・黒くしない）。読み上げは「未入力の項目の数」
+    assert.match(BULK.vitals, /\{remLine !== null \? \([\s\S]{0,200}?<span className=\{`whitespace-nowrap text-sm leading-tight \$\{nameSub\}`\}>\s*\{remLine\}[\s\S]{0,400}?\) : \(\s*<span className="text-sm leading-tight text-ink2">\{basis\}<\/span>\s*\)\}\s*<\/Link>/)
+    assert.match(BULK.vitals, /const remLine = fourNameLine\(rem\)/)
+    assert.match(BULK.vitals, /<span className="sr-only">（\{rem !== null && rem\.count > 0 \? '未入力の項目の数' : '入力済み'\}・\{basis\}）<\/span>/)
     // 2026-11-09 計画B3（固定し直し・意図は同じ）: 氏名は1人の画面へのリンク（それまでの食事一括と同じ）。行の印は札の行の頭の1つだけ（7欄のどれかが空なら出す）。
     // 食事一括の氏名の横の印は、この1つにまとめた（フックは印を出さない）
     // 2026-11-10 計画D（固定し直し・意図は同じ）: 氏名は1段（入らない時は省略記号）・同じ段の右に申し送りの印「⚑」。行の印は札の行の頭のまま
     // 2026-11-10 計画D の反証の確認（固定し直し・意図は同じ）: 止まった印の読み上げ「申し送りは止まっています」（⚑▲）を足した
-    assert.match(BULK.vitals, /<span className="flex min-w-0 items-baseline text-base font-bold leading-tight text-link">\s*<span className="min-w-0 truncate">\{nameOf\(row\.residentId\)\}<\/span>\s*\{markMk !== null \? \([\s\S]*?\) : null\}\s*<span className="sr-only">\s*さんの1日の記録を開く\s*\{markMk === 'live' \? '（申し送り済み）' : markMk === 'pending' \? '（申し送りは送信待ち）' : markMk === 'stopped' \? '（申し送りは止まっています）' : ''\}\s*<\/span>\s*<\/span>/)
-    assert.equal((BULK.vitals.match(/<DaycareRowBlankMark /g) ?? []).length, 1)
+    assert.match(BULK.vitals, /<span className=\{`flex min-w-0 items-baseline text-base font-bold leading-tight \$\{nameInk\}`\}>\s*<span className="min-w-0 truncate">\{nameOf\(row\.residentId\)\}<\/span>\s*\{markMk !== null \? \([\s\S]*?\) : null\}\s*<span className="sr-only">\s*さんの1日の記録を開く\s*\{markMk === 'live' \? '（申し送り済み）' : markMk === 'pending' \? '（申し送りは送信待ち）' : markMk === 'stopped' \? '（申し送りは止まっています）' : ''\}\s*<\/span>\s*<\/span>/)
+    assert.equal((BULK.vitals.match(/<DaycareRowBlankMark /g) ?? []).length, 0)
+    // 2026-12-26 反証レビュー（固定し直し）: 氏名を黒くするのはバイタルが未入力の時だけ（午前に全員が黒になり測り忘れを見分けられないため）。読めていない項目がある間はグレーにしない
+    assert.match(BULK.vitals, /const nameInk = rem === null \? 'text-link' : rem\.vitals \? 'text-surface' : rem\.count > 0 \|\| rem\.unknown \? 'text-ink' : 'text-ink3'/)
     assert.doesNotMatch(LUNCH, /DaycareRowBlankMark/)
     for (const k of ['activity', 'training']) assert.doesNotMatch(BULK[k], /<DaycareRowBlankMark lead/, `${k}: 氏名の横のまま`)
     // 活動一括・機能訓練: 見える印はリンクの中の氏名の横、読み上げはリンクの外（リンクの aria-label は今のまま）
@@ -420,7 +450,8 @@ describe('静的検査: 全部の枠が埋まるまでの知らせ（計画B2）
     assert.match(BULK.vitals, /lunchReady \? \(vitalsMealsBlankFields\(vitalBlank, lunch\.blankOf\(r\.residentId\)\) \?\? 0\) : vitalBlank/)
     assert.match(BULK.activity, /recordBlankFields\(filledOf\.get\(rid\) \?\? false\)/)
     assert.match(BULK.training, /recordBlankFields\(trainingFilled\(sessions, pending, rid, day\)\)/)
-    for (const [k, p] of Object.entries(BULK)) assert.match(p, /bulkBlankSummary\(/, k)
+    // 2026-12-26 4項目の表（本人の指示「未入力だけ目立つ・入力済みはグレー」・固定し直し・仕様の変更）: バイタル・食事の画面は、到着した方の項目の残り（fourRemaining・札の数は fourCounts）で数える
+    for (const [k, p] of Object.entries(BULK)) assert.match(p, k === 'vitals' ? /fourCounts\(/ : /bulkBlankSummary\(/, k)
     assert.match(BULK.activity, /\{readable && targets\.length > 0 \? <DaycareUnfilledCount counts=\{unfilled\} \/> : null\}/)
     assert.match(BULK.training, /\{data\.sessions !== null && targets\.length > 0 \? <DaycareUnfilledCount counts=\{unfilled\} \/> : null\}/)
   })

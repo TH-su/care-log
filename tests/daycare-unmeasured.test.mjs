@@ -608,7 +608,7 @@ describe('画面（静的検査）', () => {
     assert.match(screen, /lunch\.show\(`\$\{nameOf\(k\.residentId\)\}さんの\$\{DAYCARE_VITAL_LABEL\[field\]\}を未測定にしました`, \(\) => void clearUnmeasured\(slot, field, row, false\)\)/)
     assert.match(screen, /lunch\.show\(`\$\{nameOf\(row\.resident_id\)\}さんの\$\{DAYCARE_VITAL_LABEL\[field\]\}の未測定を取り消しました`, \(\) => void markUnmeasured\(slot, field, false\)\)/)
     assert.doesNotMatch(screen, /useToast\(/)
-    assert.match(code('../src/pages/DaycareLunchColumns.tsx'), /return \{ data, loading, error, blankOf, markOf, cells, notes, toast, show, reload: scheduleReload \}/)
+    assert.match(code('../src/pages/DaycareLunchColumns.tsx'), /return \{ data, loading, error, blankOf, fourBlankOf, markOf, cells, notes, toast, show, reload: scheduleReload \}/)
     assert.match(code('../src/components/ui.tsx'), /const TOAST_UNDO_MS = 8000/)
   })
   it('値を保存できたら、その欄の印を外す（送信待ちの時は外さない・失敗は出さない）', () => {
@@ -618,7 +618,10 @@ describe('画面（静的検査）', () => {
   it('欄の見た目: 「未測定」の字（15px・ink2）・注意の地と点線の枠は付けない・読み上げは「〜 未測定」', () => {
     assert.match(screen, /const um = showsUnmeasured\(v, unmeasuredRowOf\(data\.unmeasured, row\.residentId, data\.day, slot\.seq, f\) !== null\)/)
     assert.match(screen, /const blank = countedSlot && v === null && !isActive && !um/)
-    assert.match(screen, /\{um \? \(\s*<span className="whitespace-nowrap text-sm leading-tight text-ink2">未測定<\/span>\s*\) : v === null \? \(/)
+    // 2026-12-26 4項目の表（本人の指示「入力済みはグレー」・固定し直し・意図は同じ）: 到着した方の〔未測定〕の欄は入力済み＝グレーの欄（done＝地 surface2・字 ink3）。
+    // 字は「未測定」（15px）のまま・注意の地と点線の枠を付けないのも同じ。来所前・休みの方の欄は今までどおり ink2
+    assert.match(screen, /\{um \? \(\s*(\/\/[^\n]*\n\s*)?<span className=\{`whitespace-nowrap text-sm leading-tight \$\{done \? '' : 'text-ink2'\}`\}>未測定<\/span>\s*\) : v === null \? \(/)
+    assert.match(screen, /const done = rem !== null && !isActive && !black && lv === null && \(v !== null \|\| um\)/)
     assert.match(screen, /\$\{v === null \? \(um \? '未測定' : '未入力'\) : fmtVal\(f, v\)\}/)
     // 枠は今の細い実線（levelTone(null)＝border border-border-strong bg-surface）
     assert.match(screen, /return 'border border-border-strong bg-surface'/)
@@ -631,8 +634,10 @@ describe('画面（静的検査）', () => {
     assert.match(screen, /min-h-tap rounded border-2 border-primary bg-surface2 px-3 text-base font-bold text-ink/)
   })
   it('反証 軽6: 凡例の4語は元のまま・3語を足す・1180px で2段のまま（食事の説明を短くして同じ段落の続きに置く）', () => {
-    assert.match(screen, /記号: ↑↑ 危険（高い）・↑ 注意（高い）・↓ 注意（低い）・↓↓ 危険（低い）・—＝記録なし（数えない回）・未測定＝測らなかった記録・未＝未入力。範囲外と血圧の上下逆は保存しません。/)
-    assert.match(screen, /<span>主食・副食は選ぶとすぐ保存します。水分は数を入れて改行キーか〔＋〕で足します（1人の画面と同じ記録）。<\/span>\s*<\/p>/)
+    // 2026-12-26 4項目の表（本人の指示・固定し直し）: 「未＝未入力」は「未（黒地）＝未入力・グレー＝入力済み」に。水分の説明は外し（水分は別の画面）、
+    // 機能訓練と排泄の説明を足した。凡例の4語と「—＝記録なし（数えない回）・未測定＝測らなかった記録」は元のまま・1つの段落なのも同じ
+    assert.match(screen, /記号: ↑↑ 危険（高い）・↑ 注意（高い）・↓ 注意（低い）・↓↓ 危険（低い）・—＝記録なし（数えない回）・未測定＝測らなかった記録・未（黒地）＝未入力・グレー＝入力済み。範囲外と血圧の上下逆は保存しません。/)
+    assert.match(screen, /<span>主食・副食は選ぶとすぐ保存します。機能訓練・排泄は欄を押して入れます。<\/span>\s*<\/p>/)
     // 凡例と食事の説明は1つの段落（2段に流れる。15px・ヘッドレス Chrome で凡例 1296px＋説明 750px＝2段・2段目の余り約 54px）
     assert.equal((screen.match(/<p className="text-sm leading-tight text-ink2">/g) ?? []).length, 1)
     assert.doesNotMatch(screen, /危険・↑ 注意（高い）|— 未測定・/)
