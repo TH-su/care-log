@@ -833,3 +833,39 @@ describe('CSP の meta（公開物だけに入れる）', { skip }, () => {
     assert.match(read('vite.config.ts'), /cspPlugin\(loadEnv\(mode, '\.', 'VITE_'\)\.VITE_SUPABASE_URL\)/)
   })
 })
+
+// ─────────────────────────────────────────────────────────────────────────────
+// ほかのアプリを開く右上の丸（2026-12-26）: care-tools の共通部品を、同じ公開元の隣のフォルダから1本だけ読む
+// ─────────────────────────────────────────────────────────────────────────────
+
+describe('ほかのアプリを開く丸の読み込み（公開物だけに入れる）', { skip }, () => {
+  beforeEach(() => need(VC, 'vite.config'))
+
+  it('同じ公開元の隣のフォルダ（../care-tools/）から、版の文字つきで読む', () => {
+    assert.match(VC.APPNAV_SRC, /^\.\.\/care-tools\/su-appnav\.js\?v=\d{4}-\d{2}-\d{2}(\.\d+)?$/)
+  })
+
+  it('ビルドの時だけ、body の終わりに defer のスクリプトを1本だけ入れる', () => {
+    const p = VC.appNavPlugin()
+    assert.equal(p.apply, 'build')
+    const tags = p.transformIndexHtml('<body><div id="root"></div></body>')
+    assert.deepEqual(tags, [{ tag: 'script', attrs: { src: VC.APPNAV_SRC, defer: true }, injectTo: 'body' }])
+  })
+
+  it("CSP は緩めていない（script-src は 'self' だけ・外の配信元を足していない）", () => {
+    const c = VC.cspContent('https://example-ref.supabase.co')
+    assert.match(c, /(^|; )script-src 'self'(;|$)/)
+    // 設定に配線してある
+    assert.match(read('vite.config.ts'), /plugins: \[[^\]]*appNavPlugin\(\)[^\]]*\]/)
+  })
+
+  it('ログアウトした時だけ、介護ツールのメニューの控え（前の人の役割と並び）を消す', () => {
+    const db = read('src/lib/db.ts')
+    assert.match(db, /if \(event === 'SIGNED_OUT'\) forgetCareToolsMenuCache\(\)/)
+    // SIGNED_IN（起動・タブの切り替えでも届く）では消さない
+    assert.doesNotMatch(db, /SIGNED_IN'\)\s*forgetCareToolsMenuCache/)
+    const menu = read('src/lib/careToolsMenu.ts')
+    assert.match(menu, /CARE_TOOLS_MENU_CACHE_KEY = 'su_menu_v1'/)
+    assert.match(menu, /try \{\s*localStorage\.removeItem\(CARE_TOOLS_MENU_CACHE_KEY\)\s*\} catch/)
+  })
+})
