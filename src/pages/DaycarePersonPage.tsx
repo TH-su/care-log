@@ -1100,7 +1100,7 @@ export function DaycarePersonPage({ staff = undefined, actorId = null }: Daycare
   const exDay = ex.status === 'ok' && ex.view.linked ? (ex.view.days.find((d) => d.day === data.day) ?? null) : null
 
   return (
-    <div className="mx-auto w-full max-w-6xl space-y-2">
+    <div className="dc-person mx-auto w-full max-w-6xl space-y-2">
       {header}
       {limits.failed ? <VitalLimitsFailedNote className="" onRetry={() => void limits.refresh()} /> : null}
 
@@ -1108,6 +1108,12 @@ export function DaycarePersonPage({ staff = undefined, actorId = null }: Daycare
         <div className="flex flex-wrap items-center justify-between gap-gap">
           <div className="flex min-w-0 flex-wrap items-baseline gap-x-3">
             <h2 className="text-xl font-bold text-ink">{name}</h2>
+            {/* その方のカルテへ1回で行く（2026-12-26 本人の指示「連携できそうな所は改善」・仮置き）。名簿に居る方だけ */}
+            {resident ? (
+              <Link to={`/karte/${residentId}`} className="-my-2 inline-flex min-h-tap items-center px-1 text-sm text-link underline">
+                カルテ<span aria-hidden="true"> ›</span>
+              </Link>
+            ) : null}
             {resident?.kana ? <p className="text-sm text-ink2">{resident.kana}</p> : null}
             <p className="text-base text-ink2">
               {stateText(row)}

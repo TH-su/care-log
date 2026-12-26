@@ -306,7 +306,7 @@ export function RecordHubPage({ inputEnabled: inputEnabledProp }: RecordHubPageP
       ) : null}
 
       <SectionCard title="記録メニュー">
-        <ul className="grid grid-cols-2 gap-gap">
+        <ul className="joy-tiles grid grid-cols-2 gap-gap">
           {ITEMS.map((item) => {
             const itemLocked = lockedOf(item.key)
             const describedBy = !itemLocked

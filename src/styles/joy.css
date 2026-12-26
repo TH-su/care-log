@@ -1,0 +1,78 @@
+/* 彩りと小さな動き（2026-12-26 本人の指示「記録していて楽しめるような色合いや小さめのアニメーション」「挙動が遅くならないことを前提」）。
+   決まり:
+   ・画面だけ（@media screen）。紙は1画素も変えない
+   ・動かすのは opacity と transform だけ（並べ直し・塗り直しを起こさない）。長さは 0.25 秒まで。JS は使わない
+   ・OS で「視差効果を減らす」を選んだ端末では動かさない（prefers-reduced-motion）
+   ・色は tokens.css のトークンだけ。状態（注意・危険・済）を色だけで伝える所には使わない
+   ・置き場所・大きさ・押せる範囲は変えない */
+@media screen {
+  /* 入口ごとの色（左の列・下のタブの絵） */
+  .cl-nav { --nav-c: var(--c-nav-etc); }
+  .cl-nav-daily { --nav-c: var(--c-nav-daily); }
+  .cl-nav-vitalsSheet { --nav-c: var(--c-nav-vitals); }
+  .cl-nav-mealsSheet { --nav-c: var(--c-nav-meals); }
+  .cl-nav-karte { --nav-c: var(--c-nav-karte); }
+  .cl-nav-daycare { --nav-c: var(--c-nav-daycare); }
+  .cl-nav-alerts { --nav-c: var(--c-nav-alerts); }
+  .cl-nav-search { --nav-c: var(--c-nav-search); }
+  .cl-nav-timeline { --nav-c: var(--c-nav-timeline); }
+  .cl-nav-record { --nav-c: var(--c-nav-record); }
+  .cl-nav svg { color: var(--nav-c); }
+  /* 今いる所: その入口の色の線と薄い地（色が読めない端末でも、線・太字・aria-current は今までどおり） */
+  .cl-nav[aria-current='page'] {
+    border-color: var(--nav-c);
+    color: var(--nav-c);
+    background: color-mix(in srgb, var(--nav-c) 10%, transparent);
+  }
+  /* 画面の見出しの下に細い色の帯（高さは変えない＝地に描く。ぼかさず5色の色面を並べる） */
+  .cl-topbar {
+    background-image: linear-gradient(
+      90deg,
+      var(--c-nav-daily) 0 20%,
+      var(--c-nav-daycare) 20% 40%,
+      var(--c-nav-meals) 40% 60%,
+      var(--c-nav-vitals) 60% 80%,
+      var(--c-nav-karte) 80% 100%
+    );
+    background-size: 100% 3px;
+    background-position: left bottom;
+    background-repeat: no-repeat;
+  }
+  /* 入口のタイル（記録・その他）: 絵に順番で色を付ける */
+  .joy-tiles > li:nth-child(6n + 1) svg { color: var(--c-nav-karte); }
+  .joy-tiles > li:nth-child(6n + 2) svg { color: var(--c-nav-vitals); }
+  .joy-tiles > li:nth-child(6n + 3) svg { color: var(--c-nav-meals); }
+  .joy-tiles > li:nth-child(6n + 4) svg { color: var(--c-nav-daycare); }
+  .joy-tiles > li:nth-child(6n + 5) svg { color: var(--c-nav-search); }
+  .joy-tiles > li:nth-child(6n) svg { color: var(--c-nav-record); }
+  .joy-tiles > li :disabled svg { color: inherit; }
+  /* デイ 1人の記録: 欄の左に分類の色の線（一括の表の見出しの帯と同じ色） */
+  .dc-person section[aria-labelledby='h-att'] { box-shadow: inset 4px 0 0 var(--c-nav-daycare); }
+  .dc-person section[aria-labelledby='h-vital'],
+  .dc-person section[aria-labelledby='h-trend'] { box-shadow: inset 4px 0 0 var(--c-cat-vitals); }
+  .dc-person section[aria-labelledby='h-bath'] { box-shadow: inset 4px 0 0 var(--c-nav-karte); }
+  .dc-person section[aria-labelledby='h-lunch'],
+  .dc-person section[aria-labelledby='h-snack'],
+  .dc-person section[aria-labelledby='h-fluid'] { box-shadow: inset 4px 0 0 var(--c-cat-meals); }
+  .dc-person section[aria-labelledby='h-act'] { box-shadow: inset 4px 0 0 var(--c-cat-activity); }
+  .dc-person section[aria-labelledby='h-training'] { box-shadow: inset 4px 0 0 var(--c-cat-training); }
+  .dc-person section[aria-labelledby='h-ex'] { box-shadow: inset 4px 0 0 var(--c-nav-search); }
+}
+
+@media screen and (prefers-reduced-motion: no-preference) {
+  @keyframes joy-fade { from { opacity: 0; } }
+  @keyframes joy-hop { 40% { transform: translateY(-3px); } }
+  /* 画面を移った時: 中身をふわっと出す（0.12 秒・透明度だけ） */
+  main > * { animation: joy-fade 120ms ease-out; }
+  /* 押した手ごたえ: 押している間だけ少し縮む（位置を transform で決めている部品は除く）。
+     選んだ印の付いたボタンを弾ませる動きは入れない（画面を開いた時に、選んである全部のボタンがいっせいに動くため＝反証 中） */
+  button:not([class*='translate']),
+  a.cl-nav {
+    transition: transform 80ms ease-out, background-color var(--dur-fast) ease-out, border-color var(--dur-fast) ease-out;
+  }
+  button:not([class*='translate']):active:not(:disabled):not([aria-disabled='true']) { transform: scale(0.96); }
+  /* 「保存しました」などの知らせ: ふわっと出す（位置は動かさない） */
+  [role='status'] { animation: joy-fade 180ms ease-out; }
+  /* 今いる入口の絵: 移った時に小さく跳ねる */
+  .cl-nav[aria-current='page'] svg { animation: joy-hop 250ms var(--ease); }
+}

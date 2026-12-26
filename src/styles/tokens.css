@@ -449,3 +449,44 @@
     --c-cat-training: #b84d96;
   }
 }
+
+/* ── 彩り（2026-12-26 本人の指示「記録していて楽しめる色合い」）: 画面の入口ごとの色。絵（アイコン）と今いる所の印にだけ使う。
+      地（surface）との差は 4.5:1 以上。意味の色（注意・危険・済）とは別で、状態を色だけで伝える所には使わない ── */
+:root {
+  --c-nav-daily: #0B5365;
+  --c-nav-vitals: #B3263A;
+  --c-nav-meals: #8A4B06;
+  --c-nav-karte: #3D4FB8;
+  --c-nav-daycare: #17703F;
+  --c-nav-alerts: #A8440C;
+  --c-nav-search: #6A3FA0;
+  --c-nav-timeline: #0A6480;
+  --c-nav-record: #A0306E;
+  --c-nav-etc: #4A5661;
+}
+:root[data-mode='dark'] {
+  --c-nav-daily: #6DC1D6;
+  --c-nav-vitals: #F5919A;
+  --c-nav-meals: #F0B45E;
+  --c-nav-karte: #A9B6FF;
+  --c-nav-daycare: #6FD292;
+  --c-nav-alerts: #F5A267;
+  --c-nav-search: #C7A6F0;
+  --c-nav-timeline: #7CC9DC;
+  --c-nav-record: #F09CC8;
+  --c-nav-etc: #B0BDC7;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-mode='light']) {
+    --c-nav-daily: #6DC1D6;
+    --c-nav-vitals: #F5919A;
+    --c-nav-meals: #F0B45E;
+    --c-nav-karte: #A9B6FF;
+    --c-nav-daycare: #6FD292;
+    --c-nav-alerts: #F5A267;
+    --c-nav-search: #C7A6F0;
+    --c-nav-timeline: #7CC9DC;
+    --c-nav-record: #F09CC8;
+    --c-nav-etc: #B0BDC7;
+  }
+}
