@@ -53,6 +53,8 @@ import {
   loadVitalThresholds,
   saveResidentTargets,
   subscribeMyRole,
+  DAYCARE_USER_LOOKBACK_DAYS,
+  fetchUsesDaycare,
 } from '../lib/db'
 import type { MyRole, RecordHistoryEntry } from '../lib/db'
 // 名簿とカルテ本体は読み込みの控え（裏での先読み・2026-10-17）を通す。一覧で方の行に指が触れた時にその方のカルテを
@@ -3660,6 +3662,23 @@ function KarteDetail({ residentId, state, staff }: KarteDetailProps) {
   const [tick, setTick] = useState(0)
   const [staffList, setStaffList] = useState<Staff[]>(staff ?? [])
   const [weight, setWeight] = useState<WeightState>({ status: 'loading' })
+  // 「この方の画面：」の「デイの記録」は、デイを使う方（直近 90 日に到着・休みの記録がある方）にだけ出す（2026-12-26 本人の指示）。
+  // カルテの表示は待たせない（答えが届いてから足す）。読めない時・別の方へ移った後に届いた答えは出さない
+  const [daycareUserId, setDaycareUserId] = useState<number | null>(null)
+  useEffect(() => {
+    let alive = true
+    setDaycareUserId(null)
+    fetchUsesDaycare(residentId, addDays(todayIso(), -DAYCARE_USER_LOOKBACK_DAYS))
+      .then((uses) => {
+        if (alive && uses) setDaycareUserId(residentId)
+      })
+      .catch(() => {
+        // 読めない時は出さない（デイへは左の列・下のタブから行ける）
+      })
+    return () => {
+      alive = false
+    }
+  }, [residentId])
   const [weightTick, setWeightTick] = useState(0)
   const [excretion, setExcretion] = useState<ExcretionState>({ status: 'loading' })
   const [excretionTick, setExcretionTick] = useState(0)
@@ -4069,7 +4088,10 @@ function KarteDetail({ residentId, state, staff }: KarteDetailProps) {
               マスタ同期で確認待ちの利用者です（名簿の氏名と食い違っています）。設定の「要確認の利用者」で内容を確かめてください。
             </p>
           ) : null}
-          <PersonScreens resident={resident} daycareTo={`/record/daycare/person/${resident.id}`} />
+          <PersonScreens
+            resident={resident}
+            daycareTo={daycareUserId === resident.id ? `/record/daycare/person/${resident.id}` : undefined}
+          />
         </header>
 
         <div className="cl-karte-period mt-3">
