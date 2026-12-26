@@ -362,7 +362,7 @@ export function MorePage({ inputEnabled: inputEnabledProp }: MorePageProps = {})
       {notice ? <div id={noticeId}>{notice}</div> : null}
 
       <SectionCard title="その他のメニュー">
-        <ul className="grid grid-cols-2 gap-gap">
+        <ul className="joy-tiles grid grid-cols-2 gap-gap">
           {ITEMS.map((item) => {
             const disabled = item.needsInput && recordLocked
             return (

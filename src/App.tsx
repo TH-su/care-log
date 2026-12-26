@@ -433,7 +433,7 @@ function applyStoredMode(): void {
 if (typeof window !== 'undefined') applyStoredMode()
 
 // ── ナビゲーション定義（sheet-contracts.md §2・位置は画面間で一貫）───
-// <1024px: 下部タブ5つ。入りきらない画面は「その他」（MorePage）から入る
+// <1024px: 下部タブ6つ（2026-12-26 本人の指示で「デイ」を足した。それまでは5つ）。入りきらない画面は「その他」（MorePage）から入る
 // ≥1024px: 左レール10個（2026-10-16 に「要注意」を足した）。幅に余裕があるので全画面を直接出す
 type IconName = View
 type NavItem = { view: View; to: string; label: string }
@@ -443,6 +443,8 @@ const NAV_BOTTOM: NavItem[] = [
   { view: 'vitalsSheet', to: '/sheet/vitals', label: 'バイタル' },
   { view: 'mealsSheet', to: '/sheet/meals', label: '食事' },
   { view: 'karte', to: '/karte', label: 'カルテ' },
+  // iPad 縦・iPhone でもデイを1回で開く（2026-12-26 本人の指示）
+  { view: 'daycare', to: '/record/daycare', label: 'デイ' },
   { view: 'more', to: '/more', label: 'その他' },
 ]
 
@@ -475,7 +477,6 @@ const MORE_VIEWS: View[] = [
   'incidentSummary',
   'alerts',
   'glance',
-  'daycare',
 ]
 
 const ICON_PATHS: Record<IconName, ReactNode> = {
@@ -1495,7 +1496,7 @@ function Authenticated({ deps, returnTo }: { deps: Deps; returnTo: string }) {
 
   return (
     <div className="min-h-screen bg-bg text-ink lg:pl-24">
-      <header className="sticky top-0 z-20 border-b border-border bg-surface">
+      <header className="sticky top-0 z-20 cl-topbar border-b border-border bg-surface">
         {/* 文字サイズ200%・狭幅でも画面名が消えないよう、収まらない要素は次の行へ折り返す */}
         {/* 日報（'/'）では 640px 以上で折り返さない（見出しと日付バーを1行に・2026-10-31 本人裁定・案C。足りない分は見出しの施設名が
             先に縮み、それでも足りない時は日付バーの畳む器が中で折り返す・畳む） */}
@@ -1809,7 +1810,7 @@ function Authenticated({ deps, returnTo }: { deps: Deps; returnTo: string }) {
         className="fixed inset-x-0 bottom-0 z-20 border-t border-border bg-surface lg:hidden"
         style={{ paddingBottom: 'env(safe-area-inset-bottom)' }}
       >
-        <ul className="grid grid-cols-5">
+        <ul className="grid grid-cols-6">
           {NAV_BOTTOM.map((item) => {
             // 下部タブに枠が無い画面（検索・タイムライン・記録・設定）にいる間は「その他」を現在地にする
             const active =
@@ -1822,7 +1823,7 @@ function Authenticated({ deps, returnTo }: { deps: Deps; returnTo: string }) {
                 <Link
                   to={item.to}
                   aria-current={active ? 'page' : undefined}
-                  className={`flex h-14 min-h-tap flex-col items-center justify-center gap-1 border-t-2 ${
+                  className={`cl-nav cl-nav-${item.view} flex h-14 min-h-tap flex-col items-center justify-center gap-1 border-t-2 ${
                     active ? 'border-primary font-bold text-primary' : 'border-transparent text-ink2'
                   }`}
                 >
@@ -1847,7 +1848,7 @@ function Authenticated({ deps, returnTo }: { deps: Deps; returnTo: string }) {
             key={item.view}
             to={item.to}
             aria-current={item.view === currentView ? 'page' : undefined}
-            className={`flex h-14 min-h-tap shrink-0 [@media(max-height:760px)]:h-12 flex-col items-center justify-center gap-1 border-l-2 ${
+            className={`cl-nav cl-nav-${item.view} flex h-14 min-h-tap shrink-0 [@media(max-height:760px)]:h-12 flex-col items-center justify-center gap-1 border-l-2 ${
               item.view === currentView
                 ? 'border-primary font-bold text-primary'
                 : 'border-transparent text-ink2'

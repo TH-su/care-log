@@ -430,10 +430,11 @@ describe('今日の要注意の画面と入口（App.tsx・MorePage）', () => {
     assert.match(s, /\{ view: 'karte', to: '\/karte', label: 'カルテ' \},\s*\{ view: 'daycare', to: '\/record\/daycare', label: 'デイ' \},/)
     const iDay = s.indexOf("return 'daycare'")
     assert.ok(iDay > 0 && iDay < s.indexOf("return 'record'"))
-    assert.match(more, /'daycare'/)
-    // 下部タブは5つのまま（その他から入る）
+    // 2026-12-26 本人の指示（固定し直し）: iPad 縦・iPhone にも入口を置くため、下部タブは6つ（カルテの次に「デイ」）。「その他」の配下からは外す
+    assert.doesNotMatch(more, /'daycare'/)
     const bottom = s.slice(s.indexOf('const NAV_BOTTOM'), s.indexOf('const NAV_RAIL'))
-    assert.equal([...bottom.matchAll(/view: '/g)].length, 5)
+    assert.deepEqual([...bottom.matchAll(/view: '([a-zA-Z]+)'/g)].map((m) => m[1]), ['daily', 'vitalsSheet', 'mealsSheet', 'karte', 'daycare', 'more'])
+    assert.match(s, /<ul className="grid grid-cols-6">/)
   })
 
   it('MorePage: 「今日の要注意」の入口（既存の項目の並びは変えず末尾に足す）', () => {

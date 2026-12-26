@@ -39,7 +39,7 @@
 
 ## 1. 画面構成とナビゲーション
 
-- 構成: `<html data-ds="ops">`＋スティッキーヘッダ（画面名・保存状態・**操作者チップ**・検索アイコン）＋固定ボトムタブ5個（house流儀 care-tools-html.md の .hdr/.bnav 型を React で踏襲）。
+- 構成: `<html data-ds="ops">`＋スティッキーヘッダ（画面名・保存状態・**操作者チップ**・検索アイコン）＋固定ボトムタブ6個（2026-12-26 に「デイ」を足した）（house流儀 care-tools-html.md の .hdr/.bnav 型を React で踏襲）。
 - 5タブ: **①タイムライン（既定）②記録（入力ハブ）③カルテ ④検索 ⑤設定**。各タブ 高さ56px・アイコン＋文字ラベル併記（アイコンのみ禁止）。
 - 画面幅による変形: <768px=ボトムタブ／≥1024px（iPad横・PC）=左レール（同じ5項目・位置一貫）。iPad縦(834px)はボトムタブのまま。片手操作の主導線（記録・タイムライン）は下部＝親指圏。
 - 動線（すべて2〜3タップ）:
@@ -164,7 +164,7 @@
 - **UI状態ホワイトリスト**: `cl_view`（timeline/record/karte/search/settings）／`cl_recordTab`（vitals/meals/note/outing）／`cl_vitalsFloor`（1/2）／`cl_karteRange`（14d/1m/3m/6m/1y）／`cl_mode`（light/dark/auto）。復元は既知値の完全一致照合・不一致は既定へフォールバック（try/catch・壊れた値で起動不能にしない）。
   - 追加（2026-09-26）: `cl_view` の既知値に `bathMonth`（/bath/month＝入浴 月次表）。表示中の月は保存しない（日付に紐づく状態＝既定どおり。開くと常に今月）
   - 追加（2026-12-26 本人の指示）: `cl_view` の既知値に `daycare`（/record/daycare とその下＝デイ）。左の列（≥1024px）のカルテのすぐ下に「デイ」を置いた。
-    下部タブ（<1024px）は5つのままで、デイを開いている間は「その他」が今いる所になる。`cl_recordTab` は変えない
+    下部タブ（<1024px）にも 2026-12-26 の本人の指示で「デイ」を足し（カルテの次・6つ）、デイを開いている間は「デイ」が今いる所になる。`cl_recordTab` は変えない
   - 追加（2026-09-26）: `cl_view` の既知値に `medSlots`（/med/slots＝服薬の時間帯）・`medMonth`（/med/month＝与薬 月次表）。
     与薬チェック（/record/med）の階は `cl_medFloor`（'1'〜'9'・'other'・'all'。既知値照合・今の名簿に無い階は「全」へ。
     バイタル一覧の `cl_vitalsFloor`・一覧の `cl_sheetFloor` とは既定と選べる値が違うので別キー）。日付・月・選んだ入居者は保存しない
