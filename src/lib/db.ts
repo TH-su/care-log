@@ -136,6 +136,7 @@ import type { ArrivalLike, ContactNoteField, NoteDayLike, DaycareContactNote, Da
 import type { DueCopyRow, DueCopySettings } from './trainingDue'
 import type { TrainingDueCopyInput, TrainingDueSettingsInput, TrainingDueSyncResult } from './trainingPlanClient'
 import { clearWeightCache, setWeightDbReader } from './weightClient'
+import { forgetCareToolsMenuCache } from './careToolsMenu'
 import { clearExcretionCache, setExcretionDbReader } from './excretionClient'
 import { addDays as addDaysIso } from './format'
 import { normalizeChoices, normalizeIncidentDetail, validateIncidentInput } from './incident'
@@ -601,6 +602,9 @@ async function onAuthEvent(event: string): Promise<void> {
     clearExcretionCache() // 排便の記録も同じ（0094）
     clearShiftCache() // 勤務表も前のアカウントの施設のもの（0065 の確認欄）
   }
+  // 抜けた: 介護ツールのメニューの控え（前の人の役割と並び）を消す。右上の丸の一覧に、前の人の役割の並びを残さない。
+  // SIGNED_IN では消さない（起動やタブの切り替えでも届くので、消すと丸の一覧が毎回「役割を確かめられていない」になる・2026-12-26 反証レビュー）
+  if (event === 'SIGNED_OUT') forgetCareToolsMenuCache()
   if (event !== 'SIGNED_IN' && event !== 'TOKEN_REFRESHED') return
   // ログインし直した: 拒否で止まった退避 op を1回だけ送り直す（F37。権限が直った後なら届く。TOKEN_REFRESHED では解かない）。
   // 許可リスト外の印（F61）も外す（別のアカウントで入り直した。次の入力解禁の確認で確かめ直す）
