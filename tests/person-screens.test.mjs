@@ -43,4 +43,11 @@ describe('この方の画面', { skip: P === null ? 'TypeScript を直接読め�
     assert.match(app, /href=\{CARE_TOOLS_MENU_HREF\}/)
     assert.match(read('../src/pages/MorePage.tsx'), /href=\{CARE_TOOLS_MENU_HREF\}/)
   })
+
+  it('カルテから、その方の今日の「デイ 1人の記録」へ行ける（2026-12-26 本人の指示・帯の先頭・押す所は 44px・印刷しない）', () => {
+    const c = read('../src/components/PersonScreens.tsx')
+    assert.match(c, /<Link\s+to=\{daycareTo\}\s+className="[^"]*min-h-tap[^"]*"\s*>\s*デイの記録\s*<\/Link>/)
+    assert.match(c, /links\.length === 0 && daycareTo === undefined\) return null/)
+    assert.match(read('../src/pages/KartePage.tsx'), /<PersonScreens resident=\{resident\} daycareTo=\{`\/record\/daycare\/person\/\$\{resident\.id\}`\} \/>/)
+  })
 })
