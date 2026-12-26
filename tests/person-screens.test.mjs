@@ -51,7 +51,8 @@ describe('この方の画面', { skip: P === null ? 'TypeScript を直接読め�
     // 2026-12-26 本人の指示（固定し直し）: デイを使う方（直近 90 日に到着・休みの記録がある方）にだけ出す
     const karte = read('../src/pages/KartePage.tsx')
     assert.match(karte, /daycareTo=\{daycareUserId === resident\.id \? `\/record\/daycare\/person\/\$\{resident\.id\}` : undefined\}/)
-    assert.match(karte, /fetchUsesDaycare\(residentId, addDays\(todayIso\(\), -DAYCARE_USER_LOOKBACK_DAYS\)\)/)
+    // 2026-12-26 本人の指示（固定し直し）: 今日の予定に入っている方にも出す（今日の日付も渡す）
+    assert.match(karte, /fetchUsesDaycare\(residentId, addDays\(todayIso\(\), -DAYCARE_USER_LOOKBACK_DAYS\), todayIso\(\)\)/)
     // 別の方へ移る時は印を消し、遅れて届いた答えは捨てる・読めない時は出さない
     assert.match(karte, /setDaycareUserId\(null\)\s*fetchUsesDaycare/)
     assert.match(karte, /if \(alive && uses\) setDaycareUserId\(residentId\)/)
@@ -61,5 +62,9 @@ describe('この方の画面', { skip: P === null ? 'TypeScript を直接読め�
     assert.match(fn, /\.select\('id'\)/)
     assert.match(fn, /\.is\('deleted_at', null\)\s*\.limit\(1\)/)
     assert.match(fn, /if \(res\.error !== null\) throw/)
+    // 今日の予定の写し（当日の追加を含む）も同時に読む。どちらかで分かれば出し、分からないまま片方でも読めなければ出さない
+    assert.match(fn, /\.from\('daycare_days'\)\.select\('plan_rows,day_changes'\)\.eq\('day', todayIso\)\.limit\(1\)/)
+    assert.match(fn, /Promise\.allSettled\(\[recorded\(\), plannedToday\(\)\]\)/)
+    assert.match(fn, /if \(failed !== undefined\) throw/)
   })
 })

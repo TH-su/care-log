@@ -8753,24 +8753,51 @@ async function readDaycareMonthPages(
 /** カルテの「デイの記録」を出すかを決める時にさかのぼる日数（2026-12-26 本人の指示「デイを使う方だけに絞って」・日数は仮置き） */
 export const DAYCARE_USER_LOOKBACK_DAYS = 90
 
+/** 予定の写し・当日の変更の行に、その方の番号があるか（番号は数でも文字でも同じに読む。形が違う行は数えない） */
+export function daycareRowsHaveResident(rows: unknown, residentId: number): boolean {
+  if (!Array.isArray(rows)) return false
+  return rows.some((r) => {
+    if (r === null || typeof r !== 'object') return false
+    const v = (r as Record<string, unknown>).resident_id
+    return (typeof v === 'number' || typeof v === 'string') && String(v).trim() === String(residentId)
+  })
+}
+
 /**
- * その方が「デイを使う方」か（sinceIso 以降に、到着・帰宅・休みの記録が1件でもあるか）。
- * 1件あるかだけを見る（番号の列だけ・1行だけ）。カルテの表示を待たせないよう、画面はこの答えを待たずに出す。
- * 読めない時は投げる（画面は「デイの記録」を出さない）。
+ * その方が「デイを使う方」か。次のどちらかに当てはまる方（2026-12-26 本人の指示）:
+ *  ・sinceIso 以降に、到着・帰宅・休みの記録が1件でもある（番号の列だけ・1行だけを読む）
+ *  ・todayIso の予定の写し（当日の追加を含む）に入っている（初めてデイを使う方は、最初の到着の記録より前でも出す）
+ * 2つは同時に読む。カルテの表示を待たせないよう、画面はこの答えを待たずに出す。
+ * どちらかで「使う方」と分かればそれを返し、分からないまま片方でも読めなかった時は投げる（画面は「デイの記録」を出さない）。
  */
-export async function fetchUsesDaycare(residentId: number, sinceIso: string): Promise<boolean> {
+export async function fetchUsesDaycare(residentId: number, sinceIso: string, todayIso: string): Promise<boolean> {
   assertDay(sinceIso)
+  assertDay(todayIso)
   if (!Number.isSafeInteger(residentId) || residentId <= 0) return false
   const sb = await getClient()
-  const res = (await sb
-    .from('daycare_attendance')
-    .select('id')
-    .eq('resident_id', residentId)
-    .gte('day', sinceIso)
-    .is('deleted_at', null)
-    .limit(1)) as unknown as Res<unknown>
-  if (res.error !== null) throw daycareReadError(res)
-  return Array.isArray(res.data) && res.data.length > 0
+  const recorded = async (): Promise<boolean> => {
+    const res = (await sb
+      .from('daycare_attendance')
+      .select('id')
+      .eq('resident_id', residentId)
+      .gte('day', sinceIso)
+      .is('deleted_at', null)
+      .limit(1)) as unknown as Res<unknown>
+    if (res.error !== null) throw daycareReadError(res)
+    return Array.isArray(res.data) && res.data.length > 0
+  }
+  const plannedToday = async (): Promise<boolean> => {
+    const res = (await sb.from('daycare_days').select('plan_rows,day_changes').eq('day', todayIso).limit(1).maybeSingle()) as Res<unknown>
+    if (res.error !== null) throw daycareReadError(res)
+    if (res.data === null || typeof res.data !== 'object') return false
+    const d = res.data as Record<string, unknown>
+    return daycareRowsHaveResident(d.plan_rows, residentId) || daycareRowsHaveResident(d.day_changes, residentId)
+  }
+  const got = await Promise.allSettled([recorded(), plannedToday()])
+  if (got.some((g) => g.status === 'fulfilled' && g.value)) return true
+  const failed = got.find((g) => g.status === 'rejected')
+  if (failed !== undefined) throw (failed as PromiseRejectedResult).reason
+  return false
 }
 
 export async function fetchDaycareAttendanceMonth(monthKey: string): Promise<DaycareAttendance[]> {
