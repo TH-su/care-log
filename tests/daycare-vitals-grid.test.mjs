@@ -71,7 +71,8 @@ if (DC === null) {
       // テンキーが開いている間は、その高さも下に貼り付く部品として引く
       assert.match(page, /useTableFit\(tableBox, active !== null \? kpHeight : 0\)/)
       // 2026-11-09 計画B3（固定し直し・意図は同じ）: バイタルの見出しの地は分類の色の帯（帯の上の文字は text-ink）。再測定と状態は1つの列に詰めた（iPad 横で横に送らずに収める）
-      assert.match(page, /<th key=\{f\} scope="col" className=\{`sticky top-0 z-20 \$\{f === 'temp' \? 'w-23' : 'w-22'\} \$\{DAYCARE_CATEGORY_CLS\.vitals\.band\} px-2 py-2 text-sm font-bold text-ink`\}>/)
+      // 2026-12-26 4項目の表（本人の指示・固定し直し・意図は同じ）: 機能訓練・排泄・特記の列を足すため、P・SpO2・KT の列は 72px（w-18）・左右の余白 4px に詰めた
+      assert.match(page, /<th key=\{f\} scope="col" className=\{`sticky top-0 z-20 w-18 \$\{DAYCARE_CATEGORY_CLS\.vitals\.band\} px-1 py-2 text-sm font-bold text-ink`\}>/)
       assert.equal((page.match(/<th scope="col" className="sticky top-0 z-20 bg-surface2 px-1 py-2 text-sm font-bold text-ink2">\s*状態<span className="sr-only">・再測定<\/span>/g) ?? []).length, 1, '再測定・状態の見出しも上に残す')
       // 入れている欄は枠の中に見せる（テンキーで枠が縮んでも隠れない）
       assert.match(page, /data-dc-active=\{isActive \? '' : undefined\}/)
@@ -89,13 +90,17 @@ if (DC === null) {
       assert.match(page, /<div className="dc-vital-name">/)
       assert.match(read('../src/index.css'), /\.dc-vital-name \{\s*width: min\(7rem, 35vw\);\s*(\/\*[\s\S]*?\*\/\s*)?min-width: 100%;\s*overflow-wrap: anywhere;/)
       // 2026-11-09 計画B3（固定し直し・意図は同じ）: 氏名の列（sticky）の地は行と同じ1人ずつ交互の地
-      assert.match(page, /<th scope="row" className=\{`sticky left-0 z-10 \$\{rowBg\} px-2 py-1 text-left font-normal`\}>/)
+      // 2026-12-26 4項目の表（本人の指示・固定し直し・意図は同じ）: 1回目の行の氏名の欄は残りの地（未入力あり＝黒・全部済み＝グレー・来所前と休みの方＝行の地）。再測定の行は行の地
+      assert.match(page, /<th scope="row" className=\{`sticky left-0 z-10 \$\{si === 0 \? nameBg : rowBg\} px-2 py-1 text-left font-normal`\}>/)
       assert.match(page, /\{DC_BULK_VITAL_ORDER\.filter\(\(f\) => f !== 'sys_bp' && f !== 'dia_bp'\)\.map\(\(f\) => \(\s*<th key=\{f\} scope="col"/)
       const head = page.slice(page.indexOf('<thead>'), page.indexOf('</thead>'))
       // 2026-11-09 計画B3（固定し直し・意図は同じ）: 再測定と状態は1つの列（見出しは「状態」・読み上げは「状態・再測定」）。その右に昼食の3列
       assert.ok(
         head.indexOf('氏名') < head.indexOf('血圧') && head.indexOf('血圧') < head.indexOf('DC_BULK_VITAL_ORDER') && head.indexOf('DC_BULK_VITAL_ORDER') < head.indexOf('状態') && head.indexOf('状態') < head.indexOf('再測定') && head.indexOf('再測定') < head.indexOf('主食'),
       )
+      // 2026-12-26 4項目の表（本人の指示・固定し直し）: その右は 機能訓練｜主食｜副食｜排泄｜特記（水分の列は外した）
+      assert.ok(head.indexOf('再測定') < head.indexOf('機能訓練') && head.indexOf('機能訓練') < head.indexOf('主食') && head.indexOf('副食') < head.indexOf('排泄') && head.indexOf('排泄') < head.indexOf('特記'))
+      assert.doesNotMatch(head, /水分/)
       // 表が枠より広い時だけ手がかりを出す（定時バイタルと同じ）
       assert.match(page, /const check = \(\) => \{\s*setTableScrolls\(el\.scrollWidth > el\.clientWidth \+ 1\)\s*setTableScrollsY\(el\.scrollHeight > el\.clientHeight \+ 1\)\s*setTableBoxWidth\(el\.clientWidth\)/)
       assert.match(page, /表は横にスクロールできます（氏名の列は左に残ります）/)
@@ -114,10 +119,12 @@ if (DC === null) {
       assert.match(
         page,
         // 2026-11-10 計画D（固定し直し・意図は同じ）: 氏名は1段（入らない時は省略記号）・同じ段の右に申し送りの印「⚑」。札は2段目のまま
-        /<span className="flex min-w-0 items-baseline text-base font-bold leading-tight text-link">\s*<span className="min-w-0 truncate">\{nameOf\(row\.residentId\)\}<\/span>\s*\{markMk !== null \? \([\s\S]*?\) : null\}\s*<span className="sr-only">\s*さんの1日の記録を開く\s*\{markMk === 'live' \? '（申し送り済み）' : markMk === 'pending' \? '（申し送りは送信待ち）' : markMk === 'stopped' \? '（申し送りは止まっています）' : ''\}\s*<\/span>\s*<\/span>\s*<span className="text-sm leading-tight text-ink2">\s*\{\(blankCount \?\? 0\) > 0 \? <DaycareRowBlankMark lead \/> : null\}\s*\{basis\}\s*<\/span>\s*<\/Link>/,
+        // 2026-12-26 4項目の表（本人の指示・固定し直し・仕様の変更）: 氏名の字は欄の地に合わせる（nameInk）。2段目は、到着した方は「残り n」／「済」（fourNameLine・個人の基準は「・個別」）、
+        // 来所前・休みの方は今までどおり基準の札。行の印「▲未」は氏名の欄の黒地に替えた
+        /<span className=\{`flex min-w-0 items-baseline text-base font-bold leading-tight \$\{nameInk\}`\}>\s*<span className="min-w-0 truncate">\{nameOf\(row\.residentId\)\}<\/span>\s*\{markMk !== null \? \([\s\S]*?\) : null\}\s*<span className="sr-only">\s*さんの1日の記録を開く\s*\{markMk === 'live' \? '（申し送り済み）' : markMk === 'pending' \? '（申し送りは送信待ち）' : markMk === 'stopped' \? '（申し送りは止まっています）' : ''\}\s*<\/span>\s*<\/span>\s*\{remLine !== null \? \([\s\S]{0,700}?\) : \(\s*<span className="text-sm leading-tight text-ink2">\{basis\}<\/span>\s*\)\}\s*<\/Link>/,
       )
       // 「1回目（時刻）」は再測定の回がある方だけ
-      assert.match(page, /\{slots\.length > 1 \? \(\s*<span className="block text-sm leading-tight text-ink2">1回目/)
+      assert.match(page, /\{slots\.length > 1 \? \(\s*<span className=\{`block text-sm leading-tight \$\{nameSub\}`\}>1回目/)
       assert.match(page, /\{abnormal && isLast \? \(\s*<button[\s\S]{0,200}onClick=\{\(\) => addRecheck\(row, slot\)\}/)
       assert.match(page, /＋再測定/)
     })
@@ -125,9 +132,11 @@ if (DC === null) {
       // 2026-11-09 計画B2（固定し直し・意図は同じ）: 前回の値は 14px（text-xs・leading-tight）で「前回」を付けて出す。空の枠には「未」の字を添え、
       // 前回が無い空の枠は「未」だけ。反証 軽2: 「未」と「前回…」は横に並べる（左右の余白の分だけ中身を広げる -mx-1）
       // 2026-11-10 未測定（固定し直し・意図は同じ）: 〔未測定〕の印のある欄は先に「未測定」の字（値の無い欄の中身は同じ）
+      // 2026-12-26 4項目の表（本人の指示・固定し直し・仕様の変更）: 到着した方の空の欄は黒地に白の「未」だけ（前回の値はテンキーの案内の行と読み上げ）。
+      // 来所前・休みの方の空の欄は今までどおり小さく薄い「前回…」（無ければ「—」）
       assert.match(
         page,
-        /\) : v === null \? \(\s*(\{\}\s*)?<span className="-mx-1 flex items-center gap-1 whitespace-nowrap">\s*\{blank \? <DaycareBlankTag \/> : null\}\s*\{pv \|\| !blank \? \(\s*<span className="font-num text-xs leading-tight text-ink3" aria-hidden="true">\s*\{pv \? `前回\$\{fmtVal\(f, pv\.value\)\}` : '—'\}/,
+        /\) : v === null \? \(\s*(\/\/[^\n]*\n\s*)*black \? \([\s\S]{0,300}?未\s*<\/span>\s*\) : \(\s*<span className="-mx-1 flex items-center gap-1 whitespace-nowrap">\s*<span className="font-num text-xs leading-tight text-ink3" aria-hidden="true">\s*\{pv \? `前回\$\{fmtVal\(f, pv\.value\)\}` : '—'\}/,
       )
       assert.match(page, /\{lv !== null \? <span aria-hidden="true">\{LEVEL_MARK\[lv\]\}<\/span> : null\}/)
       assert.match(page, /\{lv !== null \? <span className="text-sm font-bold leading-tight text-ink">\{word\.split\('・'\)\[0\]\}<\/span> : null\}/)
@@ -138,7 +147,8 @@ if (DC === null) {
       // 2026-11-09 計画B3（固定し直し・意図は同じ）: 列は10（昼食の3列を足した）。同じ行に昼食・水分の知らせも出す（縦に並べる space-y-1）
       assert.match(
         page,
-        /<td colSpan=\{DAYCARE_VITAL_FIELDS\.length \+ 5\} className="p-0">\s*<div className="w-0 min-w-full">\s*<div className="sticky left-0 space-y-1 px-2 pb-2" style=\{\{ maxWidth: tableBoxWidth > 0 \? tableBoxWidth : undefined \}\}>\s*\{detail \? \(\s*<SlotStatus /,
+        // 2026-12-26 4項目の表（本人の指示・固定し直し）: 列は12（機能訓練・排泄・特記を足し、水分を外した）
+        /<td colSpan=\{DAYCARE_VITAL_FIELDS\.length \+ 7\} className="p-0">\s*<div className="w-0 min-w-full">\s*<div className="sticky left-0 space-y-1 px-2 pb-2" style=\{\{ maxWidth: tableBoxWidth > 0 \? tableBoxWidth : undefined \}\}>\s*\{detail \? \(\s*<SlotStatus /,
       )
     })
     it('送信中・保存済みも読み上げる（role="status"）・保存済みでも送信待ちが動けば詳しい文を出す（#45 の反証 軽3・軽4）', () => {

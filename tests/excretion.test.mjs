@@ -727,7 +727,11 @@ describe('静的な見張り（読むだけ・個人情報を残さない）', (
     //   GAS の URL へは送らない（読み込むのはこの2つだけ）ことを下で確かめる
     const dbSrc = readFileSync(join(root, 'lib/db.ts'), 'utf8')
     assert.match(dbSrc, /\nimport \{ clearExcretionCache, setExcretionDbReader \} from '\.\/excretionClient'\n/)
-    assert.deepEqual(users.sort(), ['lib/cachedReads.ts', 'lib/db.ts', 'pages/AlertsPage.tsx', 'pages/DaycarePersonPage.tsx', 'pages/GlanceBoardPage.tsx', 'pages/GlancePage.tsx', 'pages/KartePage.tsx'])
+    // pages/DaycareFourColumns.tsx はデイの4項目の表（2026-12-26 本人の指示）の排泄の列が fetchExcretion（読むだけ・全員分の写しを1回）を呼ぶ。
+    //   書き込みの経路を持たない（回数を出し、〔開く ›〕で排泄ケアアプリへ移るだけ）ことを下で確かめる
+    const fourSrc = readFileSync(join(root, 'pages/DaycareFourColumns.tsx'), 'utf8')
+    assert.match(fourSrc, /\nimport \{ excretionDayBlank, excretionFailMessage, excretionViewFor, fetchExcretion, MSG_EXCRETION_UNCONFIGURED \} from '\.\.\/lib\/excretionClient'\nimport type \{ HbSnapshot \} from '\.\.\/lib\/excretionClient'\n/)
+    assert.deepEqual(users.sort(), ['lib/cachedReads.ts', 'lib/db.ts', 'pages/AlertsPage.tsx', 'pages/DaycareFourColumns.tsx', 'pages/DaycarePersonPage.tsx', 'pages/GlanceBoardPage.tsx', 'pages/GlancePage.tsx', 'pages/KartePage.tsx'])
   })
 
   it('カルテ: 排泄の欄（karte-excretion）を食事・水分の次に置き、移動ボタンと ?sec= の許可リストにも入る', () => {

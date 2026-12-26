@@ -184,11 +184,19 @@ describe('静的検査', () => {
     assert.match(nav, /排泄<span className="ml-1 text-sm">（別アプリ）<\/span>\s*<span className="sr-only">：排泄ケアアプリのデイの表示へ移ります<\/span>/)
     // 2026-11-09 計画B3（固定し直し・意図は同じ）: バイタル一括と食事一括は1つの画面（バイタル・食事＝DaycareVitalsMealsPage・current="vitalsMeals"）にした
     for (const [f, cur] of [
-      ['DaycareVitalsMealsPage', 'vitalsMeals'],
       ['DaycareActivityBulkPage', 'activity'],
       ['DaycareTrainingPage', 'training'],
     ])
       assert.match(code(`../src/pages/${f}.tsx`), new RegExp(`<DaycareNav current="${cur}" handoff=\\{\\(\\) => writeDaycareHandoffFor\\(\\{ rows: board\\?\\.rows \\?\\? null, residents, boardDay: data\\?\\.day \\?\\? null, today \\}\\)\\} />`), f)
+    // 2026-12-26 4項目の表（本人の指示・固定し直し・意図は同じ）: バイタル・食事の画面は、切り替えの〔排泄〕と、表の排泄の列の〔開く ›〕が同じ書き直し（handoff）を使う。
+    // 書く中身（一覧を読んだ日 data.day）は同じ。〔開く ›〕も押した直前・中クリック・長押しのメニューで書く
+    {
+      const vmp = code('../src/pages/DaycareVitalsMealsPage.tsx')
+      assert.match(vmp, /const handoff = \(\) => writeDaycareHandoffFor\(\{ rows: board\?\.rows \?\? null, residents, boardDay: data\?\.day \?\? null, today \}\)/)
+      assert.match(vmp, /<DaycareNav current="vitalsMeals" handoff=\{handoff\} \/>/)
+      const fourSrc = code('../src/pages/DaycareFourColumns.tsx')
+      assert.match(fourSrc, /href=\{haibenAppHref\(residents\.find\(\(r\) => r\.id === rid\)\?\.source_id\)\}[\s\S]{0,200}?onClick=\{handoff\}\s*onAuxClick=\{handoff\}\s*onContextMenu=\{handoff\}/)
+    }
     assert.match(person, /href=\{haibenAppHref\(resident\?\.source_id\)\}\s*onClick=\{\(\) => writeDaycareHandoffFor\(\{ rows: board\?\.rows \?\? null, residents, boardDay: data\?\.day \?\? null, today \}\)\}/)
     // 確認の反証 軽1: 1人の画面のリンクも中クリック・長押しのメニューで書く
     const link = person.slice(person.indexOf('href={haibenAppHref('), person.indexOf('排泄ケアアプリで記録する'))

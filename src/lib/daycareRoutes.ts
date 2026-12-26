@@ -20,3 +20,15 @@ export function vitalsMealsRedirect(search: string): string {
   const day = new URLSearchParams(search).get('day')
   return day === null || day === '' ? DAYCARE_VITALS_MEALS_PATH : `${DAYCARE_VITALS_MEALS_PATH}?day=${encodeURIComponent(day)}`
 }
+
+/**
+ * 機能訓練の画面のルート（業務日は ?day= で持つ。今日は付けない）。機能訓練の画面（DaycareTrainingPage.tsx の trainingPath）と同じ道。
+ * バイタル・食事の表の機能訓練の欄から移る時に使う（2026-12-26。画面の部品を読み込まずに道だけを作る＝表示を遅くしない）
+ */
+export const DAYCARE_TRAINING_PATH = '/record/daycare/training'
+export function trainingRoutePath(day: string, today: string): string {
+  return `${DAYCARE_TRAINING_PATH}${day === today ? '' : `?day=${day}`}`
+}
+
+/** デイの今日の一覧のルート（水分を入れられる1人の画面への入口。2026-12-26: バイタル・食事の表から水分の列を外した時の行き先） */
+export const DAYCARE_TODAY_PATH = '/record/daycare'
