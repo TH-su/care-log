@@ -48,6 +48,18 @@ describe('この方の画面', { skip: P === null ? 'TypeScript を直接読め�
     const c = read('../src/components/PersonScreens.tsx')
     assert.match(c, /<Link\s+to=\{daycareTo\}\s+className="[^"]*min-h-tap[^"]*"\s*>\s*デイの記録\s*<\/Link>/)
     assert.match(c, /links\.length === 0 && daycareTo === undefined\) return null/)
-    assert.match(read('../src/pages/KartePage.tsx'), /<PersonScreens resident=\{resident\} daycareTo=\{`\/record\/daycare\/person\/\$\{resident\.id\}`\} \/>/)
+    // 2026-12-26 本人の指示（固定し直し）: デイを使う方（直近 90 日に到着・休みの記録がある方）にだけ出す
+    const karte = read('../src/pages/KartePage.tsx')
+    assert.match(karte, /daycareTo=\{daycareUserId === resident\.id \? `\/record\/daycare\/person\/\$\{resident\.id\}` : undefined\}/)
+    assert.match(karte, /fetchUsesDaycare\(residentId, addDays\(todayIso\(\), -DAYCARE_USER_LOOKBACK_DAYS\)\)/)
+    // 別の方へ移る時は印を消し、遅れて届いた答えは捨てる・読めない時は出さない
+    assert.match(karte, /setDaycareUserId\(null\)\s*fetchUsesDaycare/)
+    assert.match(karte, /if \(alive && uses\) setDaycareUserId\(residentId\)/)
+    const db = read('../src/lib/db.ts')
+    const fn = db.slice(db.indexOf('export async function fetchUsesDaycare'), db.indexOf('export async function fetchDaycareAttendanceMonth'))
+    // 1件あるかだけを読む（番号の列だけ・1行だけ・消した記録は数えない）
+    assert.match(fn, /\.select\('id'\)/)
+    assert.match(fn, /\.is\('deleted_at', null\)\s*\.limit\(1\)/)
+    assert.match(fn, /if \(res\.error !== null\) throw/)
   })
 })

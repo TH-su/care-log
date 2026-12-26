@@ -8750,6 +8750,29 @@ async function readDaycareMonthPages(
  * 読む列は 0041 からある列（DAYCARE_ATTENDANCE_COLS）。自動の印の列（0047）は数えに使わないので読まない（列の有る無しで読み直さない）。
  * 2000件を超えたら例外（DAYCARE_MSG.monthTooMany）
  */
+/** カルテの「デイの記録」を出すかを決める時にさかのぼる日数（2026-12-26 本人の指示「デイを使う方だけに絞って」・日数は仮置き） */
+export const DAYCARE_USER_LOOKBACK_DAYS = 90
+
+/**
+ * その方が「デイを使う方」か（sinceIso 以降に、到着・帰宅・休みの記録が1件でもあるか）。
+ * 1件あるかだけを見る（番号の列だけ・1行だけ）。カルテの表示を待たせないよう、画面はこの答えを待たずに出す。
+ * 読めない時は投げる（画面は「デイの記録」を出さない）。
+ */
+export async function fetchUsesDaycare(residentId: number, sinceIso: string): Promise<boolean> {
+  assertDay(sinceIso)
+  if (!Number.isSafeInteger(residentId) || residentId <= 0) return false
+  const sb = await getClient()
+  const res = (await sb
+    .from('daycare_attendance')
+    .select('id')
+    .eq('resident_id', residentId)
+    .gte('day', sinceIso)
+    .is('deleted_at', null)
+    .limit(1)) as unknown as Res<unknown>
+  if (res.error !== null) throw daycareReadError(res)
+  return Array.isArray(res.data) && res.data.length > 0
+}
+
 export async function fetchDaycareAttendanceMonth(monthKey: string): Promise<DaycareAttendance[]> {
   const range = monthRange(monthKey)
   if (range === null) throw new DbError('server', DAYCARE_MSG.badMonth)
