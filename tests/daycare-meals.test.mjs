@@ -128,9 +128,9 @@ if (DP === null) {
     it('主食・副食の選択肢は拒食なら「食べた」に戻して送る・状態は「食べた／拒食」だけ（外出・入院の選択肢は出さない）・おやつは画面に出さない', () => {
       // 2026-10-28 昼食だけの表にした（固定し直し・意図は同じ）: 0〜10 のボタン・〔拒食〕のボタンは端末の選択肢（—・0〜10・拒食）に。
       // 送る値は lunchSelectPatch（数字・「—」は拒食なら「食べた」に戻す＝withEaten と同じ・「拒食」は { status: 'refused' }。下の純ロジックで確かめる）
-      assert.match(page, /const patch = lunchSelectPatch\(f, e\.target\.value, lunch\?\.status\)\s*if \(patch !== null\) void saveMeal\(lt, patch\)/)
-      // 2026-12-26 4項目の表（本人の指示・固定し直し・意図は同じ）: 選択肢の一覧（option）にふつうの地と字を付けた（黒地の選択肢の上で読めるように）。中身は同じ
-      assert.match(page, /\{LUNCH_SELECT_OPTIONS\.map\(\(o\) => \(\s*<option key=\{o\.value\} value=\{o\.value\} className="bg-surface font-normal text-ink">/)
+      // 2026-12-30（本人の指示・固定し直し・仕様の変更）: 端末の選択肢を、主食・副食が左右に並ぶ窓（MealPad）を開くボタンに変えた。送る値の決まりは同じ
+      assert.match(page, /const patch = lunchSelectPatch\(f, n === null \? '' : String\(n\), lunch\?\.status\)\s*if \(patch !== null\) void saveMeal\(lt, patch\)/)
+      assert.match(page, /onClick=\{\(\) => void saveMeal\(lt, \{ status: 'refused' \}\)\}/)
       assert.doesNotMatch(page, /status: 'out'|status: 'hospital'/)
       // おやつ（meals の snack）の欄・ボタン・知らせは画面に出さない（記録・1人の画面・care-log のおやつはそのまま）
       assert.doesNotMatch(page, /DAYCARE_SNACK_CHOICES|snackLabel|'snack'|おやつ/)
@@ -364,7 +364,7 @@ if (DP === null) {
       const iName = screenBody.indexOf('<th scope="row"')
       const iCells = screenBody.indexOf("lunch.cells(row.residentId, rem !== null ? 'four' : 'plain')")
       assert.ok(iName > 0 && iName < screenBody.indexOf('DC_BULK_VITAL_ORDER.map') && screenBody.indexOf('addRecheck(row, slot)') < iCells)
-      const iSel = body.indexOf('<select')
+      const iSel = body.indexOf('<MealPad')
       assert.ok(iSel > 0 && body.indexOf('<form') < 0, '選択肢だけ（水分の form は無い）')
       assert.match(body, /\{\(\['main_amount', 'side_amount'\] as const\)\.map\(\(f\) => \{/)
     })
@@ -396,8 +396,9 @@ if (DP === null) {
       assert.match(page, /const detail = lunchNote \|\| otherStatus !== null \|\| showSource/)
       assert.doesNotMatch(page + screen, /nameNotes/)
     })
-    it('主食・副食は端末の選択肢（44px・text-lg）。読み上げは見えている列の名前で始まる・押せない時（旗・未来の日）は disabled', () => {
-      assert.match(body, /<select\s+value=\{v\}\s+disabled=\{!canWrite\}\s+aria-label=\{`\$\{AMOUNT_WORD\[f\]\}：\$\{name\}さん（いま: \$\{now\}）`\}/)
+    it('主食・副食は窓を開くボタン（44px・text-lg）。読み上げは見えている列の名前で始まる・押せない時（旗・未来の日）は disabled', () => {
+      // 2026-12-30（本人の指示・固定し直し・仕様の変更）: 端末の選択肢を、主食・副食が左右に並ぶ窓（MealPad）を開くボタンに変えた
+      assert.match(body, /<button\s+type="button"\s+disabled=\{!canWrite\}\s+aria-expanded=\{padOpen\}\s+aria-label=\{`\$\{AMOUNT_WORD\[f\]\}：\$\{name\}さん（いま: \$\{now\}）`\}/)
       assert.match(page, /const AMOUNT_WORD: Record<LunchAmountField, string> = \{ main_amount: '主食', side_amount: '副食' \}/)
       assert.match(body, /const v = lunchSelectValue\(lunch, f\)/)
       // いまの値は画面に出している値（送信待ち・順番待ちを重ねた mealShownFor）
