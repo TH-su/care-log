@@ -166,7 +166,7 @@ describe('静的検査: 統合した画面（計画B3）', () => {
     // 2026-12-26 4項目の表（本人の指示・固定し直し）: 昼食は2列（主食・副食の選択肢と〔完食〕）。水分の欄（form）は外した
     const cells = lunch.slice(lunch.indexOf("const cells = (rid: number, tone: 'four' | 'plain' = 'plain')"), lunch.indexOf('const notes = (rid: number)'))
     assert.match(cells, /\{\(\['main_amount', 'side_amount'\] as const\)\.map\(\(f\) => \{/)
-    assert.ok(cells.indexOf('<select') > 0 && cells.indexOf('<form') < 0)
+    assert.ok(cells.indexOf('<MealPad') > 0 && cells.indexOf('<form') < 0)
     // 再測定の行と、昼食の欄を出さない方（「全員」で出した休み・入院中の方）は空の欄で列の数をそろえる
     // 2026-11-09 計画B3 の反証の直し（固定し直し・意図は同じ）（軽3）: 昼食を読めない時は、昼食の3列に「読み込めません」（押せない）
     assert.match(body, /\{lunchRow \? \(\s*lunch\.cells\(row\.residentId, rem !== null \? 'four' : 'plain'\)\s*\) : si === 0 && inBulk && lunchFailed \? \(\s*(\/\/[^\n]*\n\s*)?<td colSpan=\{2\} className="px-2 py-1 text-sm text-ink2">\s*<span aria-hidden="true">— <\/span>\s*読み込めません\s*<\/td>\s*\) : \(/)
@@ -483,15 +483,11 @@ describe('色（tokens.css・tailwind.config.js・計画B3）', () => {
 describe('反証の直し（計画B3）', () => {
   const body = screen.slice(screen.indexOf('<tbody>'), screen.indexOf('</tbody>'))
   const db = read('../src/lib/db.ts')
-  it('中1: 主食・副食の選択肢は数字キー（半角・全角・テンキーの数字）を止める。矢印・Enter・Space・Tab などは止めない', () => {
-    if (DP !== null) {
-      for (const k of ['0', '1', '5', '9', '０', '９']) assert.equal(DP.lunchSelectKeyBlocked(k), true, k)
-      for (const k of ['ArrowDown', 'ArrowUp', 'Enter', ' ', 'Tab', 'Escape', 'Backspace', 'a', '.', '10', '']) assert.equal(DP.lunchSelectKeyBlocked(k), false, k)
-    }
+  it('中1: 主食・副食は押すと窓を開くボタン（KT の後にフォーカスが移っても、打ち続けた数字で値が変わらない）', () => {
+    // 2026-12-30（本人の指示・固定し直し・仕様の変更）: 端末の選択肢を、主食・副食が左右に並ぶ窓（MealPad）を開くボタンに変えた（頭文字選びが無いので、数字キーを止める処理は外した）
     const cells = lunch.slice(lunch.indexOf("const cells = (rid: number, tone: 'four' | 'plain' = 'plain')"), lunch.indexOf('const notes = (rid: number)'))
-    assert.match(cells, /<select[\s\S]*?onKeyDown=\{\(e\) => \{\s*if \(lunchSelectKeyBlocked\(e\.key\)\) e\.preventDefault\(\)\s*\}\}[\s\S]*?onChange=/)
-    // 主食・副食の両方（同じ map の中の1つの select）
-    assert.equal((cells.match(/<select/g) ?? []).length, 1)
+    assert.doesNotMatch(cells, /<select|<input|onKeyDown/)
+    assert.match(cells, /data-dc-lunch-main=\{f === 'main_amount' \? rid : undefined\}\s*onClick=\{\(e\) => setPad\(/)
   })
   it('中2: テンキーを出している間は〔元に戻す〕の知らせをテンキーの上に出す（--toast-bottom）。ほかの画面の知らせの位置は今のまま', () => {
     const ui = code('../src/components/ui.tsx')

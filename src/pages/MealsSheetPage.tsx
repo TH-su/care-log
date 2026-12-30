@@ -29,7 +29,6 @@ import {
 } from 'react'
 import { createPortal } from 'react-dom'
 import type {
-  CSSProperties,
   FocusEvent as ReactFocusEvent,
   KeyboardEvent as ReactKeyboardEvent,
   MutableRefObject,
@@ -91,6 +90,8 @@ import type { CellTarget } from '../lib/presence'
 import { BUSY_RING, BusyMark, PresenceSummary, RowBusyMark } from '../components/presence'
 import { RecorderBar } from '../components/RecorderBar'
 import { ConflictResolver } from '../components/ConflictResolver'
+import { CellPopover, POPOVER_W_WIDE } from '../components/CellPopover'
+import { MealPad } from '../components/MealPad'
 import type { ConflictResolution, ConflictTarget } from '../components/ConflictResolver'
 import {
   CELLS_PENDING_REASON,
@@ -124,8 +125,6 @@ import type { MealField } from '../lib/conflict'
 const SLOTS: MealSlot[] = ['breakfast', 'lunch', 'dinner']
 /** 主食・副食の入力上限（現行スプシと同じ 0〜10） */
 const AMOUNT_MAX = 10
-/** 窓に並べる数字（0〜10 の11段階） */
-const AMOUNTS = Array.from({ length: AMOUNT_MAX + 1 }, (_, n) => n)
 /** 水分の加算チップ（ui-design §6・食事一括画面と同じ刻み） */
 const FLUID_STEPS = [100, 150, 200] as const
 /** 食事の状態4値（未選択＝喫食として扱う） */
@@ -349,13 +348,6 @@ interface SaveTarget {
   slot: MealSlot
 }
 
-/** 吹き出しを出す位置（画面座標。親セルの実測から毎回作り直す） */
-interface AnchorPos {
-  left: number
-  top?: number
-  bottom?: number
-}
-
 /** 保存できていない状態だけを記号で示す（色だけに頼らない。文言はトーストと通知バーが担う） */
 const PHASE_MARK: Partial<Record<RowPhase, { mark: string; label: string; cls: string }>> = {
   queued: { mark: '⚠', label: '未送信', cls: 'text-warn' },
@@ -577,202 +569,6 @@ function writeLegendOpen(open: boolean): void {
   }
 }
 
-// ── 吹き出し（セルに紐づく小さなパネル） ──────────────────────
-
-/** パネルの幅。見た目は Tailwind の w-64（16rem）で与え、この数値は画面端の丸め計算にだけ使う */
-const POPOVER_W = 256
-/** セルとパネルの間隔（8px グリッド＝--sp-2 と同値） */
-const POPOVER_GAP = 8
-
-interface CellPopoverProps {
-  label: string
-  onClose: () => void
-  /** 渡すと、この見出しの右に〔閉じる〕を置く（下の段を作らない＝背の高い窓を短くする）。無ければ〔閉じる〕は下 */
-  head?: ReactNode
-  children: ReactNode
-}
-
-/**
- * セルの直下に出す非モーダルの吹き出し。
- * - DOM 上はセル（td）の中に置くので、セル内の入力欄から Tab でそのまま中身へ入れる
- * - position: fixed で表の横スクロール枠に切り取られないようにし、位置は親セルの実測から出す
- *   （スクロール・リサイズでは閉じずに追従する。入力中に画面が動いても編集が中断しない）
- * - Esc と枠外タップで閉じる
- * - mousedown の既定動作を止めて、入力中のセルからフォーカスが外れないようにする
- */
-function CellPopover({ label, onClose, head, children }: CellPopoverProps) {
-  const ref = useRef<HTMLDivElement>(null)
-  const [pos, setPos] = useState<AnchorPos | null>(null)
-
-  // 親セルの現在位置から吹き出しの位置を出す（開いた時点の座標を持ち回らない＝ずれない）
-  const place = useCallback(() => {
-    const el = ref.current
-    const cell = el?.parentElement
-    if (!el || !cell) return
-    const r = cell.getBoundingClientRect()
-    const maxLeft = Math.max(POPOVER_GAP, window.innerWidth - POPOVER_W - POPOVER_GAP)
-    const left = Math.min(Math.max(POPOVER_GAP, r.left), maxLeft)
-    // 高さは実測（食事の窓は水分の窓より高い）。下 → 上の順に入る方へ出す
-    const h = el.offsetHeight
-    const below = r.bottom + POPOVER_GAP
-    if (below + h + POPOVER_GAP <= window.innerHeight) {
-      setPos({ left, top: below })
-      return
-    }
-    if (r.top - POPOVER_GAP - h >= POPOVER_GAP) {
-      setPos({ left, bottom: window.innerHeight - r.top + POPOVER_GAP })
-      return
-    }
-    // 上にも下にも入らない時（iPhone など）は、画面の中に収まる高さまで寄せ、押したセルを隠さないよう横へ逃がす。
-    // 横にも空きが無ければ重なる（どの方のどの食事かは窓の見出しに出している）
-    const top = Math.max(POPOVER_GAP, window.innerHeight - POPOVER_GAP - h)
-    const right = r.right + POPOVER_GAP
-    const leftSide = r.left - POPOVER_GAP - POPOVER_W
-    setPos({ left: right <= maxLeft ? right : leftSide >= POPOVER_GAP ? leftSide : left, top })
-  }, [])
-
-  useLayoutEffect(() => {
-    place()
-  }, [place])
-
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') onClose()
-    }
-    const onPointer = (e: PointerEvent) => {
-      const el = ref.current
-      if (!el) return
-      const t = e.target
-      // 吹き出しの中と、吹き出しを抱えているセルの中は「外側」とみなさない
-      if (t instanceof Node && (el.contains(t) || el.parentElement?.contains(t))) return
-      onClose()
-    }
-    window.addEventListener('keydown', onKey)
-    window.addEventListener('pointerdown', onPointer, true)
-    window.addEventListener('scroll', place, true)
-    window.addEventListener('resize', place)
-    return () => {
-      window.removeEventListener('keydown', onKey)
-      window.removeEventListener('pointerdown', onPointer, true)
-      window.removeEventListener('scroll', place, true)
-      window.removeEventListener('resize', place)
-    }
-  }, [onClose, place])
-
-  // 位置が決まるまでは描画しない（一瞬だけ左上に出るのを防ぐ）
-  const style: CSSProperties = pos
-    ? { position: 'fixed', left: pos.left, top: pos.top, bottom: pos.bottom }
-    : { position: 'fixed', left: 0, top: 0, visibility: 'hidden' }
-
-  const closeButton = (
-    <button
-      type="button"
-      onClick={onClose}
-      className="min-h-tap shrink-0 rounded border border-border-strong px-4 text-base text-ink"
-    >
-      閉じる
-    </button>
-  )
-
-  return (
-    <div
-      ref={ref}
-      data-cell-popover=""
-      role="group"
-      aria-label={label}
-      style={style}
-      onMouseDown={(e) => e.preventDefault()}
-      className="z-40 max-h-screen w-64 overflow-y-auto rounded-lg border border-border-strong bg-surface p-3 text-base text-ink"
-    >
-      {head ? (
-        <div className="flex items-start justify-between gap-gap">
-          <div className="min-w-0">{head}</div>
-          {closeButton}
-        </div>
-      ) : null}
-      {children}
-      {head ? null : <div className="mt-3 flex justify-end">{closeButton}</div>}
-    </div>
-  )
-}
-
-// ── 食事の窓の中の数字（0〜10）と〔完食〕 ──────────────────────
-
-interface MealPadProps {
-  field: AmountField
-  /** 画面に出ている値（サーバー値＋控え） */
-  meal: Pick<Meal, 'main_amount' | 'side_amount' | 'status'>
-  /** 主食／副食を切り替える */
-  onField: (field: AmountField) => void
-  /** 値を保存する。next があれば続けてその欄へ移り、無ければ窓を閉じる */
-  onSave: (patch: MealPatch, next: AmountField | null) => void
-}
-
-/**
- * セルを押すと出る窓の数字（2026-12-30 本人の指示「タップしたら0〜10の数字が出て来て、選択すると数字が入る」「完食ボタンは窓の中に置き、
- * 押したら主食・副食の両方に 10」）。押した時点で保存する。主食を選んだ時、副食がまだ空なら続けて副食へ移る（2回押せば1食が終わる）。
- * 外出・入院・拒食の食事で数字・〔完食〕を選んだ時は「食べた」に戻す（デイの昼食と同じ。戻さないと入れた数字が画面に出ない）
- */
-function MealPad({ field, meal, onField, onSave }: MealPadProps) {
-  const eaten: MealPatch = meal.status == null || meal.status === 'eaten' ? {} : { status: 'eaten' }
-  const full = meal.main_amount === AMOUNT_MAX && meal.side_amount === AMOUNT_MAX && eaten.status === undefined
-  const pick = (n: number | null) =>
-    onSave(
-      { [field]: n, ...(n === null ? {} : eaten) } as MealPatch,
-      n !== null && field === 'main_amount' && meal.side_amount == null ? 'side_amount' : null,
-    )
-  const on = 'border-primary bg-primary font-bold text-primary-ink'
-  const off = 'border-border bg-surface text-ink'
-  return (
-    <>
-      <button
-        type="button"
-        aria-pressed={full}
-        aria-label="完食（主食・副食とも10）"
-        onClick={() => onSave({ main_amount: 10, side_amount: 10, ...eaten }, null)}
-        className={`mt-2 min-h-tap w-full rounded border text-base font-bold ${full ? on : 'border-primary bg-surface text-primary'}`}
-      >
-        完食（主・副とも 10）
-      </button>
-      <div role="group" aria-label="数字を入れる欄" className="mt-2 flex gap-gap">
-        {(['main_amount', 'side_amount'] as const).map((f) => (
-          <button
-            key={f}
-            type="button"
-            aria-pressed={field === f}
-            onClick={() => onField(f)}
-            className={`tabular min-h-tap flex-1 rounded border text-base ${field === f ? 'border-2 border-primary font-bold text-ink' : 'border-border text-ink2'}`}
-          >
-            {`${MEAL_FIELD_NAME[f]} ${meal[f] ?? '未'}`}
-          </button>
-        ))}
-      </div>
-      <div role="group" aria-label={`${MEAL_FIELD_NAME[field]}の量を選ぶ`} className="mt-2 grid grid-cols-4 gap-gap">
-        {AMOUNTS.map((n) => (
-          <button
-            key={n}
-            type="button"
-            aria-pressed={meal[field] === n}
-            onClick={() => pick(n)}
-            className={`tabular min-h-tap min-w-tap rounded border text-lg ${meal[field] === n ? on : off}`}
-          >
-            {n}
-          </button>
-        ))}
-        <button
-          type="button"
-          aria-label={`${MEAL_FIELD_NAME[field]}を未入力に戻す`}
-          disabled={meal[field] == null}
-          onClick={() => pick(null)}
-          className="min-h-tap min-w-tap rounded border border-border bg-surface text-base text-ink2 disabled:opacity-60"
-        >
-          消す
-        </button>
-      </div>
-    </>
-  )
-}
-
 // ── 主食・副食の半セル ───────────────────────────────────────
 
 interface AmountHalfProps {
@@ -783,6 +579,7 @@ interface AmountHalfProps {
   disabled: boolean
   toneClass: string
   editing: boolean
+  editSeq: number
   editText: string
   editInvalid: boolean
   inputRef: RefObject<HTMLInputElement>
@@ -808,7 +605,7 @@ interface AmountHalfProps {
 }
 
 /**
- * 1セル分の主食／副食。タップでその場が入力欄に変わり、すぐ下の窓に 0〜10 の数字が出る（MealPad・2026-12-30 本人の指示）。
+ * 1セル分の主食／副食。タップでその場が入力欄に変わり、1つの窓に主食・副食の 0〜10 が左右に並ぶ（MealPad・2026-12-30 本人の指示）。
  * 行の高さはスプシ実測 22px 固定のため 44px のタップ領域は確保できない。
  * 代わりにセル全面を当たり判定にし、拡大は操作バーの倍率切替（ZoomBar）で行う
  * （sheet-contracts §4 の但し書き。読み上げは aria-label で担保する）。
@@ -820,6 +617,7 @@ function AmountHalf({
   disabled,
   toneClass,
   editing,
+  editSeq,
   editText,
   editInvalid,
   inputRef,
@@ -838,6 +636,7 @@ function AmountHalf({
   if (editing) {
     return (
       <AmountInput
+        key={editSeq}
         initialText={editText}
         editInvalid={editInvalid}
         inputRef={inputRef}
@@ -1183,6 +982,8 @@ const MealsRow = memo(function MealsRow({
                 const slotLabel = MEAL_SLOT_LABEL[slot]
                 const target: SaveTarget = { residentId: r.id, day: d, slot }
                 const editing = edit != null && edit.key === key ? edit : null
+                /** 窓を開いた時に画面に出ていた値（保存の基準） */
+                const startCells = () => (editStartRef.current?.key === key ? editStartRef.current.cells : undefined)
                 // 他の端末がこの食事（主食・副食・状態のどれか）を入力中（Presence）
                 const busy = presence.cellBusy(
                   (['main_amount', 'side_amount', 'status', 'note'] as const).map((field) => ({
@@ -1240,6 +1041,7 @@ const MealsRow = memo(function MealsRow({
                           disabled={!canInput}
                           toneClass={toneClass}
                           editing={editing?.field === 'main_amount'}
+                          editSeq={editing?.seq ?? 0}
                           editText={editText}
                           editInvalid={editInvalid}
                           inputRef={editInputRef}
@@ -1258,6 +1060,7 @@ const MealsRow = memo(function MealsRow({
                           disabled={!canInput}
                           toneClass={toneClass}
                           editing={editing?.field === 'side_amount'}
+                          editSeq={editing?.seq ?? 0}
                           editText={editText}
                           editInvalid={editInvalid}
                           inputRef={editInputRef}
@@ -1278,6 +1081,7 @@ const MealsRow = memo(function MealsRow({
                       <CellPopover
                         label={`${r.name} ${dayLabel} ${slotLabel} の入力`}
                         onClose={() => commitAndClose(true)}
+                        width={POPOVER_W_WIDE}
                         head={
                           <>
                             {/* 窓がセルに重なる端末でも取り違えないよう、氏名も出す */}
@@ -1287,22 +1091,24 @@ const MealsRow = memo(function MealsRow({
                         }
                       >
                         <MealPad
-                          field={editing.field}
-                          meal={eff}
-                          onField={(f) => {
-                            // キーボードで打ちかけの数字を先に確定する（状態を選ぶ時と同じ）
-                            if (f === editing.field || !commitAmount()) return
-                            openAmount(target, f, eff[f])
+                          main={absentStatus ? null : eff.main_amount}
+                          side={absentStatus ? null : eff.side_amount}
+                          onPick={(f, n) => {
+                            // もう片方の欄にキーボードで打ちかけの数字があれば先に確定する（状態を選ぶ時と同じ）
+                            if (f !== editing.field && !commitAmount()) return
+                            // 外出・入院・拒食の時は「食べた」に戻す（戻さないと入れた数字が画面に出ない・デイの昼食と同じ）
+                            saveMeal(target, { [f]: n, ...(absentStatus ? { status: 'eaten' } : {}) } as MealPatch, false, startCells())
+                            // 窓は開いたまま（選んだ数字の色が変わる）。セルの入力欄も選んだ値にそろえる
+                            openAmount(target, f, n)
                           }}
-                          onSave={(patch, next) => {
+                          onFull={() => {
                             saveMeal(
                               target,
-                              patch,
+                              { main_amount: AMOUNT_MAX, side_amount: AMOUNT_MAX, ...(absentStatus ? { status: 'eaten' } : {}) },
                               false,
-                              editStartRef.current?.key === key ? editStartRef.current.cells : undefined,
+                              startCells(),
                             )
-                            if (next) openAmount(target, next, eff[next])
-                            else closeEdit(true)
+                            closeEdit(true)
                           }}
                         />
                         <p className="mt-3 text-sm text-ink2">食事の状態</p>
@@ -1324,7 +1130,7 @@ const MealsRow = memo(function MealsRow({
                                     target,
                                     { status: o.value },
                                     false,
-                                    editStartRef.current?.key === key ? editStartRef.current.cells : undefined,
+                                    startCells(),
                                   )
                                   closeEdit(true)
                                 }}
@@ -1480,6 +1286,8 @@ export interface MealsSheetPageProps {
 
 interface EditTarget extends SaveTarget {
   key: string
+  /** 開くたびに増える番号。窓で数字を選んだ時、入力欄を作り直して選んだ値を出す（打ちかけの字を残さない） */
+  seq: number
   field: AmountField
 }
 
@@ -1545,6 +1353,7 @@ export function MealsSheetPage({
   const [editText, setEditText] = useState('')
   /** 入力中の文字の控え（打つたびは state にしない＝表全体を描き直さない。確定はここを読む） */
   const editTextRef = useRef('')
+  const editSeqRef = useRef(0)
   const onEditText = useCallback((v: string) => {
     editTextRef.current = v
   }, [])
@@ -3027,6 +2836,7 @@ export function MealsSheetPage({
       }
       setEdit({
         key: mealKey(t.residentId, t.day, t.slot),
+        seq: (editSeqRef.current += 1),
         residentId: t.residentId,
         day: t.day,
         slot: t.slot,
