@@ -559,6 +559,20 @@
     letter-spacing: inherit;
   }
 }
+/* 食事一覧で窓を開いている1食: 主食・副食の2マスをまとめて1つの枠で囲み、地もそろえる（2026-12-31 本人の指示）。
+   デイの枠・入力中の点線・量の濃淡より優先する（クラスを重ねて強める）。片方だけの入力欄の枠は出さない（打つ先は欄の中の縦棒で分かる） */
+@media screen {
+  .cl-meal-open.cl-meal-open.cl-meal-open {
+    outline: 3px solid var(--c-focus);
+    outline-offset: -2px;
+    background: var(--c-surface);
+  }
+  .cl-meal-open input:focus-visible {
+    outline: none;
+    box-shadow: none;
+    border-radius: 0;
+  }
+}
 /* 記号を持つセルは数字側もわずかに詰めて余裕を作る（:has 非対応環境では何も起きない） */
 .sheet-cell:has(> .sheet-mark) {
   letter-spacing: -0.02em;
