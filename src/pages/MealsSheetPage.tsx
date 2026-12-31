@@ -1003,8 +1003,9 @@ const MealsRow = memo(function MealsRow({
                     style={{ width: W_MEAL2, minWidth: W_MEAL2, height: ROW_H }}
                     // 位置の基準（relative）は「✎」を置く時だけ付ける（2026-10-18 iPhone のカクつき対策）。全部のマスに付けると
                     // 11日×38人で約1,250個の重ねて描く単位ができ、指で動かすたびの描き直しが重くなる。吹き出しは fixed なので要らない
+                    // 窓を開いている間は、主食・副食の2マスをまとめて1つの枠で囲む（cl-meal-open・2026-12-31 本人の指示）
                     // デイの枠は、他の端末が入力中の間は出さない（入力中の点線と同じ線になって取り違えるため・#46 の反証 中2）
-                    className={`${CELL_BASE} ${shadeClass} ${busy ? `relative ${BUSY_RING}` : ''}${dc && !busy ? ' cl-dc-frame' : ''}`}
+                    className={`${CELL_BASE} ${shadeClass} ${busy ? `relative ${BUSY_RING}` : ''}${dc && !busy ? ' cl-dc-frame' : ''}${editing ? ' cl-meal-open' : ''}`}
                   >
                     {busy && busyId ? <BusyMark busy={busy} id={busyId} /> : null}
                     {absentStatus ? (

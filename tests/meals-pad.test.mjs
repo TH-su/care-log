@@ -33,4 +33,10 @@ describe('食事の窓', () => {
   it('端末の画面キーボードは出さない（窓が隠れるため）。物理キーボードの入力欄は残す', () => {
     assert.match(sheet.slice(sheet.indexOf('function AmountInput(')), /inputMode="none"/)
   })
+  it('施設は窓を開いている間、主食・副食の2マスをまとめて1つの枠で囲み、片方だけの枠は出さない（2026-12-31 本人の指示）', () => {
+    assert.match(sheet, /\$\{editing \? ' cl-meal-open' : ''\}/)
+    const css = read('../src/styles/sheet.css')
+    assert.match(css, /\.cl-meal-open\.cl-meal-open\.cl-meal-open \{\s*outline: 3px solid var\(--c-focus\);/)
+    assert.match(css, /\.cl-meal-open input:focus-visible \{\s*outline: none;\s*box-shadow: none;/)
+  })
 })
