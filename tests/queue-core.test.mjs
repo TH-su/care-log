@@ -460,6 +460,61 @@ if (A === null) {
     })
   })
 
+  describe('送信待ちが残り始めた時刻の一覧（事務所への知らせ・2027-01-01・統合 0296）', () => {
+    afterEach(reset)
+
+    it('退避 op は1件ずつ・バイタルは1行を1件として、いちばん古い欄の時刻を返す。値・行の番号は返さない・控えを書き換えない', async () => {
+      A.__testHooks.setClient(offline().client)
+      assert.deepEqual(A.queueUnsentTimes(), { ats: [], bad: false })
+      const t0 = Date.now()
+      assert.equal(await A.insertFluid(fluidInput()), 'queued')
+      assert.equal(await A.saveVitalEdits(ROUTINE, { temp: { value: 38.2, base: null } }), 'queued')
+      assert.equal(await A.saveVitalEdits(ROUTINE, { pulse: { value: 71, base: null } }), 'queued')
+      const box = JSON.parse(lsStore.get('cl_sendQueue2'))
+      const k = Object.keys(box.rows)[0]
+      const first = Math.min(...Object.values(box.rows[k].edits).map((e) => e.at))
+      const before = JSON.stringify([...lsStore])
+      const r = A.queueUnsentTimes()
+      assert.equal(r.bad, false)
+      assert.equal(r.ats.length, A.queuePending())
+      assert.equal(r.ats.length, 2)
+      assert.ok(r.ats.includes(first))
+      assert.ok(r.ats.every((v) => typeof v === 'number' && v >= t0 && v <= Date.now()))
+      assert.deepEqual(Object.keys(r).sort(), ['ats', 'bad'])
+      assert.equal(JSON.stringify([...lsStore]), before)
+      // 同じ端末のほかのタブが控えた分も数える
+      assert.equal(B.queueUnsentTimes().ats.length, 2)
+    })
+
+    it('読めない控えがある時は bad（「無くなった」と知らせない）', async () => {
+      lsStore.set('cl_sendQueue', '{壊れた')
+      assert.equal(A.queueUnsentTimes().bad, true)
+      lsStore.clear()
+      lsStore.set('cl_sendQueue2', '{壊れた')
+      assert.equal(A.queueUnsentTimes().bad, true)
+    })
+
+    it('送り終えたら一覧から消える', async () => {
+      A.__testHooks.setClient(offline().client)
+      assert.equal(await A.insertFluid(fluidInput()), 'queued')
+      const srv = legacyServer()
+      A.__testHooks.setClient(srv.client)
+      await A.flushQueue(true)
+      assert.equal(A.queuePending(), 0)
+      assert.deepEqual(A.queueUnsentTimes(), { ats: [], bad: false })
+    })
+  })
+
+  // 数え方の置き場: 画面の起動の前に置き、この画面からは送らない（送るのは care-tools の部品だけ）
+  it('数え方の置き場は、アプリの名前 cl と時刻の一覧だけを渡す', async () => {
+    const { readFileSync } = await import('node:fs')
+    const main = readFileSync(new URL('../src/main.tsx', import.meta.url), 'utf8')
+    const src = readFileSync(new URL('../src/lib/unsentSource.ts', import.meta.url), 'utf8')
+    assert.ok(main.indexOf('placeUnsentSource()') > 0 && main.indexOf('placeUnsentSource()') < main.indexOf('createRoot('))
+    assert.match(src, /SUUnsentSource = \{ app: 'cl', list: queueUnsentTimes \}/)
+    assert.doesNotMatch(src, /fetch\(/)
+  })
+
   describe('★F41 手直し 送れていない申し送りの変更は、欄ごとに「入力した職員」を持つ（記入者とは別）', () => {
     afterEach(reset)
 
