@@ -20,7 +20,7 @@
 // - 選んだ階は画面ごとの UI 状態として保存し、一覧にある階と照合して復元する（F68・原則11）
 
 import { memo, useCallback, useEffect, useId, useMemo, useRef, useState } from 'react'
-import type { FocusEvent as ReactFocusEvent } from 'react'
+import type { FocusEvent as ReactFocusEvent, ReactNode } from 'react'
 import {
   FORBIDDEN_REASON,
   DbError,
@@ -39,6 +39,8 @@ import {
   subscribeChanges,
 } from '../lib/db'
 import { daycareArrivalKey } from '../lib/daycare'
+// 〔完食〕の判定と送る値はデイの昼食と同じ純関数を使う（判定を二重に持たない）
+import { isLunchFull, lunchFullPatch } from '../lib/daycarePerson'
 import { useDaycareArrivals } from '../hooks/useDaycareArrivals'
 import type { ChangeInfo, PendingCellRow } from '../lib/db'
 import { getActorId, touchActivity } from '../lib/actor'
@@ -418,6 +420,8 @@ interface AmountRowProps {
   busyId?: string
   /** この欄に入った・離れた・押しただけ（Presence へ伝える） */
   presence?: PresenceHandlers
+  /** 数字の並びの後ろに置く押す所（主食の〔完食〕） */
+  trailing?: ReactNode
 }
 
 /** まとまり（主食・副食・状態）に入った／離れたを Presence へ伝える受け口 */
@@ -431,7 +435,7 @@ interface PresenceHandlers {
  * 44×44 のボタン11個。選択中は「色＋太字」だけに頼らず、
  * ラベル横に選択値を文字で出す（未選択は「未入力」）＋ aria-pressed を付ける。
  */
-function AmountRow({ label, groupLabel, value, onPick, busy = null, busyId, presence }: AmountRowProps) {
+function AmountRow({ label, groupLabel, value, onPick, busy = null, busyId, presence, trailing }: AmountRowProps) {
   return (
     // relative: 他の端末が入力中の「✎」をまとまりの角に置く（高さ・位置を変えない）
     <div className={`relative mt-3 ${busy ? BUSY_RING_OUTSIDE : ''}`} {...presence}>
@@ -466,6 +470,7 @@ function AmountRow({ label, groupLabel, value, onPick, busy = null, busyId, pres
             </button>
           )
         })}
+        {trailing}
       </div>
     </div>
   )
@@ -499,6 +504,8 @@ interface MealRowProps {
   canUndoFluid: boolean
   onAmount: (residentId: number, field: 'main_amount' | 'side_amount', value: number, shown: number | null) => void
   onStatus: (residentId: number, value: MealStatus, shown: MealStatus | null) => void
+  /** 〔完食〕: 主食・副食とも 10 で保存する（押した時に画面に出ていた3つの値を基準に渡す） */
+  onFull: (residentId: number, main: number | null, side: number | null, status: MealStatus | null) => void
   onFluid: (residentId: number, ml: number) => void
   onUndoFluid: (residentId: number) => void
   onReload: () => void
@@ -544,6 +551,7 @@ const MealRow = memo(function MealRow({
   canUndoFluid,
   onAmount,
   onStatus,
+  onFull,
   onFluid,
   onUndoFluid,
   onReload,
@@ -597,6 +605,8 @@ const MealRow = memo(function MealRow({
   const shade = shadeSlot ? mealShade({ main_amount: main, side_amount: side, status } as Meal) : null
   // A3: 水分の目標に対する割合（未送信の分も含める＝一覧の合計と同じ）
   const fluidProg = fluidProgress(fluidMl + queuedMl, target)
+
+  const full = isLunchFull({ main_amount: main, side_amount: side, status })
 
   const addExtra = () => {
     const ml = parseFluidMl(extra)
@@ -669,6 +679,19 @@ const MealRow = memo(function MealRow({
         busy={busyMain}
         busyId={`${uid}-busy-main`}
         presence={handlers('main_amount')}
+        // 〔完食〕（デイの昼食と同じ言葉・同じ決まり）: 1回押すと主食・副食とも 10 で保存する。行を増やさず、主食の数字の並びの後ろに置く。
+        // 外出・入院・拒食の時は「食べた」に戻す。記録済みの値を上書きした時は、数字を押した時と同じ〔元に戻す〕が出る。画面だけ
+        trailing={
+          <button
+            type="button"
+            aria-pressed={full}
+            aria-label={`完食（主食・副食とも10）：${resident.name}さん`}
+            onClick={() => onFull(resident.id, main, side, status)}
+            className={`min-h-tap min-w-tap whitespace-nowrap rounded border border-primary text-sm font-bold disabled:opacity-60 print:hidden ${full ? 'bg-primary text-primary-ink' : 'bg-surface text-primary'}`}
+          >
+            完食
+          </button>
+        }
       />
       <AmountRow
         label="副食"
@@ -1708,6 +1731,14 @@ export function MealsGridPage({
     [saveMeal],
   )
 
+  const onFull = useCallback(
+    (residentId: number, main: number | null, side: number | null, status: MealStatus | null) => {
+      // 送る値はデイの〔完食〕と同じ（主食・副食とも 10。外出・入院・拒食なら「食べた」に戻す）。保存は数字・状態と同じ1本の道
+      saveMeal(residentId, lunchFullPatch(status) as MealPatch, slotRef.current, false, { main_amount: main, side_amount: side, status })
+    },
+    [saveMeal],
+  )
+
   /**
    * まとまりを操作した（押した・フォーカスした）ことを Presence へ伝える（今日・いま選んでいる食事の区分）。
    * 最後の操作から PRESENCE_TOUCH_HOLD_MS で取り消す。戻り値は blur で早めに取り消す関数
@@ -2365,6 +2396,7 @@ export function MealsGridPage({
                   canUndoFluid={undoFluids[r.id] != null}
                   onAmount={onAmount}
                   onStatus={onStatus}
+                  onFull={onFull}
                   onFluid={onFluid}
                   onUndoFluid={onUndoFluid}
                   onReload={onReload}
