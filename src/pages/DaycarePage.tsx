@@ -65,7 +65,7 @@ import { fetchAllResidents, fetchBathDay, fetchResidentsFromAll, fetchResidentTa
 import { personPath } from '../lib/daycarePerson'
 import { contactPath } from '../lib/daycareContact'
 import { daycareMonthPath, initialDayFromUrl } from '../lib/daycareMonth'
-import { DAYCARE_VITALS_MEALS_PATH, careNotesPath } from '../lib/daycareRoutes'
+import { DAYCARE_CARE_PATH, DAYCARE_VITALS_MEALS_PATH, careNotesPath } from '../lib/daycareRoutes'
 import type { DaycareActivity } from '../lib/daycareActivity'
 import { loadDaycareDayParts } from '../lib/daycareDayLoad'
 import type { DaycareDayReaders } from '../lib/daycareDayLoad'
@@ -218,7 +218,7 @@ const REST_BTN =
   'inline-flex min-h-tap min-w-tap items-center justify-center rounded border-2 border-border-strong bg-surface px-1.5 text-sm font-bold text-ink disabled:border-border disabled:text-ink3'
 
 /**
- * デイの画面の上の切り替え（今日／バイタル／食事／排泄／活動／機能訓練）。今いる画面は塗りと aria-current で示す。
+ * デイの画面の上の切り替え（今日／バイタル／食事／排泄／活動／機能訓練／個別記録）。今いる画面は塗りと aria-current で示す。
  * 〔排泄〕（2026-10-25 §9.7）は別のアプリ（排泄ケアアプリのデイの表示）へ同じタブで移る＝Link でなく a。押した直前に handoff を呼ぶ
  * （今日の一覧を持つ画面は受け渡しのキーを書き直す。今日の一覧が無い画面は渡さない＝書かずに移る）
  * pending（2026-11-09 計画B）: 今日の画面だけ、〔バイタル・食事〕〔活動一括〕〔機能訓練〕に未入力の数（計画B2: それぞれの一括の画面の
@@ -232,12 +232,11 @@ export function DaycareNav({
   handoff,
   pending,
 }: {
-  /** 'care'＝個別記録の画面（2026-12-30）。切り替えの項目には無い（1180px で1段に収めるため・入口は今日の画面の下と活動一括） */
   current: 'today' | 'vitalsMeals' | 'activity' | 'training' | 'care'
   handoff?: () => void
   pending?: DaycareNavPending
 }) {
-  const items: { key: 'today' | 'vitalsMeals' | 'activity' | 'training'; to: string; label: string; cats: readonly DaycareCategory[] }[] = [
+  const items: { key: 'today' | 'vitalsMeals' | 'activity' | 'training' | 'care'; to: string; label: string; cats: readonly DaycareCategory[] }[] = [
     { key: 'today', to: '/record/daycare', label: '今日（到着・休み）', cats: [] },
     // 2026-11-09 計画B3: バイタル一括（2026-10-22）と食事一括（今日の画面の改善 2回目・2026-10-24）を1つの画面に
     { key: 'vitalsMeals', to: DAYCARE_VITALS_MEALS_PATH, label: 'バイタル・食事', cats: ['vitals', 'meals'] },
@@ -245,6 +244,8 @@ export function DaycareNav({
     { key: 'activity', to: '/record/daycare/bulk', label: '活動一括', cats: ['activity'] },
     // 段階3a（2026-10-23）: 個別機能訓練（配置と実施記録）
     { key: 'training', to: '/record/daycare/training', label: '機能訓練', cats: ['training'] },
+    // 2026-12-31 本人指示: 個別記録（言葉を押して文にする画面）を機能訓練の右に
+    { key: 'care', to: DAYCARE_CARE_PATH, label: '個別記録', cats: [] },
   ]
   // 2026-11-09 代表者の指示（1画面に多く）: 押せる高さ 44px は保ち、文字と左右の余白を詰める（どの画面でも上の段が1段で収まるように）
   const navCls = 'flex min-h-tap items-center rounded border border-border-strong bg-surface px-3 text-sm text-ink'
@@ -1256,7 +1257,7 @@ export function DaycarePage({ staff = undefined, actorId = null }: DaycarePagePr
           ＋ 予定にない方を追加
         </button>
         {/* 個別記録（2026-12-30 本人指示）: 言葉を押して1人5項目の文を作る画面。毎日使うので塗りのボタンにする。
-            連絡帳（2026-11-09 計画C・段階4）: この日を開く。上の切り替え（DaycareNav）には足さない（1180px で1段に収めるため） */}
+            連絡帳（2026-11-09 計画C・段階4）: この日を開く。連絡帳は上の切り替え（DaycareNav）には足さない（1180px で1段に収めるため） */}
         <Link
           to={careNotesPath(day, today)}
           className="inline-flex min-h-tap items-center rounded border border-primary bg-primary px-4 text-base font-bold text-primary-ink"
