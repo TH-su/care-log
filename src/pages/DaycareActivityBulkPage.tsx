@@ -94,6 +94,7 @@ import {
 } from '../lib/daycareProgress'
 import { addDays, fmtDayLabel, todayIso } from '../lib/format'
 import type { DaycareAttendance, DaycareDay, DaycarePlanRow, DaycarePlanSource, Resident, Staff } from '../lib/types'
+import { careNotesPath } from '../lib/daycareRoutes'
 import { useTableFit } from '../lib/useTableFit'
 import { DaycareNav } from './DaycarePage'
 
@@ -880,6 +881,12 @@ export function DaycareActivityBulkPage({ staff = undefined, actorId = null }: D
         >
           最新に更新
         </button>
+        {/* 活動を入れた後にそのまま文にする（2026-12-30）。先の日は書けないので出さない */}
+        {day <= today ? (
+          <Link to={careNotesPath(day, today)} className="inline-flex min-h-tap items-center rounded border border-primary bg-surface px-3 text-sm font-bold text-primary">
+            個別記録を書く
+          </Link>
+        ) : null}
       </div>
       {missing ? (
         <p role="alert" className="rounded-lg border border-warn bg-warn-bg p-3 text-base text-ink">

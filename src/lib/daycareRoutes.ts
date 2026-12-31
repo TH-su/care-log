@@ -46,3 +46,10 @@ export function trainingRoutePath(day: string, today: string): string {
 
 /** デイの今日の一覧のルート（水分を入れられる1人の画面への入口。2026-12-26: バイタル・食事の表から水分の列を外した時の行き先） */
 export const DAYCARE_TODAY_PATH = '/record/daycare'
+
+/** デイの個別記録の画面のルート（2026-12-30・業務日は ?day=・開く方は ?rid= で持つ。今日は付けない） */
+export const DAYCARE_CARE_PATH = '/record/daycare/notes'
+export function careNotesPath(day: string, today: string, residentId: number | null = null): string {
+  const q = [day === today ? '' : `day=${day}`, residentId === null ? '' : `rid=${residentId}`].filter((x) => x !== '').join('&')
+  return `${DAYCARE_CARE_PATH}${q === '' ? '' : `?${q}`}`
+}

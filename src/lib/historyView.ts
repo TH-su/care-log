@@ -42,6 +42,7 @@ import type {
 } from './types.ts'
 import { fmtDayLabel, fmtTimeHM } from './format.ts'
 import { BATH_SHOWN_LABEL, bathShownOf } from './bath.ts'
+import { CARE_KIND_LABEL, careKindOf } from './daycareCareText.ts'
 import { fmtMealValue, fmtVitalValue } from './conflict.ts'
 
 /** 記録の種類（表 → 画面の呼び名） */
@@ -66,6 +67,10 @@ export const HISTORY_TABLE_LABEL: Record<string, string> = {
   // デイの連絡帳（2026-11-09 計画C・0061）
   daycare_day_notes: 'デイの連絡帳（共通の一文）',
   daycare_contact_notes: 'デイの連絡帳のひと言',
+  // デイの個別記録（2026-12-30・0078）
+  daycare_care_records: 'デイの個別記録',
+  // 個別記録に職員が登録した言葉（2026-12-31・0079）
+  daycare_care_phrases: 'デイの個別記録の登録した言葉',
   // デイのバイタルの〔未測定〕の印（2026-11-10・0062。取り消すと変更の記録に残る）
   daycare_vital_unmeasured: 'デイのバイタルの未測定',
 }
@@ -192,6 +197,18 @@ const TABLE_LABEL: Record<string, Record<string, string>> = {
     behavior_note: '行動・ご様子（連絡帳）',
     printed_at: '印刷した時刻',
   },
+  // デイの個別記録（2026-12-30・0078）。picks（押した言葉の控え）は出さない（historyColumnLabel）
+  daycare_care_records: {
+    day: '日付',
+    kind: '項目',
+    body: '文',
+  },
+  // 個別記録に職員が登録した言葉（2026-12-31・0079）
+  daycare_care_phrases: {
+    kind: '項目',
+    label: 'ボタンの言葉',
+    texts: '出る文',
+  },
   // デイのバイタルの〔未測定〕の印（2026-11-10・0062）。seq はデイの測定の回・field は欄（temp など）
   daycare_vital_unmeasured: {
     day: '日付',
@@ -296,6 +313,8 @@ export function historyColumnLabel(table: string, column: string): string | null
   if (HIDDEN_COLS.has(column)) return null
   // 自動で入った記録かどうか（auto）は出さない（2026-10-01 代表指示。画面のどこにも「自動」を出さない）
   if ((table === 'bath_records' || table === 'med_admin') && column === 'auto') return null
+  // 個別記録の、押した言葉の控え（番号の並び）は出さない。残す文（body）の前後で分かる
+  if (table === 'daycare_care_records' && column === 'picks') return null
   return TABLE_LABEL[table]?.[column] ?? COMMON_LABEL[column] ?? column
 }
 
@@ -327,6 +346,11 @@ export function fmtHistoryValue(
   if (table === 'vitals' && column === 'kind') return VITAL_KIND_NAME[String(v)] ?? String(v)
   if (table === 'meals' && (column === 'main_amount' || column === 'side_amount' || column === 'status')) {
     return fmtMealValue(column, v)
+  }
+  if (table === 'daycare_care_phrases' && column === 'texts' && Array.isArray(v)) return v.map(String).join('／')
+  if ((table === 'daycare_care_records' || table === 'daycare_care_phrases') && column === 'kind') {
+    const k = careKindOf(v)
+    return k === null ? String(v) : CARE_KIND_LABEL[k]
   }
   if (table === 'meals' && column === 'meal_slot') return MEAL_SLOT_LABEL[v as MealSlot] ?? String(v)
   if (table === 'fluid_intake' && column === 'amount_ml') return `${String(v)}ml`

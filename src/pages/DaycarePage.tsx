@@ -65,7 +65,7 @@ import { fetchAllResidents, fetchBathDay, fetchResidentsFromAll, fetchResidentTa
 import { personPath } from '../lib/daycarePerson'
 import { contactPath } from '../lib/daycareContact'
 import { daycareMonthPath, initialDayFromUrl } from '../lib/daycareMonth'
-import { DAYCARE_VITALS_MEALS_PATH } from '../lib/daycareRoutes'
+import { DAYCARE_VITALS_MEALS_PATH, careNotesPath } from '../lib/daycareRoutes'
 import type { DaycareActivity } from '../lib/daycareActivity'
 import { loadDaycareDayParts } from '../lib/daycareDayLoad'
 import type { DaycareDayReaders } from '../lib/daycareDayLoad'
@@ -232,7 +232,8 @@ export function DaycareNav({
   handoff,
   pending,
 }: {
-  current: 'today' | 'vitalsMeals' | 'activity' | 'training'
+  /** 'care'＝個別記録の画面（2026-12-30）。切り替えの項目には無い（1180px で1段に収めるため・入口は今日の画面の下と活動一括） */
+  current: 'today' | 'vitalsMeals' | 'activity' | 'training' | 'care'
   handoff?: () => void
   pending?: DaycareNavPending
 }) {
@@ -1254,7 +1255,14 @@ export function DaycarePage({ staff = undefined, actorId = null }: DaycarePagePr
         >
           ＋ 予定にない方を追加
         </button>
-        {/* 連絡帳（2026-11-09 計画C・段階4）: この日を開く。上の切り替え（DaycareNav）には足さない（1180px で1段に収めるため） */}
+        {/* 個別記録（2026-12-30 本人指示）: 言葉を押して1人5項目の文を作る画面。毎日使うので塗りのボタンにする。
+            連絡帳（2026-11-09 計画C・段階4）: この日を開く。上の切り替え（DaycareNav）には足さない（1180px で1段に収めるため） */}
+        <Link
+          to={careNotesPath(day, today)}
+          className="inline-flex min-h-tap items-center rounded border border-primary bg-primary px-4 text-base font-bold text-primary-ink"
+        >
+          個別記録
+        </Link>
         <Link
           to={contactPath(day, today)}
           className="inline-flex min-h-tap items-center rounded border border-primary px-4 text-base font-bold text-primary"

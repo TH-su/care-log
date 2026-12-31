@@ -133,6 +133,9 @@ import {
   prevAttendedDays,
 } from './daycareContact'
 import type { ArrivalLike, ContactNoteField, NoteDayLike, DaycareContactNote, DaycareDayNote } from './daycareContact'
+// デイの個別記録（2026-12-30・0078）
+import { careBodyError, careKindOf, carePhraseError, cleanPhrase, readCareChoice } from './daycareCareText'
+import type { CareChoice, CareKind, CarePhrase, DaycareCareRecord } from './daycareCareText'
 import type { DueCopyRow, DueCopySettings } from './trainingDue'
 import type { TrainingDueCopyInput, TrainingDueSettingsInput, TrainingDueSyncResult } from './trainingPlanClient'
 import { clearWeightCache, setWeightDbReader } from './weightClient'
@@ -14525,4 +14528,268 @@ export async function fetchShiftSource(days: readonly string[]): Promise<ShiftSo
     shiftCache.delete(oldest)
   }
   return value
+}
+
+// ── デイ（せせらぎ）の個別記録（2026-12-30 本人指示・0078_daycare_care_records.sql） ─────────────
+// 1人・1日・1項目の文（daycare_care_records）を読む・書く。ここに足すのはこの表の関数だけ（既存の関数・送信待ちの経路は変えない）。
+// ・入力解禁は input_enabled_daycare（assertKindWritable('daycare')）。未来の日は書かない・過去の日は事務所のログインだけ（0078 のトリガ）
+// ・rev 照合の更新。他の端末が先に書いていた時は上書きせず 'conflict'（読み直した行つき）。同じ文が既に載っていれば成功（応答を失った押し直し）
+// ・送信待ち（圏外の保存）は作らない（連絡帳と同じ）。通信できない時は DbError('network') を投げ、画面は入れた文を残す
+
+const CARE_MSG = {
+  missing: 'デイの個別記録はまだ使えません（サーバー側の設定待ち）。管理者に連絡してください。',
+  offline: '保存できませんでした。通信状態を確認して、もう一度押してください（入れた文は残しています）。',
+  pastOffice: '過去の日の個別記録は、事務所のログインでだけ書けます（現場の端末は当日だけ）。',
+} as const
+const CARE_COLS = 'id,resident_id,day,kind,body,picks,recorded_by,rev'
+/** 1人の前回を探す行の上限（5項目×12回ぶん） */
+const CARE_PREV_ROWS = 60
+
+function normalizeCareRecord(row: unknown): DaycareCareRecord | null {
+  const r = asRecord(row)
+  if (!r) return null
+  const id = idNum(r.id)
+  const resident_id = idNum(r.resident_id)
+  const day = dateStr(r.day)
+  const kind = careKindOf(r.kind)
+  const body = str(r.body)
+  const rev = num(r.rev)
+  if (id === null || resident_id === null || day === null || kind === null || body === null || rev === null) return null
+  return { id, resident_id, day, kind, body, choice: readCareChoice(kind, r.picks), recorded_by: idNum(r.recorded_by), rev }
+}
+
+/** 個別記録の読み書きが「表が無い（0078 未適用）」で止まったか */
+export function isCareMissingError(e: unknown): boolean {
+  return e instanceof DbError && e.message === CARE_MSG.missing
+}
+
+function careWriteError(res: Res<unknown>): DbError {
+  if (isMissingTable(res)) return new DbError('server', CARE_MSG.missing)
+  const code = errCode(res)
+  const text = typeof res.error?.message === 'string' ? res.error.message : ''
+  if (code === '42501' && text.startsWith('daycare_care_past_office_only:')) return new DbError('server', CARE_MSG.pastOffice)
+  if (code === '22023' && text.startsWith('daycare_care_future:')) return new DbError('server', DAYCARE_MSG.future)
+  if (isAuthFail(res)) {
+    fireAuthExpired()
+    return new DbError('auth', MSG.authWrite)
+  }
+  if (isTransient(res)) return new DbError('network', CARE_MSG.offline)
+  return rejectError('保存でき', code, res.status)
+}
+
+/** その日の個別記録（全員分・削除済みを除く） */
+export async function fetchDaycareCareRecords(dayIso: string): Promise<DaycareCareRecord[]> {
+  assertDay(dayIso)
+  const sb = await getClient()
+  const res = (await sb
+    .from('daycare_care_records')
+    .select(CARE_COLS)
+    .eq('day', dayIso)
+    .is('deleted_at', null)
+    .order('id', { ascending: true })
+    .limit(MAX_ROWS)) as Res<unknown>
+  if (res.error !== null) throw isMissingTable(res) ? new DbError('server', CARE_MSG.missing) : readError(res)
+  const rows = list(res.data, normalizeCareRecord, MAX_ROWS)
+  await assertSessionIfEmpty(sb, rows.length) // anon で読んだ0件を「まだ書いていない」と出さない（F58）
+  return rows
+}
+
+/** 1人の、その日より前の個別記録（新しい順。前回の文と選んだ言葉を呼び出すため） */
+export async function fetchDaycareCarePrev(residentId: number, dayIso: string): Promise<DaycareCareRecord[]> {
+  assertDay(dayIso)
+  const sb = await getClient()
+  const res = (await sb
+    .from('daycare_care_records')
+    .select(CARE_COLS)
+    .eq('resident_id', residentId)
+    .lt('day', dayIso)
+    .is('deleted_at', null)
+    .order('day', { ascending: false })
+    .limit(CARE_PREV_ROWS)) as Res<unknown>
+  if (res.error !== null) throw isMissingTable(res) ? new DbError('server', CARE_MSG.missing) : readError(res)
+  return list(res.data, normalizeCareRecord, CARE_PREV_ROWS)
+}
+
+async function readCareLive(sb: SupabaseClient, residentId: number, dayIso: string, kind: CareKind): Promise<DaycareCareRecord | null> {
+  const res = await bounded(
+    sb
+      .from('daycare_care_records')
+      .select(CARE_COLS)
+      .eq('resident_id', residentId)
+      .eq('day', dayIso)
+      .eq('kind', kind)
+      .is('deleted_at', null)
+      .limit(1)
+      .maybeSingle(),
+  )
+  if (res.error !== null) throw careWriteError(res)
+  return res.data === null ? null : normalizeCareRecord(res.data)
+}
+
+export type CareSave = { kind: 'saved'; row: DaycareCareRecord } | { kind: 'conflict'; row: DaycareCareRecord | null }
+
+/** 1項目の文を保存する（行が無ければ足す）。base＝画面が読んだ時の行（無ければ null） */
+export async function saveDaycareCareRecord(p: {
+  residentId: number
+  day: string
+  kind: CareKind
+  body: string
+  choice: CareChoice
+  base: DaycareCareRecord | null
+  recordedBy: number | null
+  editedBy?: number | null
+}): Promise<CareSave> {
+  assertDay(p.day)
+  if (p.day > localToday()) throw new DbError('server', DAYCARE_MSG.future)
+  const why = careBodyError(p.body)
+  if (why !== null) throw new DbError('server', why)
+  await assertKindWritable('daycare')
+  const sb = await getClient()
+  const body = p.body.trim()
+  const { base } = p
+  let res: Res<unknown>
+  if (base === null) {
+    const payload = { resident_id: p.residentId, day: p.day, kind: p.kind, body, picks: p.choice, recorded_by: idNum(p.recordedBy) }
+    res = await bounded(sb.from('daycare_care_records').insert(payload).select(CARE_COLS).maybeSingle())
+    // 他の端末が先にこの項目を書いた（自然キーの一意）→ 下で読み直す
+    if (res.error !== null && !isUniqueViolation(res)) throw careWriteError(res)
+  } else {
+    res = await sendWithEditor(withEditor({ body, picks: p.choice }, p.editedBy), (x) =>
+      bounded(sb.from('daycare_care_records').update(x).eq('id', base.id).eq('rev', base.rev).is('deleted_at', null).select(CARE_COLS).maybeSingle()),
+    )
+    if (res.error !== null) throw careWriteError(res)
+    // ログインの控えが無い間（anon キーで出た）の0行は競合ではない（F58）
+    if (res.data === null && (await sessionMissing(sb))) throw new DbError('network', CARE_MSG.offline)
+  }
+  if (res.error === null && res.data !== null) {
+    kickAfterDelivered()
+    const row = normalizeCareRecord(res.data)
+    if (row === null) throw new DbError('server', MSG.broken)
+    return { kind: 'saved', row }
+  }
+  const live = await readCareLive(sb, p.residentId, p.day, p.kind)
+  return live !== null && live.body === body ? { kind: 'saved', row: live } : { kind: 'conflict', row: live }
+}
+
+/** 1項目の記録を取り消す（行は残す＝deleted_at）。他の端末が先に直していた時は消さずに 'conflict' */
+export async function removeDaycareCareRecord(base: DaycareCareRecord, by: number | null): Promise<'removed' | CareSave> {
+  await assertKindWritable('daycare')
+  const sb = await getClient()
+  const patch = { deleted_at: new Date().toISOString(), deleted_by: idNum(by) }
+  // 消した行は読み返せるが、rev が合わない時は0行
+  const res = await sendWithEditor(withEditor(patch, by), (x) =>
+    bounded(sb.from('daycare_care_records').update(x).eq('id', base.id).eq('rev', base.rev).is('deleted_at', null).select(CARE_COLS).maybeSingle()),
+  )
+  if (res.error !== null) throw careWriteError(res)
+  if (res.data !== null) {
+    kickAfterDelivered()
+    return 'removed'
+  }
+  if (await sessionMissing(sb)) throw new DbError('network', CARE_MSG.offline)
+  const live = await readCareLive(sb, base.resident_id, base.day, base.kind)
+  return live === null ? 'removed' : { kind: 'conflict', row: live }
+}
+
+// ── 個別記録に職員が登録した言葉（2026-12-31 本人指示・0079_daycare_care_phrases.sql） ─────────────
+// ボタンの言葉と、押した時に出る文（daycare_care_phrases）を読む・足す・直す・外す。書き終えた個別記録（body）には触れない。
+// 作法は上の個別記録と同じ（入力解禁・rev 照合・上書きしない・行は消さず deleted_at・送信待ちは作らない）
+
+const PHRASE_MSG = {
+  missing: '言葉の登録はまだ使えません（サーバー側の設定待ち）。管理者に連絡してください。',
+  offline: '登録できませんでした。通信状態を確認して、もう一度押してください（入れた言葉は残しています）。',
+  dup: '同じ言葉がもう登録されています。〔最新に更新〕を押して確かめてください。',
+} as const
+const PHRASE_COLS = 'id,kind,label,texts,rev'
+
+function normalizeCarePhrase(row: unknown): CarePhrase | null {
+  const r = asRecord(row)
+  if (!r) return null
+  const id = idNum(r.id)
+  const kind = careKindOf(r.kind)
+  const label = str(r.label)
+  const rev = num(r.rev)
+  const texts = Array.isArray(r.texts) ? r.texts.filter((x): x is string => typeof x === 'string' && x.trim() !== '') : []
+  if (id === null || kind === null || label === null || rev === null || texts.length === 0) return null
+  return { id, kind, label, texts, rev }
+}
+
+function phraseWriteError(res: Res<unknown>): DbError {
+  if (isMissingTable(res)) return new DbError('server', PHRASE_MSG.missing)
+  if (isUniqueViolation(res)) return new DbError('server', PHRASE_MSG.dup)
+  if (isAuthFail(res)) {
+    fireAuthExpired()
+    return new DbError('auth', MSG.authWrite)
+  }
+  if (isTransient(res)) return new DbError('network', PHRASE_MSG.offline)
+  return rejectError('保存でき', errCode(res), res.status)
+}
+
+/** 登録した言葉（全項目・登録した順・外した分を除く） */
+export async function fetchDaycareCarePhrases(): Promise<CarePhrase[]> {
+  const sb = await getClient()
+  const res = (await sb.from('daycare_care_phrases').select(PHRASE_COLS).is('deleted_at', null).order('id', { ascending: true }).limit(MAX_ROWS)) as Res<unknown>
+  if (res.error !== null) throw isMissingTable(res) ? new DbError('server', PHRASE_MSG.missing) : readError(res)
+  return list(res.data, normalizeCarePhrase, MAX_ROWS)
+}
+
+/** 'conflict' の row は今の行（null＝他の端末が外していた） */
+export type CarePhraseSave = { kind: 'saved'; row: CarePhrase } | { kind: 'conflict'; row: CarePhrase | null }
+
+async function readPhraseLive(sb: SupabaseClient, by: { id: number } | { kind: CareKind; label: string }): Promise<CarePhrase | null> {
+  const base = sb.from('daycare_care_phrases').select(PHRASE_COLS).is('deleted_at', null)
+  const res = await bounded(('id' in by ? base.eq('id', by.id) : base.eq('kind', by.kind).eq('label', by.label)).limit(1).maybeSingle())
+  if (res.error !== null) throw phraseWriteError(res)
+  return res.data === null ? null : normalizeCarePhrase(res.data)
+}
+
+/** 言葉を登録する・直す（base＝画面が読んだ行。無ければ足す） */
+export async function saveDaycareCarePhrase(p: { kind: CareKind; label: string; texts: readonly string[]; base: CarePhrase | null; by: number | null }): Promise<CarePhraseSave> {
+  const clean = cleanPhrase(p.label, p.texts)
+  const why = carePhraseError(clean, p.kind, [], null)
+  if (why !== null) throw new DbError('server', why)
+  await assertKindWritable('daycare')
+  const sb = await getClient()
+  const { base } = p
+  const same = (x: CarePhrase | null): x is CarePhrase => x !== null && x.label === clean.label && JSON.stringify(x.texts) === JSON.stringify(clean.texts)
+  if (base === null) {
+    const res = await bounded(sb.from('daycare_care_phrases').insert({ kind: p.kind, ...clean, recorded_by: idNum(p.by) }).select(PHRASE_COLS).maybeSingle())
+    if (res.error !== null) {
+      // 応答を失った押し直し: 同じ言葉と文が既に載っていれば成功
+      const live = isUniqueViolation(res) ? await readPhraseLive(sb, { kind: p.kind, label: clean.label }) : null
+      if (same(live)) return { kind: 'saved', row: live }
+      throw phraseWriteError(res)
+    }
+    const row = normalizeCarePhrase(res.data)
+    if (row === null) throw new DbError('server', MSG.broken)
+    kickAfterDelivered()
+    return { kind: 'saved', row }
+  }
+  const res = await sendWithEditor(withEditor({ ...clean }, p.by), (x) =>
+    bounded(sb.from('daycare_care_phrases').update(x).eq('id', base.id).eq('rev', base.rev).is('deleted_at', null).select(PHRASE_COLS).maybeSingle()),
+  )
+  if (res.error !== null) throw phraseWriteError(res)
+  const row = res.data === null ? null : normalizeCarePhrase(res.data)
+  if (row !== null) {
+    kickAfterDelivered()
+    return { kind: 'saved', row }
+  }
+  if (await sessionMissing(sb)) throw new DbError('network', PHRASE_MSG.offline)
+  const live = await readPhraseLive(sb, { id: base.id })
+  return same(live) ? { kind: 'saved', row: live } : { kind: 'conflict', row: live }
+}
+
+/** 登録から外す（行は残す＝deleted_at）。他の端末が先に直していた時は外さずに今の行を返す */
+export async function removeDaycareCarePhrase(base: CarePhrase, by: number | null): Promise<'removed' | CarePhrase> {
+  await assertKindWritable('daycare')
+  const sb = await getClient()
+  const res = await sendWithEditor(withEditor({ deleted_at: new Date().toISOString(), deleted_by: idNum(by) }, by), (x) =>
+    bounded(sb.from('daycare_care_phrases').update(x).eq('id', base.id).eq('rev', base.rev).is('deleted_at', null).select(PHRASE_COLS).maybeSingle()),
+  )
+  if (res.error !== null) throw phraseWriteError(res)
+  if (res.data !== null) {
+    kickAfterDelivered()
+    return 'removed'
+  }
+  if (await sessionMissing(sb)) throw new DbError('network', PHRASE_MSG.offline)
+  return (await readPhraseLive(sb, { id: base.id })) ?? 'removed'
 }

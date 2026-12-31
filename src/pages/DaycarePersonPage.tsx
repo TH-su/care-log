@@ -119,7 +119,7 @@ import {
   readDaycareDayAhead,
   settleQueuedFluid,
 } from '../lib/daycarePerson'
-import { vitalsMealsPathFor } from '../lib/daycareRoutes'
+import { careNotesPath, vitalsMealsPathFor } from '../lib/daycareRoutes'
 import { daycareDayPath } from '../lib/daycareMonth'
 import { excretionDayBlank, excretionFailMessage, excretionViewFor, fetchExcretion, MSG_EXCRETION_UNCONFIGURED, MSG_STOOL_DAY_ONLY } from '../lib/excretionClient'
 import type { ExcretionView } from '../lib/excretionClient'
@@ -976,6 +976,12 @@ export function DaycarePersonPage({ staff = undefined, actorId = null }: Daycare
         >
           最新に更新
         </button>
+        {/* 個別記録（2026-12-30）: この方を開く。先の日は書けないので出さない */}
+        {day <= today ? (
+          <Link to={careNotesPath(day, today, residentId)} className="inline-flex min-h-tap items-center rounded border border-primary bg-surface px-3 text-base font-bold text-primary">
+            個別記録を書く
+          </Link>
+        ) : null}
         <div className="flex flex-wrap items-center gap-gap" role="group" aria-label="日付">
         <button
           type="button"

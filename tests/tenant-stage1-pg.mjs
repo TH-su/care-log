@@ -33,7 +33,7 @@ const STUB_TABLES = ['kv_entries', 'master_residents', 'tenants']
  * 2026-11-10 未測定（固定し直し・意図は同じ）: 0062 の〔未測定〕の印の表も同じ（27表の数は変えない）
  * 2026-11-19 確認欄（固定し直し・意図は同じ）: 0065 の日報の確認欄の表も同じ（27表の数は変えない）
  */
-export const LATER_TENANT_TABLES = ['daycare_day_notes', 'daycare_contact_notes', 'daycare_vital_unmeasured', 'daily_read_checks']
+export const LATER_TENANT_TABLES = ['daycare_day_notes', 'daycare_contact_notes', 'daycare_vital_unmeasured', 'daily_read_checks', 'daycare_care_records', 'daycare_care_phrases']
 const A = '00000000-0000-0000-0000-0000000000aa'
 const B = '00000000-0000-0000-0000-0000000000bb'
 
