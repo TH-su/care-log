@@ -162,6 +162,10 @@ describe('配線と規律（静的検査）', () => {
     assert.match(app, /'\/record\/daycare\/notes'\) return 'デイ 個別記録'/)
     for (const f of ['DaycarePage', 'DaycareActivityBulkPage', 'DaycarePersonPage']) assert.match(code(`../src/pages/${f}.tsx`), /to=\{careNotesPath\(day, today/, f)
   })
+  it('デイの画面の上の切り替えで、機能訓練の右に個別記録がある（2026-12-31 本人指示）', () => {
+    const s = code('../src/pages/DaycarePage.tsx')
+    assert.match(s, /key: 'training'[^\n]*\},\s*\{ key: 'care', to: DAYCARE_CARE_PATH, label: '個別記録', cats: \[\] \},\s*\]/)
+  })
   it('変更の記録に読める名前で出る（言葉の控えは出さない）', () => {
     assert.equal(HV.HISTORY_TABLE_LABEL.daycare_care_records, 'デイの個別記録')
     assert.equal(HV.historyColumnLabel('daycare_care_records', 'body'), '文')
