@@ -434,7 +434,8 @@ describe('今日の要注意の画面と入口（App.tsx・MorePage）', () => {
     assert.doesNotMatch(more, /'daycare'/)
     const bottom = s.slice(s.indexOf('const NAV_BOTTOM'), s.indexOf('const NAV_RAIL'))
     assert.deepEqual([...bottom.matchAll(/view: '([a-zA-Z]+)'/g)].map((m) => m[1]), ['daily', 'vitalsSheet', 'mealsSheet', 'karte', 'daycare', 'more'])
-    assert.match(s, /<ul className="grid grid-cols-6">/)
+    // 2026-12-31 固定し直し: 下のタブに印 cl-nav-tabs を足した（文字を大きくした端末で名前が欠けない上限を、下のタブだけに掛けるため）。6列の並びはそのまま
+    assert.match(s, /<ul className="cl-nav-tabs grid grid-cols-6">/)
   })
 
   it('MorePage: 「今日の要注意」の入口（既存の項目の並びは変えず末尾に足す）', () => {

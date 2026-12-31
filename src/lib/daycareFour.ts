@@ -138,6 +138,15 @@ export function specialNoteWithPhrase(current: string, phrase: string): string {
   if (cur.split('・').includes(phrase)) return cur
   return `${cur}・${phrase}`
 }
+/**
+ * 決まった文のボタンの付け外し（2026-12-31 反証レビューの軽い指摘）: 入っていなければ足し（specialNoteWithPhrase）、入っていれば、その文だけを外す
+ * （ほかの文・自由に書いた文は残す）
+ */
+export function specialNoteTogglePhrase(current: string, phrase: string): string {
+  const parts = current.trim().split('・')
+  if (!parts.includes(phrase)) return specialNoteWithPhrase(current, phrase)
+  return parts.filter((x) => x !== phrase).join('・')
+}
 /** 表の欄に出す短い形（長ければ先頭だけ＋「…」。改行は空白に） */
 export function specialNoteShort(text: string, max: number = SPECIAL_NOTE_SHOWN): string {
   const chars = [...text.replace(/\s+/g, ' ').trim()]
@@ -145,21 +154,29 @@ export function specialNoteShort(text: string, max: number = SPECIAL_NOTE_SHOWN)
 }
 
 /**
- * その日・その方の特記（生きている申し送りのうち、鍵が特記のもの）の文を、書いた順に並べる。
- * rows＝その日のデイの申し送り（鍵・取り消しの印つき）。受信した行を信じない: 日・人の違う鍵は捨てる
+ * その日・その方の特記の行（生きている申し送りのうち、鍵が特記のもの）を、書いた順に並べる（2026-12-31: 表の中の取り消しの一覧が、欄の文と同じ行を使う）。
+ * rows＝その日のデイの申し送り（鍵・取り消しの印つき）。受信した行を信じない: 日・人の違う鍵・本文が空の行は捨てる
  */
+export function specialNoteRowsOf<T extends { clientKey: string | null; deleted: boolean; body: string; residentId: number | null }>(
+  rows: readonly T[],
+  day: string,
+  residentId: number,
+): T[] {
+  const out: T[] = []
+  for (const r of rows) {
+    if (r.deleted || r.residentId !== residentId) continue
+    const k = parseSpecialNoteKey(r.clientKey)
+    if (k === null || k.day !== day || k.residentId !== residentId) continue
+    if (r.body.trim() !== '') out.push(r)
+  }
+  return out
+}
+
+/** その日・その方の特記の文（specialNoteRowsOf の行の本文。前後の空白は落とす） */
 export function specialNotesOf(
   rows: readonly { clientKey: string | null; deleted: boolean; body: string; residentId: number | null }[],
   day: string,
   residentId: number,
 ): string[] {
-  const out: string[] = []
-  for (const r of rows) {
-    if (r.deleted || r.residentId !== residentId) continue
-    const k = parseSpecialNoteKey(r.clientKey)
-    if (k === null || k.day !== day || k.residentId !== residentId) continue
-    const t = r.body.trim()
-    if (t !== '') out.push(t)
-  }
-  return out
+  return specialNoteRowsOf(rows, day, residentId).map((r) => r.body.trim())
 }

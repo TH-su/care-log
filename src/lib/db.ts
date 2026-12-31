@@ -10054,6 +10054,37 @@ export async function fetchDaycareVitalsLive(dayIso: string): Promise<KeyedVital
   return list(res.data, normalizeKeyedVital, DAYCARE_DAY_ROWS).filter((v) => isDaycareVitalKey(v.client_key))
 }
 
+/**
+ * メニューの「デイ」の札「未n」（2026-12-31）のための、その日のデイの測定。fetchDaycareVitals と同じ中身（live＝生きている行・keys＝取り消した行も
+ * 含むキーの全部）を、問い合わせ1本で読む（取り消しの印の列を一緒に読んで端末で分ける。全画面で数分に1回読むので本数を増やさない）
+ */
+export async function fetchDaycareVitalsForBadge(dayIso: string): Promise<{ live: KeyedVital[]; keys: string[] }> {
+  assertDay(dayIso)
+  const sb = await getClient()
+  const res = (await sb
+    .from('vitals')
+    .select(`${VITAL_COLS},client_key,deleted_at`)
+    .eq('measured_on', dayIso)
+    .like('client_key', 'dc:%')
+    .order('id', { ascending: true })
+    .limit(MAX_ROWS)) as Res<unknown>
+  if (res.error !== null) throw readError(res)
+  const live: KeyedVital[] = []
+  const keys: string[] = []
+  if (Array.isArray(res.data)) {
+    for (const r of res.data) {
+      const rec = asRecord(r)
+      const k = str(rec?.client_key)
+      if (rec === null || k === null || !isDaycareVitalKey(k)) continue
+      keys.push(k)
+      if (rec.deleted_at !== null && rec.deleted_at !== undefined) continue
+      const v = normalizeKeyedVital(rec)
+      if (v !== null) live.push(v)
+    }
+  }
+  return { live, keys }
+}
+
 // ── 1人の画面のバイタルの推移（直近の回・2026-11-10 計画F）。読むだけ・SQL／表／RPC は足さない ─────────────
 // （〔未測定〕の印の列と正規化は下の〔未測定〕の節の UNMEASURED_COLS・normalizeUnmeasured を使う。印の節には vitals を読む処理を置かない）
 
@@ -10372,6 +10403,7 @@ export async function markDaycareVitalUnmeasured(p: {
     kickAfterDelivered()
     const row = normalizeUnmeasured(res.data)
     if (row === null) throw new DbError('server', MSG.broken)
+    notifyLocalWrite('daycare_vital_unmeasured', { id: row.id, day: row.day }) // メニューの「デイ」の札を読み直す合図（2026-12-31）
     return row
   }
   // 他の端末が先に同じ欄に印を付けた（自然キーの一意）→ 今ある印を使う
@@ -10411,6 +10443,7 @@ export async function clearDaycareVitalUnmeasured(row: DaycareVitalUnmeasured, o
     if (res.error !== null) throw unmeasuredWriteError(res, UNMEASURED_MSG.offlineClear)
     if (res.data !== null) {
       kickAfterDelivered()
+      notifyLocalWrite('daycare_vital_unmeasured', { id: target.id, day: target.day }) // メニューの「デイ」の札を読み直す合図（2026-12-31）
       return true
     }
     // ログインの控えが無い間（anon キーで出た）の0行は競合ではない（F58）。外せなかった扱い（押し直してもらう）

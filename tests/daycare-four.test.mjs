@@ -219,7 +219,8 @@ describe('静的検査: 4項目の欄（DaycareFourColumns.tsx）', () => {
     assert.match(four, /fetchTrainingSessions\(/)
     const writes = four.match(/\b(save\w+|insert\w+|update\w+|delete\w+|softDelete\w+|upsert\w+|discard\w+)\(/g) ?? []
     // saveNote は特記の窓の〔申し送りにする〕（中で呼ぶのは insertNote だけ）。機能訓練の書き込みはこのファイルに無い
-    assert.deepEqual([...new Set(writes.map((w) => w.slice(0, -1)))].sort(), ['insertNote', 'saveNote'], '書くのは特記の申し送りだけ')
+    // 2026-12-31 特記の取り消し（固定し直し・仕様の変更）: 特記の窓の〔取り消す〕で、日報と同じ deleteNote を呼ぶ（取り消しの処理を写して持たない）
+    assert.deepEqual([...new Set(writes.map((w) => w.slice(0, -1)))].sort(), ['deleteNote', 'insertNote', 'saveNote'], '書くのは特記の申し送り（残す・取り消す）だけ')
     assert.doesNotMatch(four, /supabase|\.from\(|\.rpc\(/)
     // 機能訓練の画面は、欄を押した時に初めて読み込む（先に丸ごと読み込まない＝表の表示を遅くしない）
     assert.doesNotMatch(four, /from '\.\/DaycareTrainingPage'/)
@@ -333,5 +334,63 @@ describe('反証レビューの直し（2026-12-26）', () => {
     assert.match(FOURSRC, /▲送れていません/)
     assert.match(FOURSRC, /setNoteFor\(\{ rid, name, d: day, token: /)
     assert.doesNotMatch(FOURSRC.slice(FOURSRC.indexOf('const saveNote')), /Math\.random/)
+  })
+})
+
+// 2026-12-31 特記を表の中で取り消せる・決まった文の付け外し・書けない時は窓を開く前に理由
+describe('特記の取り消し（2026-12-31）', () => {
+  const FOURSRC = readFileSync(new URL('../src/pages/DaycareFourColumns.tsx', import.meta.url), 'utf8')
+  const row = (id, key, body, p = {}) => ({ id, clientKey: key, deleted: false, body, residentId: 2, ...p })
+  it('窓の一覧に出すのは、その日・その方の生きている特記の行だけ（欄の文と同じ行・書いた順）', () => {
+    const rows = [
+      row(1, 'dcsp:2026-12-31:2:aaa', '食欲なし'),
+      row(2, 'dcsp:2026-12-31:2:bbb', '早退', { deleted: true }),
+      row(3, 'dcsp:2026-12-30:2:ccc', '前の日'),
+      row(4, 'dcsp:2026-12-31:3:ddd', 'ほかの方', { residentId: 3 }),
+      row(5, 'dcn:2026-12-31:2:vitals:1-x', '申し送りの印'),
+      row(6, 'dcsp:2026-12-31:2:eee', ' 体調不良 '),
+      row(7, 'dcsp:2026-12-31:2:fff', '   '),
+    ]
+    assert.deepEqual(F.specialNoteRowsOf(rows, '2026-12-31', 2).map((r) => r.id), [1, 6])
+    assert.deepEqual(F.specialNotesOf(rows, '2026-12-31', 2), ['食欲なし', '体調不良'])
+  })
+  it('決まった文のボタンは、もう一度押すと外れる（ほかの文・自由に書いた文は残す）', () => {
+    assert.equal(F.specialNoteTogglePhrase('', '食欲なし'), '食欲なし')
+    assert.equal(F.specialNoteTogglePhrase('食欲なし', '食欲なし'), '')
+    assert.equal(F.specialNoteTogglePhrase('食欲なし・早退', '食欲なし'), '早退')
+    assert.equal(F.specialNoteTogglePhrase('昼から眠そう・早退', '早退'), '昼から眠そう')
+    assert.equal(F.specialNoteTogglePhrase('昼から眠そう', '早退'), '昼から眠そう・早退')
+    assert.match(FOURSRC, /setNoteText\(\(cur\) => specialNoteTogglePhrase\(cur, p\)\)/)
+  })
+  it('取り消しは日報と同じ関数（deleteNote＝見た行のままの時だけ）・同じ守り（ロック・記録者）・確かめの窓を通す。自分の処理を書かない', () => {
+    assert.match(FOURSRC, /const res = await deleteNote\(\{ id: row\.note\.id \}, row\.note, \{ meta: noteMetaOf\(row\.note\), editedBy: actorId \}\)/)
+    assert.equal((FOURSRC.match(/deleteNote\(/g) ?? []).length, 1)
+    assert.doesNotMatch(FOURSRC, /deleted_at|supabase|\.from\(|\.rpc\(/)
+    // 押した時と送る直前の2回、書けるかを確かめる（19時のロック・記録者・旗）
+    const ask = FOURSRC.slice(FOURSRC.indexOf('const askCancel = '), FOURSRC.indexOf('const sendCancel = '))
+    const send = FOURSRC.slice(FOURSRC.indexOf('const sendCancel = '), FOURSRC.indexOf('const cancelDialog = '))
+    assert.match(ask, /const why = precheck\(\)\s*if \(why !== null\) \{\s*setNoteErr\(why\)\s*return/)
+    assert.match(send, /const why = precheck\(\)\s*if \(why !== null\) \{/)
+    assert.match(FOURSRC, /if \(lockState\(day, 'daycare', false, Date\.now\(\)\)\.locked && !canUnlockNotes\(role\)\) return MSG_LOCKED_FIELD/)
+    // 送るのは確かめの窓の〔取り消す〕だけ
+    assert.equal((FOURSRC.match(/sendCancel\(\)/g) ?? []).length, 1)
+    assert.match(FOURSRC, /<ConfirmDialog\s+open=\{cancelAsk !== null\}[\s\S]*?confirmLabel="取り消す"\s+danger\s+onConfirm=\{\(\) => void sendCancel\(\)\}/)
+    // 他の端末が先に直していた時は消さずに知らせる・サーバーのロックの断りはその文を出す
+    assert.match(send, /if \(res !== 'queued' && !noteDeleted\(res\)\) \{[\s\S]*?MSG_CANCEL_HELD/)
+    assert.match(send, /isNoteLockedError\(e\) \? NOTE_LOCKED_MESSAGE/)
+  })
+  it('取り消した後は欄から消える（読み直しの前でも）・日が替わったら控えを捨てる', () => {
+    assert.match(FOURSRC, /setRemoved\(\(prev\) => \(prev\.day === d \? \{ day: d, ids: \[\.\.\.prev\.ids, row\.note\.id\] \} : prev\)\)/)
+    assert.match(FOURSRC, /\.filter\(\(r\) => !removedIds\.includes\(r\.note\.id\)\)/)
+    assert.match(FOURSRC, /setRemoved\(\{ day, ids: \[\] \}\)\s*setCancelAsk\(null\)\s*\}, \[day\]\)/)
+  })
+  it('書けない時（ロック中・記録者なし・旗）は、窓を開く前に理由を出す', () => {
+    assert.match(FOURSRC, /const openNote = \(rid: number, name: string\) => \{[\s\S]{0,200}?const why = precheck\(\)\s*if \(why !== null\) \{\s*show\(`\$\{name\}さんの特記：\$\{why\}`\)\s*return\s*\}/)
+  })
+  it('確かめの窓でやめた時は、特記の窓（一覧）へ戻る（日が替わっていたら戻らない）', () => {
+    assert.match(FOURSRC, /onCancel=\{\(\) => \{[\s\S]{0,160}?const back = cancelAsk\s*setCancelAsk\(null\)\s*if \(back !== null && back\.d === dayRef\.current\) openNote\(back\.rid, back\.name\)\s*\}\}/)
+  })
+  it('一覧の〔取り消す〕は 44px 以上・読み上げに文と時刻', () => {
+    assert.match(FOURSRC, /aria-label=\{`特記「\$\{r\.body\.trim\(\)\}」\$\{at !== '' \? `（\$\{at\}）` : ''\}を取り消す`\}\s*className="min-h-tap shrink-0/)
   })
 })

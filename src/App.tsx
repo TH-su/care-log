@@ -64,6 +64,8 @@ import { deviceTimeZoneWarning } from './lib/format'
 import { installUserActivity, waitUserQuiet } from './lib/userActivity'
 import { clearDaycareHandoff } from './lib/daycareHandoffKey'
 import { vitalsMealsRedirect } from './lib/daycareRoutes'
+import { navBadgeLabel, navBadgeText } from './lib/daycareNavBadge'
+import { useDaycareNavBadge } from './hooks/useDaycareNavBadge'
 
 // ── 接続設定（VITE_ 変数）──────────────────────────────────────────
 // 型は src/vite-env.d.ts（vite/client）で付くが、未設定・非 Vite 実行でも落ちないようキャスト経由で読む。
@@ -614,6 +616,23 @@ function NavIcon({ name }: { name: IconName }) {
     >
       {ICON_PATHS[name]}
     </svg>
+  )
+}
+
+/**
+ * メニューの「デイ」の絵と、その右上の札「未n」（2026-12-31・バイタルが未入力の人数。0人・読めない時は絵だけ）。
+ * 札は黒い地に白い字（未入力だけが目立つ）。絵の右上の外へ出して、絵・名前に重ねない。読み上げはリンクの aria-label が持つ（札は読ませない）
+ */
+function NavIconWithBadge({ name, badge }: { name: IconName; badge: string | null }) {
+  if (badge === null) return <NavIcon name={name} />
+  return (
+    <span className="relative flex">
+      <NavIcon name={name} />
+      {/* 横の位置（絵の左から 16px）と左右の余白は index.css の .cl-nav-badge（文字を大きくした端末でも隣のタブの絵に掛からないよう、px で決める） */}
+      <span aria-hidden="true" className="cl-nav-badge pointer-events-none absolute -top-1 whitespace-nowrap rounded-full bg-ink text-xs font-bold leading-tight text-surface print:hidden">
+        {badge}
+      </span>
+    </span>
   )
 }
 
@@ -1455,6 +1474,9 @@ function Authenticated({ deps, returnTo }: { deps: Deps; returnTo: string }) {
     [navigate],
   )
 
+  // メニューの「デイ」の札「未n」（2026-12-31）: 今日 到着した方のうち、バイタルが未入力の人数。名簿が読めた後・古い版で止まっていない時だけ読む
+  const daycareBlank = useDaycareNavBadge(db, staffReady && !outdated)
+
   if (staffError) {
     return (
       <FullScreen>
@@ -1479,6 +1501,8 @@ function Authenticated({ deps, returnTo }: { deps: Deps; returnTo: string }) {
   const actorOffRoster = actorId !== null && staff.length > 0 && !staff.some((s) => s.id === actorId)
   const back = backTarget(location.pathname)
   const currentView = viewOf(location.pathname)
+  const navBadgeOf = (view: View): string | null => (view === 'daycare' ? navBadgeText(daycareBlank) : null)
+  const navLabelOf = (item: NavItem): string | undefined => (navBadgeOf(item.view) === null ? undefined : navBadgeLabel(item.label, daycareBlank))
   const pickerTitle = actorName
     ? `記録者の既定を切り替える（いまは「${actorName}」）`
     : '記録者の既定を選ぶ'
@@ -1816,7 +1840,7 @@ function Authenticated({ deps, returnTo }: { deps: Deps; returnTo: string }) {
         className="fixed inset-x-0 bottom-0 z-20 border-t border-border bg-surface lg:hidden"
         style={{ paddingBottom: 'env(safe-area-inset-bottom)' }}
       >
-        <ul className="grid grid-cols-6">
+        <ul className="cl-nav-tabs grid grid-cols-6">
           {NAV_BOTTOM.map((item) => {
             // 下部タブに枠が無い画面（検索・タイムライン・記録・設定）にいる間は「その他」を現在地にする
             const active =
@@ -1829,13 +1853,15 @@ function Authenticated({ deps, returnTo }: { deps: Deps; returnTo: string }) {
                 <Link
                   to={item.to}
                   aria-current={active ? 'page' : undefined}
+                  aria-label={navLabelOf(item)}
                   className={`cl-nav cl-nav-${item.view} flex h-14 min-h-tap flex-col items-center justify-center gap-1 border-t-2 ${
                     active ? 'border-primary font-bold text-primary' : 'border-transparent text-ink2'
                   }`}
                 >
-                  <NavIcon name={item.view} />
-                  {/* 幅の狭い端末でも隣の項目に重ならないよう、はみ出す時だけ省略する */}
-                  <span className="w-full truncate text-center text-2xs leading-tight">{item.label}</span>
+                  <NavIconWithBadge name={item.view} badge={navBadgeOf(item.view)} />
+                  {/* 幅の狭い端末でも隣の項目に重ならないよう、はみ出す時だけ省略する。文字を大きくした端末（200%）で名前が欠けないよう、
+                      字の大きさの上限をタブの幅から決める（index.css の .cl-nav-tabs .cl-nav-label・2026-12-31。ふつうの大きさでは今までどおり） */}
+                  <span className="cl-nav-label w-full truncate text-center text-2xs leading-tight">{item.label}</span>
                 </Link>
               </li>
             )
@@ -1854,13 +1880,14 @@ function Authenticated({ deps, returnTo }: { deps: Deps; returnTo: string }) {
             key={item.view}
             to={item.to}
             aria-current={item.view === currentView ? 'page' : undefined}
+            aria-label={navLabelOf(item)}
             className={`cl-nav cl-nav-${item.view} flex h-14 min-h-tap shrink-0 [@media(max-height:760px)]:h-12 flex-col items-center justify-center gap-1 border-l-2 ${
               item.view === currentView
                 ? 'border-primary font-bold text-primary'
                 : 'border-transparent text-ink2'
             }`}
           >
-            <NavIcon name={item.view} />
+            <NavIconWithBadge name={item.view} badge={navBadgeOf(item.view)} />
             {/* 幅の狭い端末でも隣の項目に重ならないよう、はみ出す時だけ省略する */}
             <span className="w-full truncate text-center text-2xs leading-tight">{item.label}</span>
           </Link>
