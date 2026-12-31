@@ -368,9 +368,9 @@ describe('静的検査: 空の枠の見た目（一括の4画面・計画B2）',
     assert.match(M, /const selectBlankCls = `min-h-tap min-w-tap rounded border border-ink \$\{FOUR_BLANK_CLS\} px-1 text-lg font-bold`/)
     assert.match(M, /const selectDoneCls = `min-h-tap min-w-tap rounded border border-border \$\{FOUR_DONE_CLS\} px-1 text-lg`/)
     assert.match(M, /const black = tone === 'four' && v === ''/)
-    assert.match(M, /className=\{tone !== 'four' \? selectCls : black \? selectBlankCls : selectDoneCls\}/)
-    // 選択肢の一覧（option）はふつうの地と字（黒地の上に黒い字にならない）
-    assert.match(M, /<option key=\{o\.value\} value=\{o\.value\} className="bg-surface font-normal text-ink">/)
+    assert.match(M, /className=\{`whitespace-nowrap \$\{tone !== 'four' \? selectCls : black \? selectBlankCls : selectDoneCls\}`\}/)
+    // 2026-12-30（本人の指示・固定し直し・仕様の変更）: 端末の選択肢を、主食・副食が左右に並ぶ窓（MealPad）を開くボタンに変えた（空は「未」の字）
+    assert.match(M, /\{v === '' \? '未' : now\}/)
     // 「未入力」の字は選択肢の文字（—（未入力））で出る
     // 2026-11-09 計画B3 の手直し（固定し直し・意図は同じ）: 選択肢の文字は「未」（バイタルの空の枠と同じ字・凡例の「未＝未入力」）
     assert.match(read('../src/lib/daycarePerson.ts'), /\{ value: '', label: '未' \}/)

@@ -7,7 +7,8 @@
 //
 // ・並べるのは、一括の画面と同じ方（予定の方のうち休み・入院中を除く全員と、予定外で来た方＝mealBulkRows）。到着の前でも入れられる
 //   （2026-10-24 代表者の決定 §9.4 の4。それまでは在席・帰宅だけ）。今日の一覧の並び（五十音）のまま1人1行
-// ・主食・副食は端末の選択肢（未・0〜10・拒食）で、選ぶとすぐ保存する。保存の印（✓ 保存済み・⚠ 未送信・▲ 要確認）は画面の「状態」の列に、
+// ・主食・副食はどちらを押しても、主食・副食が左右に並ぶ1つの窓が開き、数字か拒食を選ぶとすぐ保存する（2026-12-30 本人の指示。それまでは
+//   端末の選択肢）。窓の外を押すと閉じる。保存の印（✓ 保存済み・⚠ 未送信・▲ 要確認）は画面の「状態」の列に、
 //   バイタルの印と合わせて出す（2026-11-09 計画B3）。空の選択肢（未入力）は注意の地＋太い点線で目立たせる（2026-11-09 計画B2）
 // ・おやつ（meals の snack）は2026-10-28にこの画面から外した（記録・1人の画面・care-log のおやつはそのまま）
 // ・決まりはデイの1人の画面（DaycarePersonPage）の昼食と同じ:
@@ -40,13 +41,13 @@ import {
 } from '../lib/db'
 import type { CellConflict, CellEditInput, DaycareMealRow, MealCellField, MealTarget } from '../lib/db'
 import { useToast } from '../components/ui'
+import { CellPopover, POPOVER_W_WIDE } from '../components/CellPopover'
+import { MealPad } from '../components/MealPad'
 import { buildDaycareBoard } from '../lib/daycare'
 import type { DaycareDayChange } from '../lib/daycareChanges'
 import { FOUR_BLANK_CLS, FOUR_DONE_CLS } from '../lib/daycareFour'
 import { lunchBlankFields, lunchShownWith } from '../lib/daycareProgress'
 import {
-  LUNCH_SELECT_OPTIONS,
-  lunchSelectKeyBlocked,
   isLunchFull,
   lunchFullPatch,
   lunchSelectPatch,
@@ -171,6 +172,13 @@ export function useDaycareLunchColumns({
   /** 順番待ちの保存（人・日・枠ごと・押した順）。送り終わるまで画面に重ねて出す */
   const [waiting, setWaiting] = useState<Record<string, { id: number; values: Partial<Record<MealField, number | string | null>> }[]>>({})
   const waitSeqRef = useRef(0)
+  /** 開いている昼食の窓（人・日・枠の鍵と、押した欄）。日を切り替えると鍵が合わなくなり閉じる */
+  const [pad, setPad] = useState<{ key: string; anchor: HTMLElement } | null>(null)
+  const closePad = useCallback(() => {
+    // 窓の中にフォーカスがある時だけ、押した欄へ戻す（外の欄を押して閉じた時は奪わない）
+    if (document.activeElement?.closest('[data-cell-popover]')) pad?.anchor.focus({ preventScroll: true })
+    setPad(null)
+  }, [pad])
   /** 人・日・枠ごとの順番待ちの末尾 */
   const chainRef = useRef(new Map<string, Promise<void>>())
   const { toast, show } = useToast()
@@ -481,10 +489,15 @@ export function useDaycareLunchColumns({
     const lt = targetOf(rid)
     return mealBandMark([kindOf(lt, mealState[mealKeyOf(lt)])])
   }
+  /** 窓に出す量（拒食・外出・入院の時は選んでいない見た目） */
+  const amountShown = (m: ReturnType<typeof mealShownFor>, f: LunchAmountField): number | null =>
+    m === null || (m.status ?? 'eaten') !== 'eaten' ? null : (m[f] ?? null)
   const cells = (rid: number, tone: 'four' | 'plain' = 'plain'): ReactNode => {
     const name = nameOf(rid)
     const lt = targetOf(rid)
     const lunch = mealShownFor(lt)
+    const padOpen = canWrite && pad !== null && pad.key === mealKeyOf(lt) && pad.anchor.isConnected
+    const padSt = padOpen ? mealState[mealKeyOf(lt)] : undefined
     // 〔完食〕の見た目（2026-12-26 4項目の表）: 到着した方（four）は、主食か副食に空が残る間だけ目立たせ（白地に primary）、入った後はグレーに沈める
     // （押した印 aria-pressed はそのまま。主食 10・副食 10 は隣の欄に見えている）。来所前・休みの方（plain）は今までどおり（完食なら primary の塗り）
     const full = isLunchFull(lunch)
@@ -500,29 +513,18 @@ export function useDaycareLunchColumns({
           return (
             <td key={f} className={`px-1 py-1 ${tone !== 'four' ? '' : black ? FOUR_BLANK_CLS : FOUR_DONE_CLS}`}>
               <div className="flex items-center gap-gap">
-              <select
-                value={v}
+              <button
+                type="button"
                 disabled={!canWrite}
+                aria-expanded={padOpen}
                 aria-label={`${AMOUNT_WORD[f]}：${name}さん（いま: ${now}）`}
                 // テンキーの KT の次にフォーカスを移す先（主食だけ・2026-11-09 計画B3）
                 data-dc-lunch-main={f === 'main_amount' ? rid : undefined}
-                // 数字キー（0〜9・テンキーの数字・全角）は選択肢の頭文字選びに使わせない（KT の後に主食へ移った時、物理キーボードで打ち続けた
-                // 数字で主食が書き換わってすぐ保存されるのを防ぐ＝2026-11-09 計画B3 の反証 中1）。矢印・Enter・Space・Tab の操作はそのまま
-                onKeyDown={(e) => {
-                  if (lunchSelectKeyBlocked(e.key)) e.preventDefault()
-                }}
-                onChange={(e) => {
-                  const patch = lunchSelectPatch(f, e.target.value, lunch?.status)
-                  if (patch !== null) void saveMeal(lt, patch)
-                }}
-                className={tone !== 'four' ? selectCls : black ? selectBlankCls : selectDoneCls}
+                onClick={(e) => setPad({ key: mealKeyOf(lt), anchor: e.currentTarget })}
+                className={`whitespace-nowrap ${tone !== 'four' ? selectCls : black ? selectBlankCls : selectDoneCls}`}
               >
-                {LUNCH_SELECT_OPTIONS.map((o) => (
-                  <option key={o.value} value={o.value} className="bg-surface font-normal text-ink">
-                    {o.label}
-                  </option>
-                ))}
-              </select>
+                {v === '' ? '未' : now}
+              </button>
                 {/* 〔完食〕（2026-12-26 本人の指示）: 押すと主食・副食とも 10 で保存する。列は増やさず、副食の欄の右に置く */}
                 {f === 'side_amount' ? (
                   <button
@@ -540,6 +542,44 @@ export function useDaycareLunchColumns({
             </td>
           )
         })}
+        {padOpen && pad !== null ? (
+          <CellPopover
+            label={`${name}さんの昼食の入力`}
+            width={POPOVER_W_WIDE}
+            anchor={pad.anchor}
+            onClose={closePad}
+            head={
+              <>
+                <p className="truncate text-base font-bold text-ink">{name}さん</p>
+                <p className="text-sm text-ink2">昼食</p>
+              </>
+            }
+          >
+            <MealPad
+              main={amountShown(lunch, 'main_amount')}
+              side={amountShown(lunch, 'side_amount')}
+              onPick={(f, n) => {
+                const patch = lunchSelectPatch(f, n === null ? '' : String(n), lunch?.status)
+                if (patch !== null) void saveMeal(lt, patch)
+              }}
+            />
+            <button
+              type="button"
+              data-dc-refused={lunch?.status === 'refused' ? 'on' : 'off'}
+              onClick={() => void saveMeal(lt, { status: 'refused' })}
+              className={`mt-3 min-h-tap w-full rounded border text-base ${lunch?.status === 'refused' ? 'border-primary bg-primary font-bold text-primary-ink' : 'border-border bg-surface text-ink'}`}
+            >
+              {lunch?.status === 'refused' ? '拒食（選択中）' : '拒食'}
+            </button>
+            {/* 行の下の知らせは窓に隠れることがあるので、保存できない時は窓の中でも知らせる */}
+            {padSt?.kind === 'error' || padSt?.kind === 'conflict' || padSt?.kind === 'held' || padSt?.kind === 'rejected' ? (
+              <p role="alert" className="mt-2 text-sm font-bold text-danger">
+                <span aria-hidden="true">▲ </span>
+                {padSt.kind === 'error' ? padSt.text : '保存できていない値があります。閉じて、行の下の案内を見てください。'}
+              </p>
+            ) : null}
+          </CellPopover>
+        ) : null}
       </>
     )
   }

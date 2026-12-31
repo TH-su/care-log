@@ -150,7 +150,8 @@ describe('一括の4画面で行を増やす（2026-11-09）', () => {
     assert.doesNotMatch(top, /<DaycareUnfilledCount|予定の方/)
     assert.doesNotMatch(LUNCH_CELLS, /<input|fluid/i, '水分の欄は無い')
     // 主食・副食の選択肢と〔完食〕は横に並べる（行の高さを欄の 44px に保つ・押す所の間は 8px）
-    assert.match(LUNCH_CELLS, /<div className="flex items-center gap-gap">\s*<select/)
+    // 2026-12-30（本人の指示・固定し直し・仕様の変更）: 端末の選択肢を、主食・副食が左右に並ぶ窓（MealPad）を開くボタンに変えた
+    assert.match(LUNCH_CELLS, /<div className="flex items-center gap-gap">\s*<button/)
   })
   it('食事一括の氏名の列を広げるのは 1024px 以上だけ（iPad 縦で表が横にはみ出さない・反証 中3）。欄へ送る時の逃げも同じ幅', () => {
     assert.match(css, /@media \(min-width: 1024px\) \{\s*\.dc-meal-name \{\s*width: min\(14rem, 22vw\);\s*\}\s*\.dc-table-fit:has\(\.dc-meal-name\) \{\s*scroll-padding-left: calc\(min\(14rem, 22vw\) \+ 1rem\);/)
