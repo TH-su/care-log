@@ -149,6 +149,7 @@ import { useVitalLimits } from '../hooks/useVitalLimits'
 import { vitalThresholds } from '../lib/vitalThresholds'
 import { SlotStatus, fmtVal } from '../components/DaycareVitalSlotStatus'
 import type { SlotState } from '../components/DaycareVitalSlotStatus'
+import { VitalPad } from '../components/VitalPad'
 import { VitalLimitsFailedNote } from '../components/VitalLimitsFailedNote'
 import { addDays, fmtDayLabel, todayIso } from '../lib/format'
 import { LEVEL_MARK, LS } from '../lib/types'
@@ -212,17 +213,6 @@ interface Active {
   key: string
   field: DaycareVitalField
 }
-
-/**
- * テンキーの数字の並び（今日の画面の改善 2回目・2026-10-24）: 定時バイタルと同じ「数字3列（1 2 3 が上）＋右にボタン」。
- * 押した時の動き（press）と右のボタンの文言（次へ・未測定・閉じる）は変えない
- */
-const DC_KEYPAD_KEYS: readonly (readonly [string, string])[] = [
-  ['1', '1'], ['2', '2'], ['3', '3'],
-  ['4', '4'], ['5', '5'], ['6', '6'],
-  ['7', '7'], ['8', '8'], ['9', '9'],
-  ['.', '.'], ['0', '0'], ['back', '⌫'],
-]
 
 /**
  * 入れている（テンキーで押している）欄の見た目（2026-11-09 計画B2 の反証 重1）: 白い地＋primary の太い実線＋外側に primary の線 2px。
@@ -1615,57 +1605,42 @@ export function DaycareVitalsMealsPage({ staff = undefined, actorId = null }: Da
               </p>
             )}
           </div>
-          <div className="flex gap-gap">
-            <div className="grid grid-cols-3 gap-gap">
-              {DC_KEYPAD_KEYS.map(([k, label]) => (
-                <button
-                  key={k}
-                  type="button"
-                  onClick={() => press(k)}
-                  aria-label={k === 'back' ? '1文字消す' : k === '.' ? '小数点' : undefined}
-                  disabled={k === '.' && active.field !== 'temp'}
-                  className="min-h-16 w-14 rounded border border-border-strong bg-surface2 font-num text-xl font-bold text-ink disabled:text-ink3"
-                >
-                  {label}
-                </button>
-              ))}
-            </div>
-            <div className="flex flex-1 flex-col gap-gap">
-              <button
-                type="button"
-                onClick={() => press('next')}
-                className="min-h-16 rounded border border-primary bg-primary px-3 text-xl font-bold text-primary-ink"
-              >
-                次へ
-              </button>
-              {/* 2026-11-10 未測定: 値の無い欄は印を付けて次の欄へ・印のある欄は押すと取り消し（押した状態＝✓ と太字と枠の色） */}
-              <button
-                type="button"
-                onClick={() => press('skip')}
-                aria-pressed={activeMarked}
-                aria-label={activeMarked ? '未測定（記録済み・押すと取り消します）' : '未測定（測らなかったと記録して次の欄へ）'}
-                className={
-                  activeMarked
-                    ? 'min-h-tap rounded border-2 border-primary bg-surface2 px-3 text-base font-bold text-ink'
-                    : 'min-h-tap rounded border border-border-strong bg-surface2 px-3 text-base text-ink'
-                }
-              >
-                {activeMarked ? <span aria-hidden="true">✓ </span> : null}未測定
-              </button>
-              <button type="button" onClick={() => press('close')} className="min-h-tap rounded border border-border-strong bg-surface px-3 text-base text-ink">
-                閉じる
-              </button>
-              {/* 2026-11-18 本人指示（仮置き）: いま入れている方の連絡帳（バイタル・食事の欄）を書く小窓を開く。押せない時の理由は表の上の帯 */}
-              <DaycareContactEntryButton
-                name={nameOf(active.residentId)}
-                written={contactWritten(active.residentId)}
-                disabled={contacts.loading || contacts.blockedReason !== null}
-                onClick={() => setContactFor(active.residentId)}
-                sectionLabel="連絡帳のバイタル・食事"
-                widthCls="w-full"
-              />
-            </div>
-          </div>
+          {/* 数字：ボタンは 6：4（2026-12-31 本人の指示） */}
+          <VitalPad field={active.field} onKey={press}>
+            <button
+              type="button"
+              onClick={() => press('next')}
+              className="min-h-16 rounded border border-primary bg-primary px-3 text-xl font-bold text-primary-ink"
+            >
+              次へ
+            </button>
+            {/* 2026-11-10 未測定: 値の無い欄は印を付けて次の欄へ・印のある欄は押すと取り消し（押した状態＝✓ と太字と枠の色） */}
+            <button
+              type="button"
+              onClick={() => press('skip')}
+              aria-pressed={activeMarked}
+              aria-label={activeMarked ? '未測定（記録済み・押すと取り消します）' : '未測定（測らなかったと記録して次の欄へ）'}
+              className={
+                activeMarked
+                  ? 'min-h-tap rounded border-2 border-primary bg-surface2 px-3 text-base font-bold text-ink'
+                  : 'min-h-tap rounded border border-border-strong bg-surface2 px-3 text-base text-ink'
+              }
+            >
+              {activeMarked ? <span aria-hidden="true">✓ </span> : null}未測定
+            </button>
+            <button type="button" onClick={() => press('close')} className="min-h-tap rounded border border-border-strong bg-surface px-3 text-base text-ink">
+              閉じる
+            </button>
+            {/* 2026-11-18 本人指示（仮置き）: いま入れている方の連絡帳（バイタル・食事の欄）を書く小窓を開く。押せない時の理由は表の上の帯 */}
+            <DaycareContactEntryButton
+              name={nameOf(active.residentId)}
+              written={contactWritten(active.residentId)}
+              disabled={contacts.loading || contacts.blockedReason !== null}
+              onClick={() => setContactFor(active.residentId)}
+              sectionLabel="連絡帳のバイタル・食事"
+              widthCls="w-full"
+            />
+          </VitalPad>
         </div>
       </section>
     ) : null

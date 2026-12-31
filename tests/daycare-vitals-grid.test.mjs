@@ -176,8 +176,12 @@ if (DC === null) {
       // 文字を大きくしても画面の上へはみ出さない（収まらない分はテンキーの中でスクロール）
       assert.match(read('../src/index.css'), /\.dc-keypad \{\s*max-height: calc\(100dvh - 3\.5rem\);\s*overflow-y: auto;/)
       assert.doesNotMatch(page, /lg:sticky|lg:w-80/)
-      assert.match(page, /<div className="grid grid-cols-3 gap-gap">\s*\{DC_KEYPAD_KEYS\.map/)
-      const keys = page.slice(page.indexOf('const DC_KEYPAD_KEYS'), page.indexOf(']\n', page.indexOf('const DC_KEYPAD_KEYS')) + 1)
+      assert.match(page, /<VitalPad field=\{active\.field\} onKey=\{press\}>/)
+      const pad = code('../src/components/VitalPad.tsx')
+      // 2026-12-31 本人の指示: 数字：ボタンの幅は 6：4
+      assert.match(pad, /<div className="grid min-w-0 flex-\[6_1_0%\] grid-cols-3 gap-gap">\s*\{VITAL_PAD_KEYS\.map/)
+      assert.match(pad, /<div className="flex min-w-0 flex-\[4_1_0%\] flex-col gap-gap">\{children\}<\/div>/)
+      const keys = pad.slice(pad.indexOf('const VITAL_PAD_KEYS'), pad.indexOf('\n]', pad.indexOf('const VITAL_PAD_KEYS')) + 2)
       assert.deepEqual([...keys.matchAll(/\['([^']+)', '([^']+)'\]/g)].map((m) => m[1]), ['1', '2', '3', '4', '5', '6', '7', '8', '9', '.', '0', 'back'])
       // テンキーを出している間は、テンキーと同じ高さの余白をとる（最後の行もテンキーに隠れない）
       assert.match(page, /\{active !== null \? <div aria-hidden="true" style=\{\{ height: kpHeight \}\} \/> : null\}/)
@@ -188,7 +192,7 @@ if (DC === null) {
       // 2026-11-10 未測定（固定し直し・意図は同じ）: 〔未測定〕は値の無い欄に印を付けて次の欄へ・印のある欄では取り消し（押した状態＝aria-pressed と ✓）。見える文言は「未測定」のまま
       assert.match(page, /onClick=\{\(\) => press\('skip'\)\}\s*aria-pressed=\{activeMarked\}\s*aria-label=\{activeMarked \? '未測定（記録済み・押すと取り消します）' : '未測定（測らなかったと記録して次の欄へ）'\}[\s\S]{0,400}\{activeMarked \? <span aria-hidden="true">✓ <\/span> : null\}未測定\s*<\/button>/)
       assert.match(page, /onClick=\{\(\) => press\('close'\)\}[\s\S]{0,200}>\s*閉じる\s*<\/button>/)
-      assert.match(page, /disabled=\{k === '\.' && active\.field !== 'temp'\}/)
+      assert.match(code('../src/components/VitalPad.tsx'), /disabled=\{k === '\.' && field !== 'temp'\}/)
       assert.doesNotMatch(page, /確定して次へ|未測定のまま次へ|閉じて保存する/)
     })
     it('押した時の動き（桁がそろうと次へ）・保存（冪等キー dc:・saveVitalEdits）は変えていない', () => {
