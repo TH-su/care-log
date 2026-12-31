@@ -68,7 +68,7 @@ import { buildDaycareBoard, canEditPastDaycareTimes } from '../lib/daycare'
 import {
   STAFFING_ROLES,
   STAFFING_ROLE_LABEL,
-  TRAINING_BULK_MAX,
+  TRAINING_BULK_GROUP_SIZE,
   TRAINING_CANCEL_NOTE_MAX,
   TRAINING_CANCEL_REASONS,
   TRAINING_CANCEL_REASON_LABEL,
@@ -79,10 +79,20 @@ import {
   TRAINING_RESULTS,
   TRAINING_RESULT_LABEL,
   arrivedAtOf,
+  bulkAlignAfterFirst,
+  bulkBaseStart,
+  bulkConfirmNeeded,
   bulkDoneChosen,
   bulkDonePicks,
   bulkDoneSummary,
   bulkDoneToggle,
+  bulkEditedKey,
+  bulkGroupCount,
+  bulkGroupPlan,
+  bulkGroupStart,
+  bulkPruneEdited,
+  bulkResultGroupsText,
+  bulkTimesOutOfOrder,
   defaultStartTime,
   startFloored,
   dualRoleWithoutTime,
@@ -100,7 +110,7 @@ import {
   trainingPayload,
   trainingTargets,
 } from '../lib/daycareTraining'
-import type { BulkDonePick, DaycareStaffing, DaycareTrainingSession, StaffingCopyItem, StaffingRole, TrainingInput, TrainingResult } from '../lib/daycareTraining'
+import type { BulkGroup, DaycareStaffing, DaycareTrainingSession, StaffingCopyItem, StaffingRole, TrainingInput, TrainingResult } from '../lib/daycareTraining'
 import { personPath, readPersonDay } from '../lib/daycarePerson'
 import { DAYCARE_BLANK_CELL_CLS, DAYCARE_CATEGORY_CLS, bulkBlankSummary, daycareRowTone, recordBlankFields, trainingFilled } from '../lib/daycareProgress'
 import { addDays, fmtDayLabel, todayIso } from '../lib/format'
@@ -160,19 +170,28 @@ const MSG_GONE = 'この記録は、他の端末で取り消されたか、今�
 // ── 始めやすくする（2026-12-31 代表者の決定 案A）──
 /** 前回の配置を写す確かめの窓（写す先の日・写す元の日・中身は押した時に固定する） */
 type CopyAsk = { day: string; from: string; items: StaffingCopyItem[] }
-/** まとめて〔完了〕の窓。on＝✔︎を付けた方（初めは誰も付けない・1回 TRAINING_BULK_MAX 名まで）。program＝前回の無い方に入れる定型の内容（選ばなければ null）。result＝終わった後の結果 */
+/**
+ * まとめて〔完了〕の窓。on＝✔︎を付けた方（初めは誰も付けない・人数の上限なし）。program＝前回の無い方に入れる定型の内容（選ばなければ null）。
+ * base＝組の時刻の基準＝窓を開いた時の時刻（1度だけ控える。初めの時刻は、最後の組がこの時刻に終わる形で逆算する）。edited＝人が直した組の開始時刻（組の番号ごと・組み直しても保つ）。result＝終わった後の結果
+ */
 type BulkAsk = {
   day: string
   on: number[]
   program: string | null
-  result?: { text: string; ok: boolean; saved: DaycareTrainingSession[]; undone: number[] }
+  base: string
+  edited: Record<number, string>
+  /** 〔後ろの組を20分ずつにそろえる〕を押した後（直していない組を前の組＋時間で続ける） */
+  chain?: true
+  /** 直した組の顔ぶれを、人が最後に確かめた時の指紋（時刻を直した時・〔確かめました〕を押した時） */
+  confirmedKey: string
+  result?: { text: string; ok: boolean; saved: DaycareTrainingSession[]; undone: number[]; groups: string }
 }
 const MSG_BULK_TAKEN = '先に別の端末で記録されていました'
-const MSG_BULK_CHANGED = '押した時には、まとめての対象から外れていました'
 const MSG_BULK_DAY = '日付が変わったため、入れていません'
 const MSG_BULK_LEFT = '画面を離れたため、入れていません'
-const MSG_BULK_MAX = `1回にまとめられるのは${TRAINING_BULK_MAX}名までです（小集団の記録）。続きはもう一度まとめて完了を押してください`
-const MSG_BULK_LEAD = '実際に行った方だけを選んでください。選んだ方に、同じ時刻・同じ指導員の記録が入ります。'
+const MSG_BULK_LEAD = `実際に行った方だけを選んでください。${TRAINING_BULK_GROUP_SIZE}名ずつの組に分け、組ごとの開始時刻で記録します。時刻は実際に行った時刻に直してください。`
+const MSG_BULK_MEMBERS = '組の顔ぶれが変わりました。直した時刻がその組の方に合っているか確かめてください'
+const MSG_BULK_GROUP_NG = '開始時刻か配置が、押した時には入れられない形でした'
 const MSG_STAFF_LOADING = '職員の一覧を読み込み中です'
 const MSG_COPY_HAS = 'この日の配置がもう入っているため、写しませんでした。下の一覧を確かめてください。'
 /** '2026-12-30' → '12/30' */
@@ -914,8 +933,8 @@ export function DaycareTrainingPage({ staff = undefined, actorId = null, embed =
   // ── まとめて〔完了〕（2026-12-31 案A）──
   // 在席の方だけ（帰宅済みの方は出さない＝代表者の決定 2026-12-31 の後の直し）
   const arrivedSet = new Set((board?.rows ?? []).filter((r) => r.state === 'present').map((r) => r.residentId))
-  /** まとめての対象（1回押しの〔完了〕と同じ材料・同じ決まり。押した時刻 nowMin は呼ぶ側が1回だけ取る） */
-  const bulkPick = (program: string | null, nowMin: number) =>
+  /** まとめての窓に並べる方（在席・まだ記録が無い・内容がある方。開始時刻と指導員は組ごとに決める） */
+  const bulkPick = (program: string | null) =>
     bulkDonePicks({
       targets,
       day,
@@ -924,16 +943,13 @@ export function DaycareTrainingPage({ staff = undefined, actorId = null, embed =
       arrived: arrivedSet,
       recent: data?.recent ?? [],
       attendance: data?.attendance ?? [],
-      staffing,
-      nowMin,
       program,
     })
   const bulkReady = canWrite && data !== null && data.sessions !== null
-  const bulkBase = bulkReady && day === today && targets.length > 0 ? bulkPick(null, nowMinutes()) : null
-  /** 内容を選べば対象に入る、前回の記録の無い方（定型の内容を1つ入れて数える） */
-  const bulkFirst = (program: string | null) => bulkPick(program ?? TRAINING_PROGRAM_CHIPS[0], nowMinutes())
-  const bulkBaseFirst = bulkBase === null ? null : bulkFirst(null)
-  const bulkBaseFirstN = bulkBaseFirst === null ? 0 : bulkBaseFirst.picks.filter((x) => !x.fromPrevious).length
+  const bulkBase = bulkReady && day === today && targets.length > 0 ? bulkPick(null) : null
+  /** 内容を選べば窓に並ぶ、前回の記録の無い方（定型の内容を1つ入れて数える） */
+  const bulkFirst = (program: string | null) => bulkPick(program ?? TRAINING_PROGRAM_CHIPS[0])
+  const bulkBaseFirstN = bulkBase === null ? 0 : bulkFirst(null).picks.filter((x) => !x.fromPrevious).length
   const openBulk = () => {
     const why = precheck()
     if (why !== null) {
@@ -941,13 +957,59 @@ export function DaycareTrainingPage({ staff = undefined, actorId = null, embed =
       return
     }
     setBulkMsg(null)
-    setBulk({ day, on: [], program: null })
+    // 時刻の基準（開いた時の時刻）は1度だけ控える（その後は時計で動かさない＝画面に出ている時刻が入る時刻）
+    setBulk({ day, on: [], program: null, base: bulkBaseStart(nowMinutes()), edited: {}, confirmedKey: '' })
   }
-  const bulkShown = bulk !== null && bulk.result === undefined && bulkReady ? bulkPick(bulk.program, nowMinutes()) : null
+  const bulkShown = bulk !== null && bulk.result === undefined && bulkReady ? bulkPick(bulk.program) : null
   const bulkFirstN = bulk === null || bulk.result !== undefined || !bulkReady ? 0 : bulkFirst(bulk.program).picks.filter((x) => !x.fromPrevious).length
   const bulkOn = bulkShown === null || bulk === null ? [] : bulkDoneChosen(bulkShown.picks, bulk.on)
-  const bulkFull = bulkOn.length >= TRAINING_BULK_MAX
-  /** 〔n名を完了にする〕。1人ずつ、1回押しの〔完了〕と同じ入力（freshInput）を同じ送り口（sendNew）で順に送る。失敗・競合した方は飛ばして続ける */
+  /** 組（選んだ方を窓の並びのまま 1組 TRAINING_BULK_GROUP_SIZE 名ずつ）。✔︎を付け外しするたびに組み直す。今より先かの判定だけ今の時刻を使う */
+  const bulkPlan = (now: number): BulkGroup[] => (bulk === null ? [] : bulkGroupPlan({ chosen: bulkOn, base: bulk.base, edited: bulk.edited, nowMin: now, staffing, day: bulk.day, chain: bulk.chain === true }))
+  const bulkGroups = bulkPlan(nowMinutes())
+  const bulkBlocked = bulkGroups.some((g) => g.error !== null)
+  // まだ誰も選んでいない時も1組目の枠を出しておく（初めの✔︎で名前の並びが下へずれないように。先に時刻を直しておくこともできる）
+  const bulkGroupsShown: BulkGroup[] =
+    bulkGroups.length > 0 || bulk === null ? bulkGroups : [{ index: 0, members: [], start: bulkGroupStart(bulk.base, bulk.edited, 0, 1, bulk.chain === true), edited: bulk.edited[0] !== undefined, instructor_id: null, error: null, overlaps: [] }]
+  const groupOf = (rid: number) => bulkGroups.find((g) => g.members.some((m) => m.residentId === rid))
+  const timeShort = (t: string) => t.replace(/^0(\d)/, '$1')
+  const groupErrorText = (g: BulkGroup): string | null =>
+    g.error === null
+      ? null
+      : g.error.kind === 'time'
+        ? g.error.text
+        : g.error.kind === 'beforeArrival'
+          ? `${g.error.who.map((id) => `${nameOf(id)}さん`).join('・')}の来所より前の時刻です。来所の後の時刻に直してください。`
+          : g.error.kind === 'future'
+            ? '今より先の時刻です。実際に行った時刻に直してください。'
+            : 'この時刻に、配置の機能訓練指導員が1人に決まりません。時刻を直すか、窓を閉じて配置を入れてください（閉じると、選んだ内容は消えます）。'
+  // 直した組の顔ぶれの確かめ（反証レビュー 重大）: 直した時刻は組の番号に付くので、顔ぶれが変わったら人に確かめてもらうまで送らない
+  const bulkIds = bulkOn.map((x) => x.residentId)
+  const bulkKey = bulk === null ? '' : bulkEditedKey(bulkIds, bulk.edited)
+  const bulkAsk = bulk !== null && bulk.result === undefined && bulkConfirmNeeded(bulkKey, bulk.confirmedKey)
+  /** 人が時刻を触った後の指紋: 確かめ待ちでなければ、今の顔ぶれで確かめた扱いにする（確かめ待ちの間は〔確かめました〕まで残す） */
+  const keyAfter = (cur: BulkAsk, edited: Record<number, string>) => (bulkConfirmNeeded(bulkEditedKey(bulkIds, cur.edited), cur.confirmedKey) ? cur.confirmedKey : bulkEditedKey(bulkIds, edited))
+  const setEdited = (make: (cur: BulkAsk) => Record<number, string>, chain?: true) =>
+    setBulk((cur) => {
+      if (cur === null) return cur
+      const edited = make(cur)
+      return { ...cur, edited, confirmedKey: keyAfter(cur, edited), ...(chain ? { chain } : {}) }
+    })
+  const setGroupTime = (index: number, value: string) => setEdited((cur) => ({ ...cur.edited, [index]: value }))
+  const resetGroupTime = (index: number) =>
+    setEdited((cur) => {
+      const next = { ...cur.edited }
+      delete next[index]
+      return next
+    })
+  const bulkOverlapN = bulkGroups.filter((g) => g.overlaps.length > 0).length
+  const bulkDisorder = bulkTimesOutOfOrder(bulkGroups)
+  // 組の数を超えた番号の直しは捨てる（組が減った時点で。後でまた増えた組に、前の直しを付けない）
+  const bulkCount = bulkGroupCount(bulkOn.length)
+  const bulkStale = bulk !== null && bulk.result === undefined && bulkShown !== null && Object.keys(bulk.edited).some((k) => Number(k) >= Math.max(bulkCount, 1))
+  useEffect(() => {
+    if (bulkStale) setBulk((cur) => (cur === null ? cur : { ...cur, edited: bulkPruneEdited(cur.edited, bulkCount) }))
+  }, [bulkStale, bulkCount])
+  /** 〔選んだ n名を完了にする〕。組の順・組の中の順に1人ずつ、1回押しの〔完了〕と同じ入力（freshInput）を同じ送り口（sendNew）で送る（開始時刻と指導員はその組のもの）。失敗・競合した方は飛ばして続ける */
   const runBulk = async () => {
     const ask = bulk
     if (ask === null || ask.result !== undefined || runningRef.current) return
@@ -958,11 +1020,10 @@ export function DaycareTrainingPage({ staff = undefined, actorId = null, embed =
       setBulkMsg({ day: d, msg: { tone: 'warn', text: why ?? MSG_BULK_DAY } })
       return
     }
-    // 押した時刻は1回だけ取り、全員の開始時刻と判定に同じ時刻を使う（1回押しの〔完了〕と同じ）
+    // 押した時刻は1回だけ取る（今より先かの判定に使う。開始時刻は窓に出ている組の時刻をそのまま使う）
     const now = nowMinutes()
-    const fresh = bulkPick(ask.program, now)
-    const shown = bulkOn.map((x) => x.residentId)
-    if (shown.length === 0) return
+    const groups = bulkPlan(now)
+    if (groups.length === 0 || groups.some((g) => g.error !== null) || bulkAsk) return
     runningRef.current = true
     setBusy(true)
     // 前の知らせ（取り消しました など）を、これから入れる方の行に残さない
@@ -970,38 +1031,37 @@ export function DaycareTrainingPage({ staff = undefined, actorId = null, embed =
     const saved: DaycareTrainingSession[] = []
     let queued = 0
     const failed: { name: string; why: string }[] = []
+    const savedIn = new Map<number, number>()
     try {
-      for (const rid of shown) {
-        const name = nameOf(rid)
-        // 画面を離れた時は、残りを送らずに打ち切る
-        if (goneRef.current) {
-          failed.push({ name, why: MSG_BULK_LEFT })
-          continue
-        }
-        if (d !== dayRef.current || d !== todayIso()) {
-          failed.push({ name, why: MSG_BULK_DAY })
-          continue
-        }
-        // 窓に出していた方が、押した時刻では対象から外れていたら入れない（内容・指導員が窓の表示と変わる時も入れない）
-        const pick: BulkDonePick | undefined = fresh.picks.find((x) => x.residentId === rid)
-        const was = bulkOn.find((x) => x.residentId === rid)
-        if (pick === undefined || was === undefined || pick.program !== was.program || pick.instructor_id !== was.instructor_id) {
-          failed.push({ name, why: MSG_BULK_CHANGED })
-          continue
-        }
-        const input: TrainingInput = { ...freshInput(rid, d, 'done', now), program: pick.program }
-        if (input.instructor_id !== pick.instructor_id || input.started_at !== pick.started_at || Object.keys(trainingInputErrors(input)).length > 0) {
-          failed.push({ name, why: MSG_BULK_CHANGED })
-          continue
-        }
-        try {
-          const r = await sendNew(rid, d, input)
-          if (r.kind === 'saved') saved.push(r.row)
-          else if (r.kind === 'taken') failed.push({ name, why: MSG_BULK_TAKEN })
-          else if (isQueuePersisted()) queued += 1
-          else failed.push({ name, why: '送信できず、この端末にも保存できていません' })
-        } catch (e) {
-          failed.push({ name, why: errText(e, d).replace(/。$/, '') })
+      for (const g of groups) {
+        for (const pick of g.members) {
+          const rid = pick.residentId
+          const name = nameOf(rid)
+          // 画面を離れた時は、残りを送らずに打ち切る
+          if (goneRef.current) {
+            failed.push({ name, why: MSG_BULK_LEFT })
+            continue
+          }
+          if (d !== dayRef.current || d !== todayIso()) {
+            failed.push({ name, why: MSG_BULK_DAY })
+            continue
+          }
+          const input: TrainingInput = { ...freshInput(rid, d, 'done', now), program: pick.program, started_at: g.start, instructor_id: g.instructor_id }
+          if (input.instructor_id === null || Object.keys(trainingInputErrors(input)).length > 0) {
+            failed.push({ name, why: MSG_BULK_GROUP_NG })
+            continue
+          }
+          try {
+            const r = await sendNew(rid, d, input)
+            if (r.kind === 'saved') {
+              saved.push(r.row)
+              savedIn.set(g.index, (savedIn.get(g.index) ?? 0) + 1)
+            } else if (r.kind === 'taken') failed.push({ name, why: MSG_BULK_TAKEN })
+            else if (isQueuePersisted()) queued += 1
+            else failed.push({ name, why: '送信できず、この端末にも保存できていません' })
+          } catch (e) {
+            failed.push({ name, why: errText(e, d).replace(/。$/, '') })
+          }
         }
       }
     } finally {
@@ -1011,11 +1071,13 @@ export function DaycareTrainingPage({ staff = undefined, actorId = null, embed =
     }
     const text = bulkDoneSummary({ saved: saved.length, queued, failed })
     const ok = failed.length === 0
+    // 組ごとの行は、実際に入った人数で数える（入らなかった方を数えない・0名の組は出さない）
+    const groupsText = bulkResultGroupsText(groups.map((g) => ({ index: g.index, start: g.start, saved: savedIn.get(g.index) ?? 0 })))
     setBulkMsg({ day: d, msg: { tone: ok ? 'info' : 'warn', text }, ...(ok ? {} : { keep: true as const }) })
     // 共通の知らせにも出す（窓を閉じた後・表の上を見ていない時にも分かるように）
     show(text)
     // 窓が開いたままなら結果に替える（入った方の〔元に戻す〕を1人ずつ出す）。日が変わって閉じていたら、表の上の文だけ残す
-    setBulk((cur) => (cur === null || cur.day !== d ? cur : { ...cur, result: { text, ok, saved, undone: [] } }))
+    setBulk((cur) => (cur === null || cur.day !== d ? cur : { ...cur, result: { text, ok, saved, undone: [], groups: groupsText } }))
   }
   const undoBulkRow = async (row: DaycareTrainingSession) => {
     if (runningRef.current) return
@@ -1579,20 +1641,14 @@ export function DaycareTrainingPage({ staff = undefined, actorId = null, embed =
         <p className="text-sm leading-snug text-ink2">
           予定の方（休み・入院中を除く）と予定外で来た方です（五十音順）。〔完了〕は前回と同じ内容・{TRAINING_DEFAULT_MIN}分・配置の機能訓練指導員で記録します（違う時は〔一部〕か、記録の後に〔記録を開く〕で直してください）。
         </p>
-        {/* まとめて〔完了〕（2026-12-31 案A）: 今日・まだ記録が無い・到着している・1回押しの〔完了〕が成り立つ方をまとめて入れる */}
-        {bulkBase !== null && bulkBaseFirst !== null ? (
-          bulkBase.picks.length > 0 || bulkBaseFirstN > 0 ? (
-            <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
-              <button type="button" disabled={busy} onClick={openBulk} className={primaryBtn}>
-                {bulkBase.picks.length > 0 ? `まとめて完了（${TRAINING_BULK_MAX}名まで）` : `まとめて完了（内容を選ぶ・${TRAINING_BULK_MAX}名まで）`}
-              </button>
-              <span className="text-sm text-ink2">在席していて、まだ記録の無い方から、実際に行った方を選んで〔完了〕にします。</span>
-            </div>
-          ) : bulkBaseFirst.skipped.noInstructor.length > 0 ? (
-            <p className="text-sm text-ink2">
-              <span aria-hidden="true">ⓘ </span>〔まとめて完了〕は、今の時間帯の機能訓練指導員が1人に決まると使えます（下の「その日の配置」で入れてください）。
-            </p>
-          ) : null
+        {/* まとめて〔完了〕（2026-12-31 案A）: 今日・在席・まだ記録の無い方から、行った方を選んでまとめて入れる（5名ずつの組・組ごとの開始時刻） */}
+        {bulkBase !== null && (bulkBase.picks.length > 0 || bulkBaseFirstN > 0) ? (
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+            <button type="button" disabled={busy} onClick={openBulk} className={primaryBtn}>
+              {bulkBase.picks.length > 0 ? 'まとめて完了' : 'まとめて完了（内容を選ぶ）'}
+            </button>
+            <span className="text-sm text-ink2">在席していて、まだ記録の無い方から、実際に行った方を選んで〔完了〕にします。</span>
+          </div>
         ) : null}
         {bulkMsg !== null && (bulkMsg.day === day || bulkMsg.keep === true) ? (
           bulkMsg.keep === true ? (
@@ -2013,6 +2069,7 @@ export function DaycareTrainingPage({ staff = undefined, actorId = null, embed =
             <div className="min-h-0 flex-1 space-y-3 overflow-y-auto p-4">
               <h2 className="text-lg font-bold text-ink">まとめて完了の結果</h2>
               {msgBox({ tone: bulk.result.ok ? 'info' : 'warn', text: bulk.result.text })}
+              {bulk.result.groups !== '' ? <p className="text-sm text-ink2">入った組と開始時刻: {bulk.result.groups}</p> : null}
               {bulk.result.saved.length > 0 ? (
                 <ul className="divide-y divide-border" aria-label="完了にした方">
                   {bulk.result.saved.map((row) => {
@@ -2045,7 +2102,7 @@ export function DaycareTrainingPage({ staff = undefined, actorId = null, embed =
               <h2 className="text-lg font-bold text-ink">まとめて完了にする（{fmtDayLabel(bulk.day)}）</h2>
               <p className="text-base font-bold leading-snug text-ink">{MSG_BULK_LEAD}</p>
               <p className="text-sm leading-snug text-ink2">
-                前回と同じ内容・{TRAINING_DEFAULT_MIN}分・配置の機能訓練指導員で記録します。開始時刻は、押した時刻の{TRAINING_DEFAULT_MIN}分前です。1回に選べるのは{TRAINING_BULK_MAX}名までです。
+                前回と同じ内容・{TRAINING_DEFAULT_MIN}分・その時刻の配置の機能訓練指導員で記録します。
               </p>
               {bulkFirstN > 0 ? (
                 <fieldset disabled={busy} className="min-w-0 space-y-1 rounded border border-border p-2">
@@ -2062,53 +2119,160 @@ export function DaycareTrainingPage({ staff = undefined, actorId = null, embed =
                 </fieldset>
               ) : null}
               {bulkShown !== null && bulkShown.picks.length > 0 ? (
-                <ul className="space-y-1" aria-label="まとめて完了にする方">
-                  {bulkShown.picks.map((x) => {
-                    const on = bulkOn.some((y) => y.residentId === x.residentId)
-                    // 上限まで選んだ後の残りは、押しても付かない（理由は下の1行）。disabled にはせず、読み上げで分かる形にする
-                    const capped = !on && bulkFull
-                    const ids = bulkOn.map((y) => y.residentId)
-                    return (
-                      <li key={x.residentId}>
-                        <button
-                          type="button"
-                          role="checkbox"
-                          aria-checked={on}
-                          aria-disabled={capped ? true : undefined}
-                          aria-describedby={capped ? 'tr-bulk-max' : undefined}
-                          disabled={busy}
-                          onClick={() => setBulk((cur) => (cur === null ? cur : { ...cur, on: bulkDoneToggle(ids, x.residentId) }))}
-                          className={`flex min-h-tap w-full items-start gap-2 rounded border px-2 py-1 text-left ${on ? 'border-2 border-primary bg-surface' : capped ? 'border-border bg-surface2' : 'border-border-strong bg-surface'}`}
-                        >
-                          <span aria-hidden="true" className={`w-6 shrink-0 text-lg font-bold leading-tight ${on ? 'text-primary' : 'text-ink3'}`}>
-                            {on ? '✔︎' : '□'}
-                          </span>
-                          <span className="min-w-0 flex-1">
-                            <span className={`block text-base font-bold leading-tight ${capped ? 'text-ink2' : 'text-ink'}`}>{nameOf(x.residentId)}</span>
-                            <span className="block text-sm leading-tight text-ink2">
-                              {x.fromPrevious ? '前回と同じ' : '選んだ内容'}: {x.program}／{TRAINING_DEFAULT_MIN}分／指導員 {staffName(x.instructor_id)}
+                <section aria-label="組と開始時刻" className="space-y-2 rounded border border-border-strong p-2">
+                  <h3 className="text-base font-bold text-ink">組と開始時刻（選んだ {bulkOn.length}名）</h3>
+                  <p className="text-sm text-ink2">初めの時刻は、この窓を開いた時刻に最後の組が終わる形で入れています</p>
+                  <ul className="space-y-2">
+                    {bulkGroupsShown.map((g) => {
+                      const err = groupErrorText(g)
+                      return (
+                        <li key={g.index} className={`rounded border p-2 ${err !== null ? 'border-danger bg-danger-bg' : 'border-border'}`}>
+                          <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+                            <span className="text-base font-bold text-ink">
+                              {g.index + 1}組目（{g.members.length}名）
                             </span>
-                          </span>
-                        </button>
-                      </li>
-                    )
-                  })}
-                </ul>
+                            <label className="flex items-center gap-2 text-sm text-ink2">
+                              開始
+                              <input
+                                type="time"
+                                value={g.start}
+                                disabled={busy}
+                                onChange={(e) => setGroupTime(g.index, e.target.value)}
+                                aria-label={`${g.index + 1}組目の開始時刻`}
+                                aria-invalid={err !== null}
+                                aria-describedby={err !== null ? `tr-bulk-g${g.index}` : undefined}
+                                className="min-h-tap rounded border border-border-strong bg-surface px-2 text-lg text-ink"
+                              />
+                            </label>
+                            <span className="text-sm text-ink2">
+                              {TRAINING_DEFAULT_MIN}分{g.instructor_id !== null ? `・指導員 ${staffName(g.instructor_id)}` : ''}
+                            </span>
+                            {g.edited ? (
+                              <>
+                                <span className="rounded border border-border-strong px-1 text-sm font-bold text-ink">
+                                  <span aria-hidden="true">✎ </span>直した時刻
+                                </span>
+                                <button type="button" disabled={busy} onClick={() => resetGroupTime(g.index)} className={btn} aria-label={`${g.index + 1}組目の開始時刻を自動に戻す`}>
+                                  自動に戻す
+                                </button>
+                              </>
+                            ) : null}
+                          </div>
+                          <p className="text-sm leading-snug text-ink2">{g.members.length > 0 ? g.members.map((m) => nameOf(m.residentId)).join('・') : '下の一覧から、行った方を選んでください。'}</p>
+                          {err !== null ? (
+                            <p id={`tr-bulk-g${g.index}`} role="alert" className="text-sm font-bold text-danger">
+                              <span aria-hidden="true">▲ </span>
+                              {err}
+                            </p>
+                          ) : null}
+                          {g.overlaps.length > 0 ? (
+                            <p role="status" className="rounded border border-warn bg-warn-bg px-1 text-sm font-bold text-ink">
+                              <span aria-hidden="true">⚠ </span>
+                              {g.overlaps.map((i) => `${i + 1}組目`).join('・')}と時間が重なっています（同じ指導員）。
+                            </p>
+                          ) : null}
+                        </li>
+                      )
+                    })}
+                  </ul>
+                  {bulkDisorder ? (
+                    <p role="status" className="text-sm font-bold text-ink">
+                      <span aria-hidden="true">⚠ </span>組の時刻の順が前後しています。
+                    </p>
+                  ) : null}
+                  {bulkGroups.length > 1 ? (
+                    <button
+                      type="button"
+                      disabled={busy || bulkGroups[0].error?.kind === 'time'}
+                      onClick={() => setEdited((cur) => bulkAlignAfterFirst(cur.base, cur.edited, bulkGroups.length, cur.chain === true), true)}
+                      className={btn}
+                    >
+                      後ろの組を{TRAINING_DEFAULT_MIN}分ずつにそろえる
+                    </button>
+                  ) : null}
+                </section>
+              ) : null}
+              {bulkShown !== null && bulkShown.picks.length > 0 ? (
+                <>
+                  <div className="flex flex-wrap gap-gap">
+                    <button type="button" disabled={busy || bulkOn.length === bulkShown.picks.length} onClick={() => setBulk((cur) => (cur === null ? cur : { ...cur, on: bulkShown.picks.map((x) => x.residentId) }))} className={btn}>
+                      全員を選ぶ（{bulkShown.picks.length}名）
+                    </button>
+                    <button type="button" disabled={busy || bulkOn.length === 0} onClick={() => setBulk((cur) => (cur === null ? cur : { ...cur, on: [], edited: {}, chain: undefined, confirmedKey: '' }))} className={btn}>
+                      選択を外す
+                    </button>
+                  </div>
+                  <ul className="space-y-1" aria-label="まとめて完了にする方">
+                    {bulkShown.picks.map((x) => {
+                      const g = groupOf(x.residentId)
+                      const on = g !== undefined
+                      const ids = bulkOn.map((y) => y.residentId)
+                      return (
+                        <li key={x.residentId}>
+                          <button
+                            type="button"
+                            role="checkbox"
+                            aria-checked={on}
+                            disabled={busy}
+                            onClick={() => setBulk((cur) => (cur === null ? cur : { ...cur, on: bulkDoneToggle(ids, x.residentId) }))}
+                            className={`flex min-h-tap w-full items-start gap-2 rounded border px-2 py-1 text-left ${on ? 'border-2 border-primary bg-surface' : 'border-border-strong bg-surface'}`}
+                          >
+                            <span aria-hidden="true" className={`w-6 shrink-0 text-lg font-bold leading-tight ${on ? 'text-primary' : 'text-ink3'}`}>
+                              {on ? '✔︎' : '□'}
+                            </span>
+                            <span className="min-w-0 flex-1">
+                              <span className="block text-base font-bold leading-tight text-ink">
+                                {nameOf(x.residentId)}
+                                {g !== undefined ? (
+                                  <span className="ml-2 text-sm font-bold text-primary">
+                                    {g.index + 1}組目{g.start !== '' ? `・${timeShort(g.start)}` : ''}
+                                  </span>
+                                ) : null}
+                              </span>
+                              <span className="block text-sm leading-tight text-ink2">
+                                {x.fromPrevious ? '前回と同じ' : '選んだ内容'}: {x.program}
+                              </span>
+                            </span>
+                          </button>
+                        </li>
+                      )
+                    })}
+                  </ul>
+                </>
               ) : (
                 <p className="text-base text-ink">{bulkFirstN > 0 ? '前回の記録がある方がいません。上で内容を選ぶと、前回の記録が無い方を選べます。' : 'まとめて完了にできる方がいません。'}</p>
               )}
             </div>
-            {bulkFull ? (
-              <p id="tr-bulk-max" role="status" className="border-t border-border px-4 pt-2 text-sm text-ink">
-                <span aria-hidden="true">ⓘ </span>
-                {MSG_BULK_MAX}
-              </p>
+            {bulkBlocked || bulkAsk || bulkOverlapN > 0 ? (
+              <div className="space-y-1 border-t border-border px-4 pt-2">
+                {bulkAsk ? (
+                  <div role="alert" className="flex flex-wrap items-center gap-gap rounded border border-warn bg-warn-bg p-2">
+                    <p className="min-w-0 flex-1 text-sm font-bold text-ink">
+                      <span aria-hidden="true">▲ </span>
+                      {MSG_BULK_MEMBERS}
+                    </p>
+                    <button type="button" disabled={busy} onClick={() => setBulk((cur) => (cur === null ? cur : { ...cur, confirmedKey: bulkKey }))} className={btn}>
+                      確かめました
+                    </button>
+                  </div>
+                ) : null}
+                {bulkBlocked ? (
+                  <p role="status" className="text-sm text-ink">
+                    <span aria-hidden="true">▲ </span>入れられない組があります。上の「組と開始時刻」の赤い所を直してください。
+                  </p>
+                ) : null}
+                {bulkOverlapN > 0 ? (
+                  <p role="status" className="text-sm font-bold text-ink">
+                    <span aria-hidden="true">⚠ </span>時間が重なる組が {bulkOverlapN} 組あります。
+                  </p>
+                ) : null}
+              </div>
             ) : null}
-            <div className={`flex flex-wrap items-center justify-end gap-gap p-4 ${bulkFull ? '' : 'border-t border-border'}`}>
+            <div className={`flex flex-wrap items-center justify-end gap-gap p-4 ${bulkBlocked || bulkAsk || bulkOverlapN > 0 ? '' : 'border-t border-border'}`}>
               <button type="button" disabled={busy} onClick={closeBulk} className={btn}>
                 閉じる
               </button>
-              <button type="button" disabled={!canWrite || busy || bulkOn.length === 0} onClick={() => void runBulk()} className={primaryBtn}>
+              <button type="button" disabled={!canWrite || busy || bulkOn.length === 0 || bulkBlocked || bulkAsk} onClick={() => void runBulk()} className={primaryBtn}>
                 {busy ? '記録しています…' : `選んだ ${bulkOn.length}名を完了にする`}
               </button>
             </div>

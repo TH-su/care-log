@@ -375,28 +375,26 @@ export function staffingCopyPlan(items: readonly StaffingCopyItem[], activeStaff
   return { copy: items.filter((x) => activeStaffIds.has(x.staff_id)), skip: items.filter((x) => !activeStaffIds.has(x.staff_id)) }
 }
 
-/** まとめて〔完了〕で1回に選べる人数の上限（小集団の記録・代表者の決定 2026-12-31「1回5名まで・初めは✔︎なし」） */
-export const TRAINING_BULK_MAX = 5
+/** まとめて〔完了〕の1組の人数（小集団の記録。選んだ方を並びの順にこの人数ずつの組に分ける・代表者の決定 2026-12-31） */
+export const TRAINING_BULK_GROUP_SIZE = 5
 
-/** まとめて〔完了〕で入る1人分（内容・開始時刻・指導員は1回押しの〔完了〕と同じ決まり） */
+/** まとめて〔完了〕の窓に並べる1人分（内容と、その日の来所時刻。開始時刻・指導員は組ごとに決める） */
 export interface BulkDonePick {
   residentId: number
   program: string
   /** 内容が前回の内容か（false＝窓で選んだ定型の内容） */
   fromPrevious: boolean
-  /** 'HH:MM' */
-  started_at: string
-  instructor_id: number
+  /** その日の来所時刻 'HH:MM'（分からなければ null） */
+  arrivedAt: string | null
 }
 
-/** まとめての対象にならない理由（先に当たったものを1つ） */
-export type BulkDoneSkip = 'recorded' | 'notArrived' | 'noProgram' | 'floored' | 'noInstructor'
+/** まとめての窓に並ばない理由（先に当たったものを1つ） */
+export type BulkDoneSkip = 'recorded' | 'notArrived' | 'noProgram'
 
 /**
- * まとめて〔完了〕の対象（窓に並べる方）: 今日の対象者のうち、まだ記録が無く（送信待ちを含めて）・在席していて（帰宅済みの方は出さない）・1回押しの〔完了〕が成り立つ方
- * （内容がある・開始時刻を来所時刻へ寄せていない・その時間帯の機能訓練指導員が1人に決まる）。
- * 内容は前回の内容。前回の無い方は、program（窓で選んだ定型の内容）がある時だけその内容で対象に入る（前回がある方は前回のまま）。
- * 今日でない日は誰も対象にしない（過去の日は押した時刻を使わないため）。並びは targets のまま
+ * まとめて〔完了〕の窓に並べる方: 今日の対象者のうち、まだ記録が無く（送信待ちを含めて）・在席していて（帰宅済みの方は出さない）・
+ * 内容がある方。内容は前回の内容。前回の無い方は、program（窓で選んだ定型の内容）がある時だけその内容で並ぶ（前回がある方は前回のまま）。
+ * 今日でない日は誰も並べない（過去の日は1人ずつ入れる）。並びは targets のまま。開始時刻と指導員は組ごとに bulkGroupPlan が決める
  */
 export function bulkDonePicks(a: {
   targets: readonly number[]
@@ -408,12 +406,10 @@ export function bulkDonePicks(a: {
   arrived: ReadonlySet<number>
   recent: readonly DaycareTrainingSession[]
   attendance: readonly Pick<DaycareAttendance, 'resident_id' | 'day' | 'arrived_at' | 'absent'>[]
-  staffing: readonly DaycareStaffing[]
-  nowMin: number
   program: string | null
 }): { picks: BulkDonePick[]; skipped: Record<BulkDoneSkip, number[]> } {
   const picks: BulkDonePick[] = []
-  const skipped: Record<BulkDoneSkip, number[]> = { recorded: [], notArrived: [], noProgram: [], floored: [], noInstructor: [] }
+  const skipped: Record<BulkDoneSkip, number[]> = { recorded: [], notArrived: [], noProgram: [] }
   if (a.day !== a.today) return { picks, skipped }
   const chosen = a.program === null ? '' : normalizeProgram(a.program)
   for (const rid of a.targets) {
@@ -431,31 +427,176 @@ export function bulkDonePicks(a: {
       skipped.noProgram.push(rid)
       continue
     }
-    const arrivedAt = arrivedAtOf(a.attendance, rid, a.day)
-    if (startFloored(a.nowMin, TRAINING_DEFAULT_MIN, arrivedAt)) {
-      skipped.floored.push(rid)
-      continue
-    }
-    const started_at = defaultStartTime(a.nowMin, TRAINING_DEFAULT_MIN, arrivedAt)
-    const instructor_id = instructorFor(a.staffing, a.day, started_at)
-    if (instructor_id === null) {
-      skipped.noInstructor.push(rid)
-      continue
-    }
-    picks.push({ residentId: rid, program, fromPrevious: program === prev, started_at, instructor_id })
+    picks.push({ residentId: rid, program, fromPrevious: program === prev, arrivedAt: arrivedAtOf(a.attendance, rid, a.day) })
   }
   return { picks, skipped }
 }
 
-/** ✔︎の付け外し: 付いていれば外す。付いていなければ足す（上限 TRAINING_BULK_MAX に達していたら足さない＝そのまま返す） */
+/** ✔︎の付け外し（人数の上限は無い）: 付いていれば外す。付いていなければ足す */
 export function bulkDoneToggle(on: readonly number[], residentId: number): number[] {
-  if (on.includes(residentId)) return on.filter((id) => id !== residentId)
-  return on.length >= TRAINING_BULK_MAX ? [...on] : [...on, residentId]
+  return on.includes(residentId) ? on.filter((id) => id !== residentId) : [...on, residentId]
 }
 
-/** 実際に入れる方: 対象（picks）のうち✔︎を付けた方だけ・対象の並びのまま・上限 TRAINING_BULK_MAX まで（6人目を渡されても入れない） */
+/** 実際に入れる方: 窓に並んでいる方（picks）のうち✔︎を付けた方だけ・窓の並びのまま */
 export function bulkDoneChosen(picks: readonly BulkDonePick[], on: readonly number[]): BulkDonePick[] {
-  return picks.filter((x) => on.includes(x.residentId)).slice(0, TRAINING_BULK_MAX)
+  return picks.filter((x) => on.includes(x.residentId))
+}
+
+const hhmmToMin = (t: string) => Number(t.slice(0, 2)) * 60 + Number(t.slice(3, 5))
+
+/** 組の時刻の基準: 窓を開いた時の時刻（'HH:MM'）。窓を開いた時に1度だけ控え、その後は時計で動かさない */
+export function bulkBaseStart(nowMin: number): string {
+  return minToHhmm(nowMin)
+}
+
+/**
+ * 組の開始時刻（index は 0 から・groupCount は今の組の数）: 人が直した時刻（edited・組の番号ごと）があればそれ。無ければ、
+ * 最後の組が基準（base＝窓を開いた時の時刻）に終わる形で逆算する＝k 組目（1始まり）は 基準 − 訓練の時間×(組の数−k+1)。
+ * 1組だけの時は1回押しの〔完了〕と同じ（基準−時間）。前の日へはまたがない（その日の 0:00 で止める）。
+ * chain（〔後ろの組を20分ずつにそろえる〕を押した後）の時は、直していない2組目以降を「前の組＋訓練の時間」で続ける
+ * （後から組が増えても、そろえた並びの後ろに続き、同じ時刻の組を作らない）。前の組の時刻が読めない時は逆算に戻る。
+ * 人が直した値は空・崩れた形でもそのまま返す（検査は bulkGroupPlan）
+ */
+export function bulkGroupStart(base: string, edited: Readonly<Record<number, string>>, index: number, groupCount: number, chain = false): string {
+  const e = edited[index]
+  if (e !== undefined) return e
+  if (chain && index > 0) {
+    const prev = hhmm(bulkGroupStart(base, edited, index - 1, groupCount, true))
+    if (prev !== null) return minToHhmm(hhmmToMin(prev) + TRAINING_DEFAULT_MIN)
+  }
+  const b = hhmm(base)
+  return b === null ? '' : minToHhmm(hhmmToMin(b) - TRAINING_DEFAULT_MIN * (Math.max(groupCount, index + 1) - index))
+}
+
+/**
+ * 〔後ろの組を20分ずつにそろえる〕: 1組目の今の表示の時刻を「直した時刻」として固定し、2組目以降を、1組目から訓練の時間ずつ後ろの
+ * 「直した時刻」にした edited を返す（1組目が読めなければそのまま）。後から増える組は bulkGroupStart の chain で前の組＋時間に続ける
+ */
+export function bulkAlignAfterFirst(base: string, edited: Readonly<Record<number, string>>, groupCount: number, chain = false): Record<number, string> {
+  const first = hhmm(bulkGroupStart(base, edited, 0, groupCount, chain))
+  const out: Record<number, string> = { ...edited }
+  if (first === null) return out
+  for (let i = 0; i < groupCount; i++) out[i] = minToHhmm(hhmmToMin(first) + TRAINING_DEFAULT_MIN * i)
+  return out
+}
+
+/** 組の数（選んだ人数から） */
+export function bulkGroupCount(chosenCount: number): number {
+  return Math.ceil(chosenCount / TRAINING_BULK_GROUP_SIZE)
+}
+
+/** 組の数を超えた番号の直しを捨てる（組が減った後に、また増えた組へ前の直しが付かないように）。まだ誰も選んでいない時は1組目の枠の直しだけ残す */
+export function bulkPruneEdited(edited: Readonly<Record<number, string>>, groupCount: number): Record<number, string> {
+  const keep = Math.max(groupCount, 1)
+  const out: Record<number, string> = {}
+  for (const [k, v] of Object.entries(edited)) if (Number(k) < keep) out[Number(k)] = v
+  return out
+}
+
+/**
+ * 時刻を直した組の顔ぶれの指紋（組の番号と、その組の方の番号の並び）。直した組が無ければ ''。
+ * 直した時刻は組の番号に付くので、顔ぶれが変わると別の方の時刻になる。指紋が変わったら、人に確かめてもらう
+ */
+export function bulkEditedKey(chosenIds: readonly number[], edited: Readonly<Record<number, string>>): string {
+  const count = bulkGroupCount(chosenIds.length)
+  const parts: string[] = []
+  for (let i = 0; i < count; i++) {
+    if (edited[i] === undefined) continue
+    parts.push(`${i}:${chosenIds.slice(i * TRAINING_BULK_GROUP_SIZE, (i + 1) * TRAINING_BULK_GROUP_SIZE).join(',')}`)
+  }
+  return parts.join('|')
+}
+
+/** 直した組の顔ぶれが、人が最後に確かめた時（時刻を直した時・〔確かめました〕を押した時）から変わったか。直した組が無ければ false */
+export function bulkConfirmNeeded(key: string, confirmedKey: string): boolean {
+  return key !== '' && key !== confirmedKey
+}
+
+/** 組の時刻が、組の番号の順に並んでいないか（読める時刻だけで見る・同じ時刻は数えない）。止めずに知らせるだけ */
+export function bulkTimesOutOfOrder(groups: readonly Pick<BulkGroup, 'start'>[]): boolean {
+  let prev: string | null = null
+  for (const g of groups) {
+    const t = hhmm(g.start)
+    if (t === null) continue
+    if (prev !== null && t < prev) return true
+    prev = t
+  }
+  return false
+}
+
+/** 結果の組ごとの行: 実際に入った人数で数え、0名の組は出さない（'1組目 9:00（5名）・3組目 9:40（2名）'） */
+export function bulkResultGroupsText(groups: readonly { index: number; start: string; saved: number }[]): string {
+  return groups
+    .filter((g) => g.saved > 0)
+    .map((g) => `${g.index + 1}組目 ${g.start.replace(/^0(\d)/, '$1')}（${g.saved}名）`)
+    .join('・')
+}
+
+/** 組を入れられない理由。time＝時刻が空・形が違う／beforeArrival＝who の方の来所より前／future＝今より先／noInstructor＝その時間帯の指導員が1人に決まらない */
+export type BulkGroupError = { kind: 'time'; text: string } | { kind: 'beforeArrival'; who: number[] } | { kind: 'future' } | { kind: 'noInstructor' }
+
+/** まとめて〔完了〕の1組（index は 0 から） */
+export interface BulkGroup {
+  index: number
+  members: BulkDonePick[]
+  /** 画面に出ている時刻＝入る時刻（人が直した値は崩れていてもそのまま） */
+  start: string
+  /** 人が直した時刻か */
+  edited: boolean
+  /** その時間帯の機能訓練指導員（1回押しの〔完了〕と同じ決まり＝instructorFor）。決まらなければ null */
+  instructor_id: number | null
+  error: BulkGroupError | null
+  /** 同じ指導員で時間が重なっている、前の組の index（止めずに知らせるだけ） */
+  overlaps: number[]
+}
+
+/**
+ * 選んだ方（窓の並びのまま）を TRAINING_BULK_GROUP_SIZE 名ずつの組に分け、組ごとの開始時刻・指導員・入れられない理由を決める。
+ * 人が直していない組の時刻は、組の数が変わるたびに「最後の組が基準に終わる形」で出し直す（直した組は保つ）。
+ * 時刻の検査は、1人ずつの保存の検査（trainingInputErrors の開始時刻）と同じ決まりに、来所より前・今より先（開始が今より後）を足したもの。
+ * 終わり（開始＋時間）が今より後になるのは止めない（1人ずつの小窓の保存でも止めていないため）
+ */
+export function bulkGroupPlan(a: {
+  chosen: readonly BulkDonePick[]
+  base: string
+  edited: Readonly<Record<number, string>>
+  nowMin: number
+  staffing: readonly DaycareStaffing[]
+  day: string
+  /** 〔後ろの組を20分ずつにそろえる〕を押した後か（直していない組を前の組＋時間で続ける） */
+  chain?: boolean
+}): BulkGroup[] {
+  const groups: BulkGroup[] = []
+  const count = bulkGroupCount(a.chosen.length)
+  for (let i = 0; i < count; i++) {
+    const members = a.chosen.slice(i * TRAINING_BULK_GROUP_SIZE, (i + 1) * TRAINING_BULK_GROUP_SIZE)
+    const start = bulkGroupStart(a.base, a.edited, i, count, a.chain === true)
+    const bad = trainingInputErrors({ result: 'done', started_at: start, minutes: String(TRAINING_DEFAULT_MIN), program: 'x', instructor_id: 1, assisted_by: null, cancel_reason: null, cancel_note: '', note: '' }).started_at
+    const t = hhmm(start)
+    let error: BulkGroupError | null = null
+    let instructor_id: number | null = null
+    if (bad !== undefined || t === null) error = { kind: 'time', text: bad ?? '開始時刻を入れてください。' }
+    else {
+      const early = members.filter((m) => {
+        const arr = hhmm(m.arrivedAt)
+        return arr !== null && t < arr
+      })
+      instructor_id = instructorFor(a.staffing, a.day, t)
+      if (early.length > 0) error = { kind: 'beforeArrival', who: early.map((m) => m.residentId) }
+      else if (hhmmToMin(t) > a.nowMin) error = { kind: 'future' }
+      else if (instructor_id === null) error = { kind: 'noInstructor' }
+    }
+    const overlaps: number[] = []
+    if (t !== null && instructor_id !== null) {
+      for (const g of groups) {
+        const gt = hhmm(g.start)
+        if (gt === null || g.instructor_id !== instructor_id) continue
+        if (Math.abs(hhmmToMin(gt) - hhmmToMin(t)) < TRAINING_DEFAULT_MIN) overlaps.push(g.index)
+      }
+    }
+    groups.push({ index: i, members: [...members], start, edited: a.edited[i] !== undefined, instructor_id, error, overlaps })
+  }
+  return groups
 }
 
 /** まとめて〔完了〕の結果の文（入った数・送信待ちの数・入らなかった方と理由を、あるものだけ正直に並べる） */
