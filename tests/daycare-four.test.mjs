@@ -4,7 +4,7 @@
 // 1. 純ロジック（src/lib/daycareFour.ts）: 1人の残り（fourRemaining＝バイタル・機能訓練・食事のうち未入力の項目・最大3。来所前と休みの方は数えない・
 //    排泄は数えない）・上の札の数（fourCounts）・絞り込み（fourFilterMatch）・氏名の欄の「残り n」／「済」（fourNameLine）・排泄の回数の文
 //    （excretionCountText）・特記の鍵と文（specialNoteKey・parseSpecialNoteKey・specialNoteError・specialNoteWithPhrase・specialNoteShort・specialNotesOf）
-// 2. 静的検査: 見た目は共通の定数だけ（黒地に白＝ink と surface・グレー＝surface2 と ink3・色の直書きなし）・機能訓練は読むだけ（保存の処理を写さない・
+// 2. 静的検査: 見た目は共通の定数だけ（未入力の方の氏名の欄＝薄い赤（blank-name-bg と ink）・グレー＝surface2 と ink3・色の直書きなし）・機能訓練は読むだけ（保存の処理を写さない・
 //    押すと機能訓練の画面へ）・排泄は読むだけ・特記は今ある申し送りの保存（insertNote）だけ・読み取りは表の表示を待たせない
 // 個人情報は置かない（利用者は数値IDだけ・文は架空）。
 
@@ -160,11 +160,11 @@ describe('静的検査: 4項目の欄（DaycareFourColumns.tsx）', () => {
   const lib = code('../src/lib/daycareFour.ts')
   const screen = code('../src/pages/DaycareVitalsMealsPage.tsx')
   const lunch = code('../src/pages/DaycareLunchColumns.tsx')
-  it('見た目は共通の定数だけ: 未入力＝黒地に白（ink・surface）・入力済み＝グレー（surface2・ink3）。色・幅・文字の大きさを直書きしない', () => {
-    assert.match(lib, /export const FOUR_BLANK_CLS = 'bg-ink text-surface'/)
+  it('見た目は共通の定数だけ: 未入力の方の氏名の欄＝薄い赤（2026-12-31 本人の指示・それまでは黒地に白）・入力済み＝グレー（surface2・ink3）。色・幅・文字の大きさを直書きしない', () => {
+    assert.match(lib, /export const FOUR_BLANK_NAME_CLS = 'bg-blank-name-bg text-ink'/)
     assert.match(lib, /export const FOUR_DONE_CLS = 'bg-surface2 text-ink3'/)
     for (const [k, p] of Object.entries({ four, screen, lunch })) {
-      assert.doesNotMatch(p, /bg-ink text-surface|bg-surface2 text-ink3'/, `${k}: 定数を使う`)
+      assert.doesNotMatch(p, /bg-ink\b|bg-blank-name-bg text-ink|bg-surface2 text-ink3'/, `${k}: 定数を使う・黒地は無い`)
       assert.doesNotMatch(p, /\[#[0-9a-fA-F]{3,8}\]|\b(w|h|min-w|max-w|text|p[xytblr]?|m[xytblr]?)-\[[^\]]+\]/, `${k}: 直書きなし`)
     }
     assert.doesNotMatch(four, /animate-|transition|console\./)
@@ -185,6 +185,32 @@ describe('静的検査: 4項目の欄（DaycareFourColumns.tsx）', () => {
       const ink3 = /--c-ink3:\s*(#[0-9a-fA-F]{6})/.exec(m[2])[1]
       const s2 = /--c-surface2:\s*(#[0-9a-fA-F]{6})/.exec(m[2])[1]
       assert.ok(ratio(ink3, s2) >= 4.5, `${ink3} と ${s2}＝${ratio(ink3, s2).toFixed(2)}`)
+    }
+  })
+  it('2026-12-31 の新しい地（来た人の緑・未入力の氏名の薄い赤）と、その上の字の差は 4.5:1 以上。来た人の緑は知らせの緑（ok-bg）より濃い', () => {
+    const css = read('../src/styles/tokens.css')
+    const lum = (hex) => {
+      const [r, g, b] = [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16)).map((v) => (v / 255 <= 0.03928 ? v / 255 / 12.92 : ((v / 255 + 0.055) / 1.055) ** 2.4))
+      return 0.2126 * r + 0.7152 * g + 0.0722 * b
+    }
+    const ratio = (a, b) => (Math.max(lum(a), lum(b)) + 0.05) / (Math.min(lum(a), lum(b)) + 0.05)
+    const val = (body, k) => new RegExp(`--c-${k}:\\s*(#[0-9a-fA-F]{6})`).exec(body)?.[1]
+    const pick = (re) => [...css.matchAll(/([^{}]*)\{([^{}]*)\}/g)].filter((m) => re.test(m[2]))
+    const olds = pick(/--c-came-bg:/).map((m) => [val(m[2], 'came-bg'), val(m[2], 'blank-name-bg')])
+    assert.equal(olds.length, 4, '明・暗・OS の暗・印刷')
+    const ops = pick(/--c-ink3:/).filter((m) => /\[data-ds="ops"\]/.test(m[1]))
+    const [light, dark] = [olds[0], olds[1]]
+    assert.deepEqual([olds[2], olds[3]], [dark, light])
+    for (const m of ops) {
+      const isDark = lum(val(m[2], 'surface2')) < 0.2
+      const [came, name] = isDark ? dark : light
+      for (const k of ['ink', 'ink2']) {
+        const c = val(m[2], k)
+        assert.ok(ratio(c, came) >= 4.5, `${k} ${c} と ${came}＝${ratio(c, came).toFixed(2)}`)
+      }
+      assert.ok(ratio(val(m[2], 'ink'), name) >= 4.5, `ink と ${name}`)
+      const ok = val(m[2], 'ok-bg')
+      if (ok !== undefined && !isDark) assert.ok(lum(came) < lum(ok), `${came} は ${ok} より濃い`)
     }
   })
   // 2026-12-26 本人の指示「機能訓練もこの表の中で入力できるようにして」による固定し直し:
@@ -208,8 +234,8 @@ describe('静的検査: 4項目の欄（DaycareFourColumns.tsx）', () => {
     assert.match(cell, /const label = `機能訓練を入力：\$\{name\}さん`/)
     assert.equal((cell.match(/<button type="button" onClick=\{\(\) => openTraining\(rid\)\}/g) ?? []).length, 5)
     assert.equal((cell.match(/min-h-tap w-full/g) ?? []).length, 5, '押す所は 44px 以上・欄の幅いっぱい')
-    // 未入力は黒地に白の「未」・記録済みはグレー（記録済みも押すと直せる）
-    assert.match(cell, /<td className=\{`px-1 py-1 \$\{FOUR_BLANK_CLS\}`\}>\s*<button type="button" onClick=\{\(\) => openTraining\(rid\)\} aria-label=\{`\$\{label\}（未入力）`\}/)
+    // 未入力は白い地に太字の「未」・記録済みはグレー（記録済みも押すと直せる）
+    assert.match(cell, /<td className="px-1 py-1">\s*<button type="button" onClick=\{\(\) => openTraining\(rid\)\} aria-label=\{`\$\{label\}（未入力）`\}/)
     assert.match(cell, /<td className=\{`px-1 py-1 \$\{FOUR_DONE_CLS\}`\}>\s*<button type="button" onClick=\{\(\) => openTraining\(rid\)\} title=\{`\$\{program\}／\$\{who\}`\}/)
     // 窓を閉じた時（保存できた時も）に今日分を読み直す・日が替わったら窓を閉じる
     assert.match(four, /const closeTraining = useCallback\(\(\) => \{\s*setTrainFor\(null\)\s*void loadTraining\(dayRef\.current\)\s*\}, \[loadTraining\]\)/)
@@ -251,7 +277,7 @@ describe('静的検査: 4項目の欄（DaycareFourColumns.tsx）', () => {
     assert.match(four, /ex\.status === 'ok' \? \(exText\.get\(rid\) \?\? '—'\) : ex\.status === 'loading' \? '…' : ex\.status === 'unconfigured' \? '—' : '読めません'/)
     const cell = four.slice(four.indexOf('const excretionCells = '), four.indexOf('const [role, setRole]'))
     assert.ok(cell.length > 200)
-    assert.doesNotMatch(cell, /FOUR_BLANK_CLS|未/)
+    assert.doesNotMatch(cell, /FOUR_BLANK_NAME_CLS|未/)
     assert.match(cell, /開く<span aria-hidden="true"> ›<\/span>/)
     // 画面は排泄を残りに数えない（数える材料は バイタル・機能訓練・昼食 の3つだけ）
     assert.match(screen, /fourRemaining\(\{\s*arrived: fourArrived\(r\.state\),\s*vitalBlank,\s*trainingFilled: four\.trainingFilledOf\(r\.residentId\),\s*lunchBlank: lunchReady \? lunch\.fourBlankOf\(r\.residentId\) : null,\s*\}\)/)
@@ -274,10 +300,10 @@ describe('静的検査: 4項目の欄（DaycareFourColumns.tsx）', () => {
     assert.doesNotMatch(screen, /four\.(loading|ready)/)
     assert.match(screen, /<LoadingBlock label="デイのバイタルと昼食を読み込んでいます…" \/>/)
   })
-  it('上の札: 5つ・押している札は aria-pressed・数は黒地に白（0 は薄く）。水分は「水分は別の画面 ›」', () => {
+  it('上の札: 5つ・押している札は aria-pressed・数は氏名の欄と同じ薄い赤（0 は薄く）。水分は「水分は別の画面 ›」', () => {
     assert.match(screen, /<div className="flex flex-wrap gap-gap" role="group" aria-label="表示する方を絞る">\s*\{FOUR_FILTERS\.map\(\(f\) => \{/)
     assert.match(screen, /onClick=\{\(\) => setFourFilter\(f\)\}\s*aria-pressed=\{on\}/)
-    assert.match(screen, /<span className=\{`rounded px-1\.5 font-num text-sm font-bold \$\{FOUR_BLANK_CLS\}`\}>\{n\}<\/span>/)
+    assert.match(screen, /<span className=\{`rounded px-1\.5 font-num text-sm font-bold \$\{FOUR_BLANK_NAME_CLS\}`\}>\{n\}<\/span>/)
     assert.match(screen, /<span className=\{`font-num text-sm \$\{on \? '' : 'text-ink3'\}`\}>0<\/span>/)
     assert.match(screen, /'inline-flex min-h-tap items-center gap-1\.5 rounded border border-primary bg-primary px-3 text-base font-bold text-primary-ink'/)
     assert.match(screen, /水分は別の画面<span aria-hidden="true"> ›<\/span>/)
@@ -291,9 +317,9 @@ describe('反証レビューの直し（2026-12-26）', () => {
   const LUNCHSRC = readFileSync(new URL('../src/pages/DaycareLunchColumns.tsx', import.meta.url), 'utf8')
   const PAGESRC = readFileSync(new URL('../src/pages/DaycareVitalsMealsPage.tsx', import.meta.url), 'utf8')
   const FOURSRC = readFileSync(new URL('../src/pages/DaycareFourColumns.tsx', import.meta.url), 'utf8')
-  it('昼食が外出・入院の記録の方は、この表の「残り」では入力済み（黒いまま残り続けない）。今日の画面の数え方（blankOf）は変えない', () => {
+  it('昼食が外出・入院の記録の方は、この表の「残り」では入力済み（未入力のまま残り続けない）。今日の画面の数え方（blankOf）は変えない', () => {
     assert.match(LUNCHSRC, /const fourBlankOf = \(rid: number\) => \{\s*const m = mealShownFor\(targetOf\(rid\)\)\s*return m\?\.status === 'out' \|\| m\?\.status === 'hospital' \? 0 : lunchBlankFields\(m\)/)
-    assert.match(LUNCHSRC, /const black = tone === 'four' && v === '' && !away/)
+    assert.match(LUNCHSRC, /const blank = tone === 'four' && v === '' && !away/)
   })
   it('テンキーで入れている方の行は、テンキーを閉じた後も絞り込みに残す', () => {
     assert.match(PAGESRC, /useEffect\(\(\) => \{\s*if \(active !== null\) setHeldId\(active\.residentId\)\s*\}, \[active\]\)/)
