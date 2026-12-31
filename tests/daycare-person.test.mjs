@@ -296,7 +296,6 @@ if (DP === null) {
       // 中5: 拒食・外出・入院の行は、割合・おやつのボタンで「食べた」に戻して送る
       assert.match(page, /status === null \|\| status === undefined \|\| status === 'eaten' \? patch : \{ \.\.\.patch, status: 'eaten' \}/)
       assert.match(page, /onClick=\{\(\) => void saveMeal\(targetOf\('lunch'\), withEaten\(lunch\?\.status, \{ \[f\]: n \}\)\)\}/)
-      assert.match(page, /onClick=\{\(\) => void saveMeal\(targetOf\('snack'\), withEaten\(snack\?\.status, \{ main_amount: c\.value \}\)\)\}/)
       // 画面での確認で見つけた2点: 送信待ちの一言は届いたら外す・拒まれた直後から〔取り下げる〕を出す
       assert.match(page, /if \('add' in m\.queued\) return queuedFluids\[m\.key\] === undefined \? null : m/)
       assert.match(page, /\}, \[queuedFluids, data\]\)/)

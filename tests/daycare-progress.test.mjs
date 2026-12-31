@@ -62,7 +62,7 @@ if (P === null) {
   describe('状態の4色と言葉（daycareStateTone・カード）', () => {
     it('来所前・予定外は点線の枠／在席は緑／帰宅は青／休み・入院中は灰（今の休みと同じ）', () => {
       assert.equal(P.DAYCARE_CARD_CLS.before, 'border-dashed border-border-strong bg-surface')
-      assert.equal(P.DAYCARE_CARD_CLS.present, 'border-ok bg-ok-bg')
+      assert.equal(P.DAYCARE_CARD_CLS.present, 'border-ok bg-came-bg') // 2026-12-31 本人の指示「来た人の緑をもう少し濃く」
       assert.equal(P.DAYCARE_CARD_CLS.left, 'border-info bg-info-bg')
       assert.equal(P.DAYCARE_CARD_CLS.muted, 'border-border bg-surface2')
     })
@@ -390,9 +390,10 @@ describe('静的検査（計画B）', () => {
     assert.match(list, /<li key=\{row\.residentId\} className=\{`dc-card relative flex min-w-0 flex-col rounded-lg border px-1\.5 py-1\.5 \$\{tone\.cardCls\}`\}>/)
     // 状態の段は text-sm 太字 leading-tight・記号は読み上げない
     // 2026-11-10 計画D（固定し直し・意図は同じ）: 状態の段の右に申し送りの数「⚑n」（0件は出さない・枠なし・押せない表示）を足した。段の作りは同じ
-    assert.match(list, /<p className="break-words text-sm font-bold leading-tight text-ink">\s*<span aria-hidden="true">\{tone\.mark\} <\/span>\s*\{tone\.word\}\s*(\{\}\s*)?\{noteN > 0 \? \([\s\S]*?\) : null\}\s*<\/p>/)
-    // 氏名は text-ink（休みの方も）
-    assert.match(list, /<span className="block break-words text-base font-bold leading-tight text-ink">/)
+    assert.match(list, /<p className=\{`break-words text-sm leading-tight \$\{muted \? 'text-ink3' : 'font-bold text-ink'\}`\}>\s*<span aria-hidden="true">\{tone\.mark\} <\/span>\s*\{tone\.word\}\s*(\{\}\s*)?\{noteN > 0 \? \([\s\S]*?\) : null\}\s*<\/p>/)
+    // 2026-12-31 本人の指示（固定し直し・仕様の変更）: 氏名は text-ink の太字。休み・入院中の方だけ、氏名・ふりがな・状態を薄い字（ink3）にし、印の分類の線も引かない
+    assert.match(list, /const muted = tone\.kind === 'absent' \|\| tone\.kind === 'hospitalized'/)
+    assert.match(list, /<span className=\{`block break-words text-base leading-tight \$\{muted \? 'text-ink3' : 'font-bold text-ink'\}`\}>/)
     // 予定の誤りは、来た方・休みの方・入院中の方でも状態の段の下に1行（反証 中3）。印の段より上
     assert.ok(iState < list.indexOf('{tone.planWarn}') && list.indexOf('{tone.planWarn}') < iMarks)
   })

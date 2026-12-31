@@ -42,7 +42,6 @@ import {
   specialNoteWithPhrase,
   specialNotesOf,
   parseSpecialNoteKey,
-  FOUR_BLANK_CLS,
   FOUR_DONE_CLS,
 } from '../lib/daycareFour'
 import { haibenAppHref } from '../lib/daycarePerson'
@@ -99,8 +98,8 @@ export interface DaycareFourInput {
 export interface DaycareFourColumns {
   /** その方のその日の機能訓練の記録があるか（null＝読めていない・表がまだ無い＝数えない） */
   trainingFilledOf: (residentId: number) => boolean | null
-  /** 機能訓練の欄（内容と指導員を2段で）。black＝未入力を黒地に白で出す方（到着した方） */
-  trainingCells: (residentId: number, name: string, black: boolean) => ReactNode
+  /** 機能訓練の欄（内容と指導員を2段で）。arrived＝到着した方（未入力を「未」と出す） */
+  trainingCells: (residentId: number, name: string, arrived: boolean) => ReactNode
   /** 排泄の欄（今日の回数と〔開く ›〕を2段で） */
   excretionCells: (residentId: number, name: string) => ReactNode
   /** 特記の欄（〔＋特記〕か、今日の特記の文） */
@@ -160,7 +159,7 @@ export function useDaycareFourColumns({
     setTrainFor(null)
     void loadTraining(dayRef.current)
   }, [loadTraining])
-  const trainingCells = (rid: number, name: string, black: boolean): ReactNode => {
+  const trainingCells = (rid: number, name: string, arrived: boolean): ReactNode => {
     // どの状態の欄も、押すとその場の小さな窓が開く（画面は移らない）
     const label = `機能訓練を入力：${name}さん`
     if (tr === null || tr.rows === null) {
@@ -186,8 +185,8 @@ export function useDaycareFourColumns({
           </td>
         )
       }
-      if (!black) {
-        // 来所前・休みの方: 黒くしない・「未」と出さない（押すと同じ窓）
+      if (!arrived) {
+        // 来所前・休みの方: 「未」と出さない（押すと同じ窓）
         return (
           <td className="px-1 py-1">
             <button type="button" onClick={() => openTraining(rid)} aria-label={`${label}（記録なし）`} className="flex min-h-tap w-full items-center rounded px-2 text-left text-sm text-ink2">
@@ -197,9 +196,9 @@ export function useDaycareFourColumns({
         )
       }
       return (
-        // 未入力: 欄ごと黒地に白の「未」（欄の上下は 4px あける＝隣の行の押す所と 8px）
-        <td className={`px-1 py-1 ${FOUR_BLANK_CLS}`}>
-          <button type="button" onClick={() => openTraining(rid)} aria-label={`${label}（未入力）`} className="flex min-h-tap w-full items-center justify-between gap-2 rounded px-2 text-base font-bold">
+        // 未入力: 白い地に太字の「未」（2026-12-31 に黒地をやめた・欄の上下は 4px あける＝隣の行の押す所と 8px）
+        <td className="px-1 py-1">
+          <button type="button" onClick={() => openTraining(rid)} aria-label={`${label}（未入力）`} className="flex min-h-tap w-full items-center justify-between gap-2 rounded border border-border-strong bg-surface px-2 text-base font-bold text-ink">
             <span>未</span>
             <span className="text-sm font-normal">
               入力<span aria-hidden="true"> ›</span>

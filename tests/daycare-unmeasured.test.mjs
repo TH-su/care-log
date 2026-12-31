@@ -621,7 +621,7 @@ describe('画面（静的検査）', () => {
     // 2026-12-26 4項目の表（本人の指示「入力済みはグレー」・固定し直し・意図は同じ）: 到着した方の〔未測定〕の欄は入力済み＝グレーの欄（done＝地 surface2・字 ink3）。
     // 字は「未測定」（15px）のまま・注意の地と点線の枠を付けないのも同じ。来所前・休みの方の欄は今までどおり ink2
     assert.match(screen, /\{um \? \(\s*(\/\/[^\n]*\n\s*)?<span className=\{`whitespace-nowrap text-sm leading-tight \$\{done \? '' : 'text-ink2'\}`\}>未測定<\/span>\s*\) : v === null \? \(/)
-    assert.match(screen, /const done = rem !== null && !isActive && !black && lv === null && \(v !== null \|\| um\)/)
+    assert.match(screen, /const done = rem !== null && !isActive && !todo && lv === null && \(v !== null \|\| um\)/)
     assert.match(screen, /\$\{v === null \? \(um \? '未測定' : '未入力'\) : fmtVal\(f, v\)\}/)
     // 枠は今の細い実線（levelTone(null)＝border border-border-strong bg-surface）
     assert.match(screen, /return 'border border-border-strong bg-surface'/)
@@ -636,7 +636,7 @@ describe('画面（静的検査）', () => {
   it('反証 軽6: 凡例の4語は元のまま・3語を足す・1180px で2段のまま（食事の説明を短くして同じ段落の続きに置く）', () => {
     // 2026-12-26 4項目の表（本人の指示・固定し直し）: 「未＝未入力」は「未（黒地）＝未入力・グレー＝入力済み」に。水分の説明は外し（水分は別の画面）、
     // 機能訓練と排泄の説明を足した。凡例の4語と「—＝記録なし（数えない回）・未測定＝測らなかった記録」は元のまま・1つの段落なのも同じ
-    assert.match(screen, /記号: ↑↑ 危険（高い）・↑ 注意（高い）・↓ 注意（低い）・↓↓ 危険（低い）・—＝記録なし（数えない回）・未測定＝測らなかった記録・未（黒地）＝未入力・グレー＝入力済み。範囲外と血圧の上下逆は保存しません。/)
+    assert.match(screen, /記号: ↑↑ 危険（高い）・↑ 注意（高い）・↓ 注意（低い）・↓↓ 危険（低い）・—＝記録なし（数えない回）・未測定＝測らなかった記録・未・前回＝未入力・氏名が薄い赤＝バイタルが未入力・グレー＝入力済み。範囲外と血圧の上下逆は保存しません。/)
     assert.match(screen, /<span>主食・副食は選ぶとすぐ保存します。機能訓練・排泄は欄を押して入れます。<\/span>\s*<\/p>/)
     // 凡例と食事の説明は1つの段落（2段に流れる。15px・ヘッドレス Chrome で凡例 1296px＋説明 750px＝2段・2段目の余り約 54px）
     assert.equal((screen.match(/<p className="text-sm leading-tight text-ink2">/g) ?? []).length, 1)

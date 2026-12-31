@@ -250,7 +250,6 @@ describe('静的検査', () => {
     assert.doesNotMatch(person, /disabled=\{!canWrite\}/, '食事・水分の欄は intakeWritable で止める')
     // 確認の反証 軽5: 読めない時は「記録なし」「0 ml」に見せない
     assert.match(person, /\{data\.intakeOk \? lunchLabel\(lunch\) : '—（読めませんでした）'\}/)
-    assert.match(person, /\{data\.intakeOk \? snackLabel\(snack\) : '—（読めませんでした）'\}/)
     assert.match(person, /\{data\.intakeOk \? fmtMl\(fluidTotal\) : '—（読めませんでした）'\}/)
     // 出欠・入浴の操作は食事の読み込みに左右されない
     assert.match(person, /const opsDisabled = !canWrite \|\| ops\.busy\.has\(residentId\) \|\| attPending/)

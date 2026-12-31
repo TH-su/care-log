@@ -379,8 +379,8 @@ export function DaycareActivitySection({ residentId, residentName, day, actorId,
   const otherErr = otherText === '' ? null : activityLabelError(otherText)
   const chipCls = (on: boolean) =>
     on
-      ? 'min-h-tap min-w-tap rounded border-2 border-primary bg-primary px-2 text-base font-bold text-primary-ink disabled:opacity-90'
-      : 'min-h-tap min-w-tap rounded border border-border-strong bg-surface px-2 text-base text-ink disabled:text-ink3'
+      ? 'relative min-h-tap min-w-tap rounded border border-primary bg-primary px-2 text-base font-bold text-primary-ink disabled:opacity-90'
+      : 'relative min-h-tap min-w-tap rounded border border-border-strong bg-surface px-2 text-base text-ink disabled:text-ink3'
   const smallCls = (on: boolean) =>
     on
       ? 'min-h-tap min-w-tap rounded border-2 border-primary bg-primary px-2 text-base font-bold text-primary-ink'
@@ -431,6 +431,74 @@ export function DaycareActivitySection({ residentId, residentName, day, actorId,
 
       {rows !== null && !missing ? (
         <>
+          {/* 項目のボタンは見出しのすぐ下に固定し、押した記録・〔その他〕の入力・前回はその下に広がる（2026-12-31 本人の指示） */}
+          <div className="flex flex-wrap gap-gap" role="group" aria-label="活動を足す（押すと「参加」で記録）">
+            {DAYCARE_ACTIVITY_CHIPS.map((c) => {
+              const on = labelsNow.has(c)
+              return (
+                <button
+                  key={c}
+                  type="button"
+                  aria-pressed={on}
+                  disabled={!canWrite || on || busy.has(c)}
+                  onClick={() => void add(c)}
+                  className={chipCls(on)}
+                >
+                  {/* ✓ は角に重ねる（幅を変えない＝押しても隣のボタンが動かない） */}
+                  {on ? (
+                    <span aria-hidden="true" className="absolute right-0.5 top-0 text-xs leading-tight">
+                      ✓
+                    </span>
+                  ) : null}
+                  {c}
+                </button>
+              )
+            })}
+            <button
+              type="button"
+              aria-expanded={otherOpen}
+              aria-controls="act-other"
+              disabled={!canWrite}
+              onClick={() => setOtherOpen((v) => !v)}
+              className={chipCls(false)}
+            >
+              その他
+            </button>
+          </div>
+          {otherOpen ? (
+            <div id="act-other" className="flex flex-wrap items-end gap-gap">
+              <label className="text-sm text-ink2">
+                ほかの活動（{ACTIVITY_LABEL_MAX}字まで）
+                <input
+                  type="text"
+                  value={otherText}
+                  maxLength={ACTIVITY_LABEL_MAX * 2}
+                  onChange={(e) => setOtherText(e.target.value)}
+                  aria-invalid={otherErr !== null}
+                  aria-describedby={otherErr !== null ? 'act-other-err' : undefined}
+                  className="mt-1 block min-h-tap w-56 max-w-full rounded border border-border-strong bg-surface px-2 text-base text-ink"
+                />
+              </label>
+              <button
+                type="button"
+                disabled={!canWrite || otherText.trim() === '' || otherErr !== null || busy.has(normalizeActivityLabel(otherText))}
+                onClick={() =>
+                  void add(otherText).then((ok) => {
+                    if (ok) setOtherText('')
+                  })
+                }
+                className={smallCls(false)}
+              >
+                足す
+              </button>
+              {otherErr !== null ? (
+                <p id="act-other-err" className="w-full text-sm text-danger">
+                  {otherErr}
+                </p>
+              ) : null}
+            </div>
+          ) : null}
+
           {shown.list.length === 0 && shown.adds.length === 0 ? (
             <p className="text-base text-ink2">この日の活動の記録はまだありません。</p>
           ) : (
@@ -495,68 +563,6 @@ export function DaycareActivitySection({ residentId, residentName, day, actorId,
               ))}
             </ul>
           )}
-
-          <div className="flex flex-wrap gap-gap" role="group" aria-label="活動を足す（押すと「参加」で記録）">
-            {DAYCARE_ACTIVITY_CHIPS.map((c) => {
-              const on = labelsNow.has(c)
-              return (
-                <button
-                  key={c}
-                  type="button"
-                  aria-pressed={on}
-                  disabled={!canWrite || on || busy.has(c)}
-                  onClick={() => void add(c)}
-                  className={chipCls(on)}
-                >
-                  {on ? <span aria-hidden="true">✓ </span> : null}
-                  {c}
-                </button>
-              )
-            })}
-            <button
-              type="button"
-              aria-expanded={otherOpen}
-              aria-controls="act-other"
-              disabled={!canWrite}
-              onClick={() => setOtherOpen((v) => !v)}
-              className={chipCls(false)}
-            >
-              その他
-            </button>
-          </div>
-          {otherOpen ? (
-            <div id="act-other" className="flex flex-wrap items-end gap-gap">
-              <label className="text-sm text-ink2">
-                ほかの活動（{ACTIVITY_LABEL_MAX}字まで）
-                <input
-                  type="text"
-                  value={otherText}
-                  maxLength={ACTIVITY_LABEL_MAX * 2}
-                  onChange={(e) => setOtherText(e.target.value)}
-                  aria-invalid={otherErr !== null}
-                  aria-describedby={otherErr !== null ? 'act-other-err' : undefined}
-                  className="mt-1 block min-h-tap w-56 max-w-full rounded border border-border-strong bg-surface px-2 text-base text-ink"
-                />
-              </label>
-              <button
-                type="button"
-                disabled={!canWrite || otherText.trim() === '' || otherErr !== null || busy.has(normalizeActivityLabel(otherText))}
-                onClick={() =>
-                  void add(otherText).then((ok) => {
-                    if (ok) setOtherText('')
-                  })
-                }
-                className={smallCls(false)}
-              >
-                足す
-              </button>
-              {otherErr !== null ? (
-                <p id="act-other-err" className="w-full text-sm text-danger">
-                  {otherErr}
-                </p>
-              ) : null}
-            </div>
-          ) : null}
 
           {prevPick !== null ? (
             <div className="flex flex-wrap items-center gap-gap text-base text-ink2">

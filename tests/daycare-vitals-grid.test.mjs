@@ -134,9 +134,10 @@ if (DC === null) {
       // 2026-11-10 未測定（固定し直し・意図は同じ）: 〔未測定〕の印のある欄は先に「未測定」の字（値の無い欄の中身は同じ）
       // 2026-12-26 4項目の表（本人の指示・固定し直し・仕様の変更）: 到着した方の空の欄は黒地に白の「未」だけ（前回の値はテンキーの案内の行と読み上げ）。
       // 来所前・休みの方の空の欄は今までどおり小さく薄い「前回…」（無ければ「—」）
+      // 2026-12-31 本人の指示（固定し直し・仕様の変更）: 黒地をやめ、到着した方の空の欄にも「前回…」を出す（前回が無い方だけ「未」）
       assert.match(
         page,
-        /\) : v === null \? \(\s*(\/\/[^\n]*\n\s*)*black \? \([\s\S]{0,300}?未\s*<\/span>\s*\) : \(\s*<span className="-mx-1 flex items-center gap-1 whitespace-nowrap">\s*<span className="font-num text-xs leading-tight text-ink3" aria-hidden="true">\s*\{pv \? `前回\$\{fmtVal\(f, pv\.value\)\}` : '—'\}/,
+        /\) : v === null \? \(\s*(\/\/[^\n]*\n\s*)*<span className="-mx-1 flex items-center gap-1 whitespace-nowrap">\s*\{pv === undefined && todo \? \([\s\S]{0,300}?未\s*<\/span>\s*\) : \(\s*<span className="font-num text-xs leading-tight text-ink3" aria-hidden="true">\s*\{pv \? `前回\$\{fmtVal\(f, pv\.value\)\}` : '—'\}/,
       )
       assert.match(page, /\{lv !== null \? <span aria-hidden="true">\{LEVEL_MARK\[lv\]\}<\/span> : null\}/)
       assert.match(page, /\{lv !== null \? <span className="text-sm font-bold leading-tight text-ink">\{word\.split\('・'\)\[0\]\}<\/span> : null\}/)
