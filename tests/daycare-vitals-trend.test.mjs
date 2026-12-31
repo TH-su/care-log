@@ -938,7 +938,7 @@ describe('静的検査', () => {
     const iTrend = page.indexOf('<section aria-labelledby="h-trend" className="space-y-2 rounded-lg border border-border bg-surface px-2.5 py-1.5">')
     const iDialogs = page.indexOf('{marks.dialogs}')
     assert.ok(iEx > 0 && iTrend > iEx && iDialogs > iTrend, '入力の欄が先・推移の欄は最後')
-    for (const h of ['h-att', 'h-vital', 'h-bath', 'h-lunch', 'h-snack', 'h-fluid']) assert.ok(page.indexOf(`aria-labelledby="${h}"`) < iTrend, h)
+    for (const h of ['h-att', 'h-vital', 'h-bath', 'h-lunch', 'h-fluid']) assert.ok(page.indexOf(`aria-labelledby="${h}"`) < iTrend, h)
     const sec = page.slice(iTrend, iDialogs)
     assert.match(
       sec,
@@ -1011,8 +1011,8 @@ describe('静的検査', () => {
   })
   it('今日の値を読めなかった時: 画面の読み込みの失敗を部品に渡し（控えで開いた時は控えの値）、推移はその旨を出して「まだありません」と言い切らない', () => {
     assert.match(page, /fetchDaycareVitals\(target\)\.catch\(\(\) => null\),/)
-    assert.match(page, /vitals: dv\?\.live \?\? \[\],\s*vitalsOk: dv !== null,/)
-    assert.match(page, /vitals: m\.vitals,\s*vitalsOk: memoVitalsOk\(m\),/)
+    assert.match(page, /vitals: dv\?\.live \?\? \[\],\s*vitalKeys: dv\?\.keys \?\? \[\],\s*vitalsOk: dv !== null,/)
+    assert.match(page, /vitals: m\.vitals,\s*vitalKeys: [^\n]*\n\s*vitalsOk: memoVitalsOk\(m\),/)
     // 反証の確認 軽4: 控えにも読めたかを渡す（読めなかった時に控えの読めたバイタルを空で上書きしない＝mergeDaycareMemo が前の値を残す）
     assert.match(page, /rememberDaycareDay\(\{[^}]*vitals: data\.vitals,[^}]*vitalsOk: data\.vitalsOk,[^}]*residents,\s*savedAt: data\.readAt,/)
     assert.match(comp, /\{dayRowsOk \? null : \(\s*<p role="status" className="rounded border border-warn bg-warn-bg p-2 text-sm text-ink">/)

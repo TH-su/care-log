@@ -566,6 +566,17 @@ const ALIGN_CLASS: Record<SheetAlign, string> = {
  */
 const CELL_HIT = 'sheet-hit'
 
+/** セルの窓（pad）へ渡す、編集中の値と操作 */
+export interface SheetPadApi {
+  /** 打ちかけの文字 */
+  draft: string
+  /** 編集を始めた時の文字 */
+  base: string
+  setDraft: (text: string) => void
+  /** この文字で確定して編集を終える（変わっていなければ何も送らない）。refocus＝セルへフォーカスを戻す */
+  finish: (text: string, refocus: boolean) => void
+}
+
 export interface SheetCellProps {
   /** 表示する文字列。null / '' は未入力 */
   value: string | null
@@ -619,7 +630,14 @@ export interface SheetCellProps {
    * 1行の入力欄で開くキーボードの種類（2026-11-17・本人指示）。数字の欄は 'numeric'、小数点が要る欄は 'decimal'。
    * 省略＝今までどおり（指定なし＝ふつうのキーボード）。multiline には効かない
    */
-  inputMode?: 'numeric' | 'decimal'
+  inputMode?: 'numeric' | 'decimal' | 'none'
+  /**
+   * 編集中に入力欄のそばへ出す窓（2026-12-31 本人の指示・バイタルのテンキー）。1行の入力欄だけ。
+   * 端末の画面キーボードと重なるので inputMode は 'none' にする（パソコンのキーボードは今までどおり打てる）
+   */
+  pad?: (api: SheetPadApi) => ReactNode
+  /** 0 以外の新しい番号になったら編集を始める（窓の〔次へ〕で隣の欄を開く） */
+  openSeq?: number
   /**
    * 本文の太字・斜体（**太字**・__斜体__・2026-12-08 本人指示）。渡すと、表示では印を太字・斜体に描き、
    * 編集中は〔太字〕〔斜体〕のボタンと ⌘/Ctrl+B・I で選んだ文字に印を付ける。multiline だけで効く
@@ -652,6 +670,8 @@ export function SheetCell({
   onEditStart,
   onAbandon,
   inputMode,
+  pad,
+  openSeq = 0,
   rich: richProp = false,
 }: SheetCellProps) {
   const rich = richProp && multiline
@@ -755,15 +775,22 @@ export function SheetCell({
     setEditing(true)
   }, [editable, text])
 
+  // 窓の〔次へ〕で隣の欄から移ってきた時（番号が新しくなった時だけ）
+  const startNow = useRef(start)
+  startNow.current = start
+  useEffect(() => {
+    if (openSeq !== 0) startNow.current()
+  }, [openSeq])
+
   const finish = useCallback(
-    (commit: boolean, refocus: boolean) => {
+    (commit: boolean, refocus: boolean, value: string = draft) => {
       skipBlurRef.current = true
       refocusRef.current = refocus
       setEditing(false)
       // 変わったかどうかは「編集を始めた時の文字」と比べる（構造規約 R-E）。
       // 以前はいまの表示（text）と比べていたため、編集中に背景の読み込みで値が変わると、
       // 何も打っていないのに古い値を確定したり、相手の新しい値を知らないまま上書きしたりした
-      if (commit && draft !== startRef.current) onCommit?.(draft, { base: startRef.current })
+      if (commit && value !== startRef.current) onCommit?.(value, { base: startRef.current })
     },
     [draft, onCommit],
   )
@@ -883,6 +910,7 @@ export function SheetCell({
       {rich ? <RichTools areaRef={areaRef} onChange={setRichDraft} skipTab className="bg-surface px-1 py-1" /> : null}
       </>
     ) : (
+      <>
       <input
         ref={inputRef}
         type="text"
@@ -897,6 +925,8 @@ export function SheetCell({
         style={innerStyle}
         className={`block w-full bg-surface px-1 text-ink ${ALIGN_CLASS[align]}`}
       />
+      {pad?.({ draft, base: startRef.current, setDraft, finish: (v, refocus) => finish(true, refocus, v) })}
+      </>
     )
   ) : editable ? (
     <button

@@ -65,7 +65,7 @@ import { fetchAllResidents, fetchBathDay, fetchResidentsFromAll, fetchResidentTa
 import { personPath } from '../lib/daycarePerson'
 import { contactPath } from '../lib/daycareContact'
 import { daycareMonthPath, initialDayFromUrl } from '../lib/daycareMonth'
-import { DAYCARE_VITALS_MEALS_PATH } from '../lib/daycareRoutes'
+import { DAYCARE_CARE_PATH, DAYCARE_VITALS_MEALS_PATH, careNotesPath } from '../lib/daycareRoutes'
 import type { DaycareActivity } from '../lib/daycareActivity'
 import { loadDaycareDayParts } from '../lib/daycareDayLoad'
 import type { DaycareDayReaders } from '../lib/daycareDayLoad'
@@ -207,9 +207,9 @@ const DAY_READERS: DaycareDayReaders = {
   isServerMissing: (e) => e instanceof DbError && e.kind === 'server',
 }
 
-/** カードの〔取消〕（押せる範囲 44px・角は 6px） */
-const DANGER_CELL_BTN =
-  'inline-flex min-h-tap min-w-tap items-center justify-center rounded border border-danger bg-surface px-1.5 text-sm text-danger disabled:border-border disabled:text-ink3'
+/** 休みの方のカードの〔来た〕〔取消〕（押せる範囲は 44px のまま・枠と字は薄く＝2026-12-31 本人の指示） */
+const QUIET_BTN =
+  'inline-flex min-h-tap min-w-tap items-center justify-center rounded border border-border-strong px-1.5 text-sm text-ink3 disabled:border-border'
 /**
  * 〔休み〕は押しやすく（カードの右上にそろえ、幅をそろえる＝代表者の要望）。2026-11-09 代表者の指示「ボタン自体を小さくし、
  * より多くの利用者を１画面で」で、幅は 5rem から押せる下限の 44px に（どのカードも同じ幅のまま・太い枠で押し間違えない）
@@ -218,7 +218,7 @@ const REST_BTN =
   'inline-flex min-h-tap min-w-tap items-center justify-center rounded border-2 border-border-strong bg-surface px-1.5 text-sm font-bold text-ink disabled:border-border disabled:text-ink3'
 
 /**
- * デイの画面の上の切り替え（今日／バイタル／食事／排泄／活動／機能訓練）。今いる画面は塗りと aria-current で示す。
+ * デイの画面の上の切り替え（今日／バイタル／食事／排泄／活動／機能訓練／個別記録）。今いる画面は塗りと aria-current で示す。
  * 〔排泄〕（2026-10-25 §9.7）は別のアプリ（排泄ケアアプリのデイの表示）へ同じタブで移る＝Link でなく a。押した直前に handoff を呼ぶ
  * （今日の一覧を持つ画面は受け渡しのキーを書き直す。今日の一覧が無い画面は渡さない＝書かずに移る）
  * pending（2026-11-09 計画B）: 今日の画面だけ、〔バイタル・食事〕〔活動一括〕〔機能訓練〕に未入力の数（計画B2: それぞれの一括の画面の
@@ -232,11 +232,11 @@ export function DaycareNav({
   handoff,
   pending,
 }: {
-  current: 'today' | 'vitalsMeals' | 'activity' | 'training'
+  current: 'today' | 'vitalsMeals' | 'activity' | 'training' | 'care'
   handoff?: () => void
   pending?: DaycareNavPending
 }) {
-  const items: { key: 'today' | 'vitalsMeals' | 'activity' | 'training'; to: string; label: string; cats: readonly DaycareCategory[] }[] = [
+  const items: { key: 'today' | 'vitalsMeals' | 'activity' | 'training' | 'care'; to: string; label: string; cats: readonly DaycareCategory[] }[] = [
     { key: 'today', to: '/record/daycare', label: '今日（到着・休み）', cats: [] },
     // 2026-11-09 計画B3: バイタル一括（2026-10-22）と食事一括（今日の画面の改善 2回目・2026-10-24）を1つの画面に
     { key: 'vitalsMeals', to: DAYCARE_VITALS_MEALS_PATH, label: 'バイタル・食事', cats: ['vitals', 'meals'] },
@@ -244,6 +244,8 @@ export function DaycareNav({
     { key: 'activity', to: '/record/daycare/bulk', label: '活動一括', cats: ['activity'] },
     // 段階3a（2026-10-23）: 個別機能訓練（配置と実施記録）
     { key: 'training', to: '/record/daycare/training', label: '機能訓練', cats: ['training'] },
+    // 2026-12-31 本人指示: 個別記録（言葉を押して文にする画面）を機能訓練の右に
+    { key: 'care', to: DAYCARE_CARE_PATH, label: '個別記録', cats: [] },
   ]
   // 2026-11-09 代表者の指示（1画面に多く）: 押せる高さ 44px は保ち、文字と左右の余白を詰める（どの画面でも上の段が1段で収まるように）
   const navCls = 'flex min-h-tap items-center rounded border border-border-strong bg-surface px-3 text-sm text-ink'
@@ -1133,6 +1135,8 @@ export function DaycarePage({ staff = undefined, actorId = null }: DaycarePagePr
             const tone = daycareStateTone(row)
             const marks = marksOf.get(row.residentId) ?? []
             const noteN = noteCountOf(row.residentId)
+            // 休み・入院中の方は、字も札もボタンも薄くして目立たせない（2026-12-31 本人の指示。字と地の差は 4.5:1 以上＝ink3 と surface2）
+            const muted = tone.kind === 'absent' || tone.kind === 'hospitalized'
             return (
               <li key={row.residentId} className={`dc-card relative flex min-w-0 flex-col rounded-lg border px-1.5 py-1.5 ${tone.cardCls}`}>
                 <div className="flex flex-wrap items-center gap-2">
@@ -1141,7 +1145,7 @@ export function DaycarePage({ staff = undefined, actorId = null }: DaycarePagePr
                       〔休み〕を氏名の下へ回す（氏名の幅を 5 文字分は残す） */}
                   <div className="min-w-[5em] flex-1">
                     <Link to={personPath(row.residentId, day, today)} className="dc-card-link block rounded">
-                      <span className="block break-words text-base font-bold leading-tight text-ink">
+                      <span className={`block break-words text-base leading-tight ${muted ? 'text-ink3' : 'font-bold text-ink'}`}>
                         {name}
                         <span className="sr-only">さんの1日の記録を開く</span>
                       </span>
@@ -1155,7 +1159,7 @@ export function DaycarePage({ staff = undefined, actorId = null }: DaycarePagePr
                       onClick={() => void ops.onCame(row)}
                       disabled={disabled}
                       aria-label={`${name}さんが来た（今の時刻で到着を記録する）`}
-                      className={`relative z-[1] shrink-0 ${REST_BTN}`}
+                      className={`relative z-[1] shrink-0 ${QUIET_BTN}`}
                     >
                       来た
                     </button>
@@ -1165,7 +1169,7 @@ export function DaycarePage({ staff = undefined, actorId = null }: DaycarePagePr
                       onClick={() => ops.askCancelAbsent(row)}
                       disabled={disabled}
                       aria-label={`${name}さんの休みを取り消す`}
-                      className={`relative z-[1] shrink-0 ${DANGER_CELL_BTN}`}
+                      className={`relative z-[1] shrink-0 ${QUIET_BTN}`}
                     >
                       取消
                     </button>
@@ -1183,9 +1187,9 @@ export function DaycarePage({ staff = undefined, actorId = null }: DaycarePagePr
                 </div>
                 {/* 段2: ふりがな（カードの幅いっぱい・切らずに折り返す。〔休み〕の横に置かない＝2026-10-24 の決まりに戻した）。
                     文字は 14px（入居者マスタの決まり＝0.875rem 未満を使わない・2026-10-24 の A4 と同じ下限） */}
-                {kana !== null && kana !== '' ? <p className="break-words text-xs leading-tight text-ink2">{kana}</p> : null}
+                {kana !== null && kana !== '' ? <p className={`break-words text-xs leading-tight ${muted ? 'text-ink3' : 'text-ink2'}`}>{kana}</p> : null}
                 {/* 段3: 状態の段（予定・到着・帰宅を1段に。記号は読み上げない・言葉と時刻を読む） */}
-                <p className="break-words text-sm font-bold leading-tight text-ink">
+                <p className={`break-words text-sm leading-tight ${muted ? 'text-ink3' : 'font-bold text-ink'}`}>
                   <span aria-hidden="true">{tone.mark} </span>
                   {tone.word}
                   {/* 2026-11-10 計画D（仮置き）: その日のデイの申し送りの数（0件は出さない・押せない表示・枠なし）。iPad 横 6列でカードの高さを変えない
@@ -1212,7 +1216,7 @@ export function DaycarePage({ staff = undefined, actorId = null }: DaycarePagePr
                       key={mk.key}
                       title={`${mk.label}: ${PROGRESS_STATE_WORD[mk.state]}`}
                       // 2026-11-09 計画B3: 札の下に分類の色の細い線（控えめに。枠の線＝済・未・対象外の形の区別はそのまま・入浴は線なし）
-                      className={`rounded px-1 text-sm leading-tight ${PROGRESS_MARK_CLS[mk.state]} ${progressCategoryLine(mk.key)}`}
+                      className={`rounded px-1 text-sm leading-tight ${PROGRESS_MARK_CLS[mk.state]} ${muted ? '' : progressCategoryLine(mk.key)}`}
                     >
                       <span aria-hidden="true">{mk.short}</span>
                       <span className="sr-only">
@@ -1252,7 +1256,14 @@ export function DaycarePage({ staff = undefined, actorId = null }: DaycarePagePr
         >
           ＋ 予定にない方を追加
         </button>
-        {/* 連絡帳（2026-11-09 計画C・段階4）: この日を開く。上の切り替え（DaycareNav）には足さない（1180px で1段に収めるため） */}
+        {/* 個別記録（2026-12-30 本人指示）: 言葉を押して1人5項目の文を作る画面。毎日使うので塗りのボタンにする。
+            連絡帳（2026-11-09 計画C・段階4）: この日を開く。連絡帳は上の切り替え（DaycareNav）には足さない（1180px で1段に収めるため） */}
+        <Link
+          to={careNotesPath(day, today)}
+          className="inline-flex min-h-tap items-center rounded border border-primary bg-primary px-4 text-base font-bold text-primary-ink"
+        >
+          個別記録
+        </Link>
         <Link
           to={contactPath(day, today)}
           className="inline-flex min-h-tap items-center rounded border border-primary px-4 text-base font-bold text-primary"

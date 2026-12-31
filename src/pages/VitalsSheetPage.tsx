@@ -127,6 +127,7 @@ import { diaBpLevelBy, pulseLevelBy, spo2LevelBy, sysBpLevelBy, tempLevelBy, vit
 import type { VitalThresholds } from '../lib/vitalThresholds'
 import { INDIVIDUAL_LIMIT_NOTE, ownLevel } from '../lib/vitalLimits'
 import { useVitalLimits } from '../hooks/useVitalLimits'
+import { VitalCellPad } from '../components/VitalPad'
 import { VitalLimitsFailedNote } from '../components/VitalLimitsFailedNote'
 import type { ResidentTargets } from '../lib/vitalAlerts'
 import '../styles/sheet.css'
@@ -2109,6 +2110,8 @@ export function VitalsSheetPage({
       <p
         role="status"
         aria-live="polite"
+        // 幅をいちばん長い文に合わせる（保存のたびに折り返しが変わると、表と入力の窓が上下に動いて押す所がずれる）
+        style={{ minWidth: '12em' }}
         className={
           loading
             ? 'text-base text-ink2'
@@ -2659,6 +2662,8 @@ function FragmentRow({
   onSaveNew,
   onDrop,
 }: FragmentRowProps) {
+  /** テンキーの〔次へ〕で次に開く欄 */
+  const [auto, setAuto] = useState<{ day: string; field: Field; seq: number } | null>(null)
   // 縞は行が持つ。左固定の2列は他の列の上に重なるので、透けないよう同じ色を自分でも持つ
   const rowBg = alt ? ROW_ALT : ROW_PLAIN
   // 他の端末がこの入居者のどこかの欄を入力中（表示している日のどれか）。欄が画面外でも気づけるよう
@@ -2779,8 +2784,24 @@ function FragmentRow({
                   busy={presence.cellBusy(target)}
                   onEditStart={() => presence.enter(focusOf(target))}
                   align="center"
-                  // 数字のキーボードで開く（食事量の表と同じ）。体温だけ小数点が要るので 'decimal'（2026-11-17・本人指示）
-                  inputMode={f === 'temp' ? 'decimal' : 'numeric'}
+                  // 欄のそばにテンキーの窓を出す（2026-12-31・本人指示。デイのバイタルと同じ物）。端末の画面キーボードは出さない
+                  inputMode="none"
+                  openSeq={auto !== null && auto.day === day && auto.field === f ? auto.seq : 0}
+                  pad={(api) => (
+                    <VitalCellPad
+                      field={f}
+                      index={i}
+                      count={FIELDS.length}
+                      who={`${room ?? ''} ${name}`.trim()}
+                      sub={`${fmtDayLabel(day)}${isRoutine ? '' : ` ${KIND_LABEL[row.kind]}`}`}
+                      api={api}
+                      onNext={
+                        i + 1 < FIELDS.length
+                          ? () => setAuto((p) => ({ day, field: FIELDS[i + 1], seq: (p?.seq ?? 0) + 1 }))
+                          : null
+                      }
+                    />
+                  )}
                   width={FIELD_WIDTH[f]}
                   level={level}
                   extraMark={usualMark}

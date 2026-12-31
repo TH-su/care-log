@@ -394,6 +394,8 @@
    状態の4色（来所前＝点線・在席＝ok・帰宅＝info・休み＝surface2）・危険（danger）・注意（warn）の代わりには使わない
    （カードの地・欄の地・知らせの地に塗らない。意味は文字と記号で伝え、分類の色は飾りの手がかりに留める）。
    --c-row-alt … 一括の表で1人おきに敷く行の地（寒色の灰。空の枠の注意の地 warn-bg＝琥珀とは色味で分ける）。もう1人は --c-bg のまま。
+   --c-came-bg … 今日のカードの在席の地（2026-12-31 本人の指示「来た人の緑をもう少し濃く」。知らせの地 ok-bg はそのまま）
+   --c-blank-name-bg … バイタル・食事の表で、未入力の方の氏名の欄の地（2026-12-31 本人の指示「名前欄の列だけ薄い赤」）
    コントラスト（計算値・tests/daycare-vitals-meals.test.mjs が実値から検算する。最小の組）:
      ライト 見出しの帯 × ink: 最小 13.53（ローズ）／行の地 × ink 14.86・ink2 7.17・link 8.14・ok 6.02・danger 6.67・warn 6.23
      ダーク 見出しの帯 × ink: 最小 10.63（イエロー）／行の地 × ink 13.75・ink2 8.37・link 8.60・ok 8.65・danger 7.19・warn 8.79
@@ -401,6 +403,8 @@
    印刷は表示モードに関係なくライトの値（白い紙）。グラデーションは使わない（色面と線だけ） */
 :root {
   --c-row-alt: #e6ecf3;
+  --c-came-bg: #b5e0c3;
+  --c-blank-name-bg: #f9d3d6;
   --c-cat-vitals-bg: #cdefea;
   --c-cat-vitals: #0e8a80;
   --c-cat-meals-bg: #fff3a6;
@@ -412,6 +416,8 @@
 }
 :root[data-mode='dark'] {
   --c-row-alt: #1a222b;
+  --c-came-bg: #1b4a2e;
+  --c-blank-name-bg: #55262b;
   --c-cat-vitals-bg: #123a38;
   --c-cat-vitals: #4fd1c5;
   --c-cat-meals-bg: #36360f;
@@ -424,6 +430,8 @@
 @media (prefers-color-scheme: dark) {
   :root:not([data-mode='light']) {
     --c-row-alt: #1a222b;
+    --c-came-bg: #1b4a2e;
+    --c-blank-name-bg: #55262b;
     --c-cat-vitals-bg: #123a38;
     --c-cat-vitals: #4fd1c5;
     --c-cat-meals-bg: #36360f;
@@ -439,6 +447,8 @@
   :root[data-mode],
   :root:not([data-mode='light']) {
     --c-row-alt: #e6ecf3;
+    --c-came-bg: #b5e0c3;
+    --c-blank-name-bg: #f9d3d6;
     --c-cat-vitals-bg: #cdefea;
     --c-cat-vitals: #0e8a80;
     --c-cat-meals-bg: #fff3a6;

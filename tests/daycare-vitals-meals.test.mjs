@@ -309,7 +309,7 @@ describe('静的検査: 古い道・切り替え（計画B3）', () => {
     assert.doesNotMatch(read('../src/lib/daycareRoutes.ts'), /^import /m)
     // 1人の画面の入口も新しい画面の名前と道に合わせる（古い名前「バイタル一括」を画面に残さない）
     const person = code('../src/pages/DaycarePersonPage.tsx')
-    assert.match(person, /<Link to=\{DAYCARE_VITALS_MEALS_PATH\} [^>]*>\s*バイタル・食事で入力する/)
+    assert.match(person, /<Link to=\{vitalsMealsPathFor\(residentId, data\.day, today\)\} [^>]*>\s*一覧に移動</)
     assert.doesNotMatch(person + screen + lunch, /バイタル一括で|食事一括で|バイタル一括の/)
   })
   it('今日の画面の切り替え: 〔バイタル一括〕〔食事一括〕は〔バイタル・食事〕1つ（未入力の数も1つ）。排泄は食事の次。分類の色の印（読み上げない）', () => {

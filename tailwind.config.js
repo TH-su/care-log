@@ -41,6 +41,8 @@ export default {
       focus: 'var(--c-focus)',
       // デイの一括の表の1人おきの行の地と、分類の色（2026-11-09 計画B3・src/styles/tokens.css の末尾）
       'row-alt': 'var(--c-row-alt)',
+      'came-bg': 'var(--c-came-bg)',
+      'blank-name-bg': 'var(--c-blank-name-bg)',
       'cat-vitals': 'var(--c-cat-vitals)',
       'cat-vitals-bg': 'var(--c-cat-vitals-bg)',
       'cat-meals': 'var(--c-cat-meals)',

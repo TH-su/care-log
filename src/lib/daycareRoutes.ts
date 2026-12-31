@@ -12,6 +12,20 @@ export function vitalsMealsPath(day: string, today: string): string {
   return `${DAYCARE_VITALS_MEALS_PATH}${day === today ? '' : `?day=${day}`}`
 }
 
+/** 開いた時に選ぶ方（1人の画面の〔一覧に移動〕から渡す利用者の番号・2026-12-31 本人の指示）。氏名は渡さない */
+export const VITALS_MEALS_RID = 'rid'
+/** その方の欄を選んだ状態で開く道。先の日（day > today）は一覧が今日を開くので、違う日へ書き始めないよう方は渡さない */
+export function vitalsMealsPathFor(residentId: number, day: string, today: string): string {
+  if (day > today) return DAYCARE_VITALS_MEALS_PATH
+  const base = vitalsMealsPath(day, today)
+  return `${base}${base.includes('?') ? '&' : '?'}${VITALS_MEALS_RID}=${residentId}`
+}
+/** ?rid= を読む（正の整数だけ。それ以外は null） */
+export function readVitalsMealsRid(raw: string | null): number | null {
+  if (raw === null || !/^[1-9]\d{0,14}$/.test(raw)) return null
+  return Number(raw)
+}
+
 /**
  * 古い2つの道から、バイタル・食事の画面への送り先。業務日（?day=）だけを引き継ぐ（形の検査は送り先の画面の readPersonDay がする）。
  * search は location.search（先頭の ? はあってもなくてもよい）
@@ -32,3 +46,10 @@ export function trainingRoutePath(day: string, today: string): string {
 
 /** デイの今日の一覧のルート（水分を入れられる1人の画面への入口。2026-12-26: バイタル・食事の表から水分の列を外した時の行き先） */
 export const DAYCARE_TODAY_PATH = '/record/daycare'
+
+/** デイの個別記録の画面のルート（2026-12-30・業務日は ?day=・開く方は ?rid= で持つ。今日は付けない） */
+export const DAYCARE_CARE_PATH = '/record/daycare/notes'
+export function careNotesPath(day: string, today: string, residentId: number | null = null): string {
+  const q = [day === today ? '' : `day=${day}`, residentId === null ? '' : `rid=${residentId}`].filter((x) => x !== '').join('&')
+  return `${DAYCARE_CARE_PATH}${q === '' ? '' : `?${q}`}`
+}

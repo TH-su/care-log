@@ -119,6 +119,33 @@
     overflow: visible;
   }
 }
+/* デイの個別記録（2026-12-30）: 広い画面は左に今日の方の一覧・右に1人分。できた文は、言葉を押している間も見えるように保存の帯の上に貼り付ける
+   （狭い画面は下部タブ 3.5rem と保存の帯の上） */
+.dc-care-grid {
+  display: grid;
+  align-items: start;
+  gap: 0.75rem;
+  grid-template-columns: minmax(0, 1fr);
+}
+.dc-care-text {
+  position: sticky;
+  bottom: 7.5rem;
+  z-index: 5;
+}
+@media (min-width: 1024px) {
+  .dc-care-grid {
+    grid-template-columns: 17rem minmax(0, 1fr);
+  }
+  .dc-care-list {
+    position: sticky;
+    top: 4rem;
+    max-height: calc(100vh - 4.5rem);
+    overflow-y: auto;
+  }
+  .dc-care-text {
+    bottom: 4.25rem;
+  }
+}
 /* デイの分類の色の細い線（2026-11-09 計画B3・色は tokens.css の --c-cat-*）。一括の表の見出しの帯の下の線と、今日のカードの進み具合の札の
    下の線に使う。枠の線（札の 済＝実線・未＝点線・対象外＝枠なし・要確認＝太枠・読めない＝細い点線）とは別の内側の線なので、札の形の区別は変えない */
 .dc-cat-line-vitals {

@@ -134,9 +134,10 @@ if (DC === null) {
       // 2026-11-10 未測定（固定し直し・意図は同じ）: 〔未測定〕の印のある欄は先に「未測定」の字（値の無い欄の中身は同じ）
       // 2026-12-26 4項目の表（本人の指示・固定し直し・仕様の変更）: 到着した方の空の欄は黒地に白の「未」だけ（前回の値はテンキーの案内の行と読み上げ）。
       // 来所前・休みの方の空の欄は今までどおり小さく薄い「前回…」（無ければ「—」）
+      // 2026-12-31 本人の指示（固定し直し・仕様の変更）: 黒地をやめ、到着した方の空の欄にも「前回…」を出す（前回が無い方だけ「未」）
       assert.match(
         page,
-        /\) : v === null \? \(\s*(\/\/[^\n]*\n\s*)*black \? \([\s\S]{0,300}?未\s*<\/span>\s*\) : \(\s*<span className="-mx-1 flex items-center gap-1 whitespace-nowrap">\s*<span className="font-num text-xs leading-tight text-ink3" aria-hidden="true">\s*\{pv \? `前回\$\{fmtVal\(f, pv\.value\)\}` : '—'\}/,
+        /\) : v === null \? \(\s*(\/\/[^\n]*\n\s*)*<span className="-mx-1 flex items-center gap-1 whitespace-nowrap">\s*\{pv === undefined && todo \? \([\s\S]{0,300}?未\s*<\/span>\s*\) : \(\s*<span className="font-num text-xs leading-tight text-ink3" aria-hidden="true">\s*\{pv \? `前回\$\{fmtVal\(f, pv\.value\)\}` : '—'\}/,
       )
       assert.match(page, /\{lv !== null \? <span aria-hidden="true">\{LEVEL_MARK\[lv\]\}<\/span> : null\}/)
       assert.match(page, /\{lv !== null \? <span className="text-sm font-bold leading-tight text-ink">\{word\.split\('・'\)\[0\]\}<\/span> : null\}/)
@@ -175,8 +176,12 @@ if (DC === null) {
       // 文字を大きくしても画面の上へはみ出さない（収まらない分はテンキーの中でスクロール）
       assert.match(read('../src/index.css'), /\.dc-keypad \{\s*max-height: calc\(100dvh - 3\.5rem\);\s*overflow-y: auto;/)
       assert.doesNotMatch(page, /lg:sticky|lg:w-80/)
-      assert.match(page, /<div className="grid grid-cols-3 gap-gap">\s*\{DC_KEYPAD_KEYS\.map/)
-      const keys = page.slice(page.indexOf('const DC_KEYPAD_KEYS'), page.indexOf(']\n', page.indexOf('const DC_KEYPAD_KEYS')) + 1)
+      assert.match(page, /<VitalPad field=\{active\.field\} onKey=\{press\}>/)
+      const pad = code('../src/components/VitalPad.tsx')
+      // 2026-12-31 本人の指示: 数字：ボタンの幅は 6：4
+      assert.match(pad, /<div className="grid min-w-0 flex-\[6_1_0%\] grid-cols-3 gap-gap">\s*\{VITAL_PAD_KEYS\.map/)
+      assert.match(pad, /<div className="flex min-w-0 flex-\[4_1_0%\] flex-col gap-gap">\{children\}<\/div>/)
+      const keys = pad.slice(pad.indexOf('const VITAL_PAD_KEYS'), pad.indexOf('\n]', pad.indexOf('const VITAL_PAD_KEYS')) + 2)
       assert.deepEqual([...keys.matchAll(/\['([^']+)', '([^']+)'\]/g)].map((m) => m[1]), ['1', '2', '3', '4', '5', '6', '7', '8', '9', '.', '0', 'back'])
       // テンキーを出している間は、テンキーと同じ高さの余白をとる（最後の行もテンキーに隠れない）
       assert.match(page, /\{active !== null \? <div aria-hidden="true" style=\{\{ height: kpHeight \}\} \/> : null\}/)
@@ -187,7 +192,7 @@ if (DC === null) {
       // 2026-11-10 未測定（固定し直し・意図は同じ）: 〔未測定〕は値の無い欄に印を付けて次の欄へ・印のある欄では取り消し（押した状態＝aria-pressed と ✓）。見える文言は「未測定」のまま
       assert.match(page, /onClick=\{\(\) => press\('skip'\)\}\s*aria-pressed=\{activeMarked\}\s*aria-label=\{activeMarked \? '未測定（記録済み・押すと取り消します）' : '未測定（測らなかったと記録して次の欄へ）'\}[\s\S]{0,400}\{activeMarked \? <span aria-hidden="true">✓ <\/span> : null\}未測定\s*<\/button>/)
       assert.match(page, /onClick=\{\(\) => press\('close'\)\}[\s\S]{0,200}>\s*閉じる\s*<\/button>/)
-      assert.match(page, /disabled=\{k === '\.' && active\.field !== 'temp'\}/)
+      assert.match(code('../src/components/VitalPad.tsx'), /disabled=\{k === '\.' && field !== 'temp'\}/)
       assert.doesNotMatch(page, /確定して次へ|未測定のまま次へ|閉じて保存する/)
     })
     it('押した時の動き（桁がそろうと次へ）・保存（冪等キー dc:・saveVitalEdits）は変えていない', () => {

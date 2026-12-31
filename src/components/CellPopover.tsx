@@ -30,6 +30,12 @@ export interface CellPopoverProps {
    * 開いた時に窓へフォーカスを移す。無ければ今までどおりセル（親の td）の中に描く
    */
   anchor?: HTMLElement | null
+  /** 〔閉じる〕を置かない（中身が自分の〔閉じる〕を持つ時） */
+  closeButton?: boolean
+  /** 置き場所の基準にする範囲（既定は基準の要素そのもの）。隣り合う欄へ移っても窓を動かしたくない時に渡す */
+  rectOf?: (cell: HTMLElement) => DOMRect
+  /** 窓の外でも、押した時に閉じない所（別の欄へそのまま移る時。その画面が確定と移動を受け持つ） */
+  isInside?: (target: Element) => boolean
   children: ReactNode
 }
 
@@ -41,16 +47,20 @@ export interface CellPopoverProps {
  * - Esc と枠外タップで閉じる
  * - mousedown の既定動作を止めて、入力中のセルからフォーカスが外れないようにする
  */
-export function CellPopover({ label, onClose, head, width = POPOVER_W, anchor = null, children }: CellPopoverProps) {
+export function CellPopover({ label, onClose, head, width = POPOVER_W, anchor = null, closeButton: showClose = true, rectOf, isInside, children }: CellPopoverProps) {
   const ref = useRef<HTMLDivElement>(null)
   const [pos, setPos] = useState<AnchorPos | null>(null)
+  const rectOfRef = useRef(rectOf)
+  rectOfRef.current = rectOf
+  const isInsideRef = useRef(isInside)
+  isInsideRef.current = isInside
 
   // 親セルの現在位置から吹き出しの位置を出す（開いた時点の座標を持ち回らない＝ずれない）
   const place = useCallback(() => {
     const el = ref.current
     const cell = anchor ?? el?.parentElement
     if (!el || !cell) return
-    const r = cell.getBoundingClientRect()
+    const r = rectOfRef.current?.(cell) ?? cell.getBoundingClientRect()
     const w = el.offsetWidth
     const maxLeft = Math.max(POPOVER_GAP, window.innerWidth - w - POPOVER_GAP)
     const left = Math.min(Math.max(POPOVER_GAP, r.left), maxLeft)
@@ -93,6 +103,7 @@ export function CellPopover({ label, onClose, head, width = POPOVER_W, anchor = 
       const t = e.target
       // 吹き出しの中と、吹き出しを抱えているセルの中は「外側」とみなさない
       if (t instanceof Node && (el.contains(t) || (anchor ?? el.parentElement)?.contains(t))) return
+      if (t instanceof Element && isInsideRef.current?.(t)) return
       onClose()
     }
     window.addEventListener('keydown', onKey)
@@ -140,7 +151,7 @@ export function CellPopover({ label, onClose, head, width = POPOVER_W, anchor = 
         </div>
       ) : null}
       {children}
-      {head ? null : <div className="mt-3 flex justify-end">{closeButton}</div>}
+      {head || !showClose ? null : <div className="mt-3 flex justify-end">{closeButton}</div>}
     </div>
   )
   return anchor ? createPortal(panel, document.body) : panel

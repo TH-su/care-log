@@ -1630,11 +1630,11 @@ if (DC === null) {
       // 〔休み〕〔取消〕はリンクの外（リンクの閉じタグの後）・押せる範囲 44px
       const link = list.slice(list.indexOf('<Link to={personPath'), list.indexOf('</Link>'))
       assert.doesNotMatch(link, /<button/)
-      assert.match(list, /<\/Link>[\s\S]*?onClick=\{\(\) => ops\.askCancelAbsent\(row\)\}[\s\S]*?className=\{`relative z-\[1\] shrink-0 \$\{DANGER_CELL_BTN\}`\}/)
+      assert.match(list, /<\/Link>[\s\S]*?onClick=\{\(\) => ops\.askCancelAbsent\(row\)\}[\s\S]*?className=\{`relative z-\[1\] shrink-0 \$\{QUIET_BTN\}`\}/)
       assert.match(list, /onClick=\{\(\) => ops\.onRest\(row\)\}\s*disabled=\{disabled \|\| \(rowHasTimes && !timesOk\)\}[\s\S]*?className=\{`relative z-\[1\] shrink-0 \$\{REST_BTN\}`\}/)
       // 2026-11-09 1画面に多くの行を出すため詰めた（固定し直し・意図は同じ）: 〔休み〕の幅は 5rem から押せる下限の 44px に（どのカードも同じ幅のまま・太い枠）
       assert.match(t, /const REST_BTN =\s*'inline-flex min-h-tap min-w-tap items-center justify-center rounded border-2 border-border-strong/)
-      assert.match(t, /const DANGER_CELL_BTN =\s*'inline-flex min-h-tap min-w-tap/)
+      assert.match(t, /const QUIET_BTN =\s*'inline-flex min-h-tap min-w-tap/)
       // カードに残すボタンは2つだけ（到着・帰宅・時刻・理由・入浴はカードに出さない）
       // 2026-12-23 段1b（固定し直し・意図は同じ）: 「確かめること」の旗が入っている今日だけ、休みの方のボタンが〔取消〕から〔来た〕に代わる（1枚に出るのは今までどおり1つ）ので、書いてある数は3つ
       assert.equal((list.slice(0, list.indexOf('</ul>')).match(/<button/g) ?? []).length, 3)

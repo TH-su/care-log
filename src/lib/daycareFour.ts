@@ -4,7 +4,7 @@
 //
 // 決まり:
 // ・「残り n」に数えるのは バイタル・機能訓練・食事 の3項目（1項目に空の欄が1つでもあれば1・最大3）。排泄は数えない（別アプリの記録を読むだけ）
-// ・数えるのは到着した方（在席・帰宅）だけ。来所前・休み・入院中の方は数えない・黒くしない
+// ・数えるのは到着した方（在席・帰宅）だけ。来所前・休み・入院中の方は数えない・氏名の欄を赤くしない
 // ・読めていない項目（昼食・機能訓練を読めない時）は数えない（「未」と言い切らない）
 // 個人情報は扱わない（数と決まった語だけ。氏名は画面が持つ）。
 
@@ -18,8 +18,12 @@ export type FourFilter = 'all' | 'blank' | FourItem
 export const FOUR_FILTERS: readonly FourFilter[] = ['all', 'blank', 'vitals', 'training', 'meals']
 export const FOUR_FILTER_LABEL: Record<FourFilter, string> = { all: '全員', blank: '未入力だけ', vitals: 'バイタル', training: '機能訓練', meals: '食事' }
 
-/** 未入力の欄の見た目（黒地に白・トークン）と、入力済みの欄の見た目（グレーに沈める。字と地の差は 4.5:1 以上＝ink3 と surface2） */
-export const FOUR_BLANK_CLS = 'bg-ink text-surface'
+/**
+ * 未入力の方の氏名の欄（と上の札の数）の見た目＝薄い赤。2026-12-31 本人の指示「行が黒くなるのをやめたい・前回の数値が見えるように・名前欄の列だけ薄い赤」で、
+ * 12-26 の黒地に白から替えた。空の欄そのものは塗らない（白い地のまま＝前回の値が読める）
+ */
+export const FOUR_BLANK_NAME_CLS = 'bg-blank-name-bg text-ink'
+/** 入力済みの欄の見た目（グレーに沈める。字と地の差は 4.5:1 以上＝ink3 と surface2） */
 export const FOUR_DONE_CLS = 'bg-surface2 text-ink3'
 
 /** 1人の残り（その項目に未入力がある＝true）。null＝数えない方（来所前・休み・入院中） */
@@ -35,7 +39,7 @@ export interface FourRemaining {
 
 /**
  * 1人の残り。arrived＝到着した方（在席・帰宅）。vitalBlank・lunchBlank＝空の欄の数（null＝読めていない＝数えない）。
- * trainingFilled＝機能訓練の記録がある（null＝読めていない＝数えない）。到着していない方は null（数えない・黒くしない）
+ * trainingFilled＝機能訓練の記録がある（null＝読めていない＝数えない）。到着していない方は null（数えない・氏名の欄を赤くしない）
  */
 export function fourRemaining(p: { arrived: boolean; vitalBlank: number | null; trainingFilled: boolean | null; lunchBlank: number | null }): FourRemaining | null {
   if (!p.arrived) return null

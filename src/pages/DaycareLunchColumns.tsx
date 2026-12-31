@@ -21,7 +21,7 @@
 // ・水分（2026-12-26 本人の指示「水分量は別で入力すればよい」）: この表から水分の列（合計と足す欄）を外した。水分は1人の画面で入れる
 //   （記録・1人の画面の水分はそのまま。それまでは 2026-10-28 からこの表に合計と足す欄があった）
 // ・見た目（2026-12-26 本人の指示「入力済みの欄からグレーにしていき、未入力だけが目立って残る（黒の背景に白い名前など）」）:
-//   到着した方の空の選択肢は黒地に白（FOUR_BLANK_CLS）・入った選択肢はグレー（FOUR_DONE_CLS）。来所前・休みの方は今の見た目のまま
+//   到着した方の空の選択肢は白い地に太字の「未」（2026-12-31 に黒地をやめた）・入った選択肢はグレー（FOUR_DONE_CLS）。来所前・休みの方は今の見た目のまま
 // ・取り込みとの関係は既存のまま（画面で入れた行は edited_by が付き、取り込みが上書きしない）。取り込みの印は行の下に小さく出す
 //   （2026-11-09 計画B3 の手直しで氏名の列から移した）
 // ・端末に業務データを残さない（localStorage を使わない。日付は画面の URL の ?day= で、再読み込みでも同じ日に戻る）
@@ -45,7 +45,7 @@ import { CellPopover, POPOVER_W_WIDE } from '../components/CellPopover'
 import { MealPad } from '../components/MealPad'
 import { buildDaycareBoard } from '../lib/daycare'
 import type { DaycareDayChange } from '../lib/daycareChanges'
-import { FOUR_BLANK_CLS, FOUR_DONE_CLS } from '../lib/daycareFour'
+import { FOUR_DONE_CLS } from '../lib/daycareFour'
 import { lunchBlankFields, lunchShownWith } from '../lib/daycareProgress'
 import {
   isLunchFull,
@@ -475,11 +475,11 @@ export function useDaycareLunchColumns({
     return m?.status === 'out' || m?.status === 'hospital' ? 0 : lunchBlankFields(m)
   }
   // 左右の余白は 4px（2026-11-09 計画B3 の手直し: 行の高さを欄の 44px に保ったまま、iPad 横 1180px で横に送らずに収めるため 8px から詰めた）
-  // 来所前・休みの方の選択肢（今の見た目のまま・黒くしない）
+  // 来所前・休みの方の選択肢（今の見た目のまま）
   const selectCls = 'min-h-tap min-w-tap rounded border border-border-strong bg-surface px-1 text-lg text-ink disabled:text-ink3'
-  // 到着した方の空の選択肢（未入力）＝黒地に白（2026-12-26 本人の指示。それまでは注意の地＋太い点線＝2026-11-09 計画B2）。「未」の字は選択肢の文字で出る
+  // 到着した方の空の選択肢（未入力）＝白い地に太字の「未」（2026-12-31 本人の指示で黒地をやめた。12-26 より前は注意の地＋太い点線＝2026-11-09 計画B2）。「未」の字は選択肢の文字で出る
   // （バイタルの空の欄と同じ「未」・凡例の「未＝未入力」。読み上げは「いま: 未入力」）。選択肢の一覧（option）はふつうの地と字
-  const selectBlankCls = `min-h-tap min-w-tap rounded border border-ink ${FOUR_BLANK_CLS} px-1 text-lg font-bold`
+  const selectBlankCls = 'min-h-tap min-w-tap rounded border border-border-strong bg-surface px-1 text-lg font-bold text-ink disabled:text-ink3'
   // 到着した方の入った選択肢＝グレーに沈める（2026-12-26。字と地の差は 4.5:1 以上＝ink3 と surface2）
   const selectDoneCls = `min-h-tap min-w-tap rounded border border-border ${FOUR_DONE_CLS} px-1 text-lg`
   // 順番待ちが残っている枠は「送信中」（前の応答の「保存済み」を出したままにしない）
@@ -507,11 +507,11 @@ export function useDaycareLunchColumns({
         {(['main_amount', 'side_amount'] as const).map((f) => {
           const v = lunchSelectValue(lunch, f)
           const now = v === '' ? (lunch?.status === 'out' ? '外出' : lunch?.status === 'hospital' ? '入院' : '未入力') : v === 'refused' ? '拒食' : v
-          // 外出・入院の記録（量を持たない）は入力済み＝黒くしない（2026-12-26 反証レビュー）
+          // 外出・入院の記録（量を持たない）は入力済み（2026-12-26 反証レビュー）
           const away = lunch?.status === 'out' || lunch?.status === 'hospital'
-          const black = tone === 'four' && v === '' && !away
+          const blank = tone === 'four' && v === '' && !away
           return (
-            <td key={f} className={`px-1 py-1 ${tone !== 'four' ? '' : black ? FOUR_BLANK_CLS : FOUR_DONE_CLS}`}>
+            <td key={f} className={`px-1 py-1 ${tone !== 'four' || blank ? '' : FOUR_DONE_CLS}`}>
               <div className="flex items-center gap-gap">
               <button
                 type="button"
@@ -521,7 +521,7 @@ export function useDaycareLunchColumns({
                 // テンキーの KT の次にフォーカスを移す先（主食だけ・2026-11-09 計画B3）
                 data-dc-lunch-main={f === 'main_amount' ? rid : undefined}
                 onClick={(e) => setPad({ key: mealKeyOf(lt), anchor: e.currentTarget })}
-                className={`whitespace-nowrap ${tone !== 'four' ? selectCls : black ? selectBlankCls : selectDoneCls}`}
+                className={`whitespace-nowrap ${tone !== 'four' ? selectCls : blank ? selectBlankCls : selectDoneCls}`}
               >
                 {v === '' ? '未' : now}
               </button>

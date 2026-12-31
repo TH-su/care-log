@@ -1,6 +1,6 @@
 // デイ（せせらぎ）段階2a: 1人の1日記録（/record/daycare/person/:residentId・業務日は ?day=）。
 //
-// 上から この方（到着・帰宅・休み）・バイタル（要約・入力はバイタル一括）・入浴・昼食・おやつ・水分・排泄（表示と入口）。
+// 上から この方（到着・帰宅・休み）・バイタル（2026-12-31 からここでも入力・再測定は一覧）・入浴・昼食・水分・排泄（表示と入口）。
 // 2026-10-24（代表者の決定 §9.4 の1〜2）: 今日の画面をカードにし、カードに残すボタンを〔休み〕（休みの方は〔取消〕）だけにしたので、
 //   到着・帰宅・時刻の直し・休みの理由・休みの取り消し・入浴の操作はこの画面で行う（今日の画面と同じ部品＝DaycareAttendanceOps）。
 //   書き込みの下準備（入浴の旗の観測・役割・休業日・開所の写し）はこの画面が自分で取る（入口の画面に頼らない＝M-085）。
@@ -60,6 +60,7 @@ import { DaycareChangesUnreadNote, DaycareTodoRows } from '../components/Daycare
 import { daycareTodoOf } from '../lib/daycareTodo'
 import { DaycareActivitySection } from '../components/DaycareActivitySection'
 import { DaycareTrainingCard } from '../components/DaycareTrainingCard'
+import { DaycareVitalsInput } from '../components/DaycareVitalsInput'
 import { DaycareVitalsTrend } from '../components/DaycareVitalsTrend'
 import { trendChangeHits } from '../lib/daycareVitalsTrend'
 import { hasTimes, hmShort, useDaycareAttendanceOps } from '../components/DaycareAttendanceOps'
@@ -71,6 +72,7 @@ import {
   memoWithBath,
   memoWithFluid,
   memoWithMeal,
+  memoWithVital,
   memoWithoutAttendance,
   memoWithoutBath,
   memoVitalsOk,
@@ -90,6 +92,7 @@ import {
   buildDaycareBoard,
   canChangeDaycareTimes,
   canEditPastDaycareTimes,
+  daycareBulkRows,
   daycareBathLabel,
   daycareBathStatus,
   fmtPlanTimes,
@@ -103,7 +106,6 @@ import { VitalLimitsFailedNote } from '../components/VitalLimitsFailedNote'
 import {
   DAYCARE_FLUID_STEPS,
   DAYCARE_MEAL_AMOUNTS,
-  DAYCARE_SNACK_CHOICES,
   fluidAmountError,
   fluidTotalOf,
   haibenAppHref,
@@ -116,9 +118,8 @@ import {
   daycareAheadLimit,
   readDaycareDayAhead,
   settleQueuedFluid,
-  snackLabel,
 } from '../lib/daycarePerson'
-import { DAYCARE_VITALS_MEALS_PATH } from '../lib/daycareRoutes'
+import { careNotesPath, vitalsMealsPathFor } from '../lib/daycareRoutes'
 import { daycareDayPath } from '../lib/daycareMonth'
 import { excretionDayBlank, excretionFailMessage, excretionViewFor, fetchExcretion, MSG_EXCRETION_UNCONFIGURED, MSG_STOOL_DAY_ONLY } from '../lib/excretionClient'
 import type { ExcretionView } from '../lib/excretionClient'
@@ -135,7 +136,10 @@ const MSG_NOT_PERSISTED =
 const MSG_GATE_UNKNOWN =
   'デイの記録を使える期間かどうかを確認できませんでした（通信エラー）。電波状態を確認して、再試行してください。記録の閲覧はこのままできます。'
 /** 食事・水分を読めなかった（その欄だけ止める。出欠・入浴の操作は動かす＝親の検収 軽3） */
-const MSG_INTAKE_FAILED = '昼食・おやつ・水分の記録を読めませんでした。通信状態を確認して〔再試行〕を押してください（到着・休み・入浴はこのまま記録できます）。'
+const MSG_INTAKE_FAILED = '昼食・水分の記録を読めませんでした。通信状態を確認して〔再試行〕を押してください（到着・休み・入浴はこのまま記録できます）。'
+
+/** 食事量のボタンの並び（左が10・右へ減る＝2026-12-31 本人の指示）。元の並び（DAYCARE_MEAL_AMOUNTS）はほかの画面も使うので変えない */
+const MEAL_AMOUNTS_DESC = [...DAYCARE_MEAL_AMOUNTS].reverse()
 
 interface PersonData {
   day: string
@@ -147,6 +151,8 @@ interface PersonData {
   attendance: DaycareAttendance[]
   baths: BathRecord[]
   vitals: KeyedVital[]
+  /** その日のデイの測定のキー（取り消した行も含む＝取り消した回のキーへ書かない）。控えで開いた時は、見えている行のキーだけ */
+  vitalKeys: string[]
   meals: DaycareMealRow[]
   fluids: FluidIntake[]
   /** 食事・水分を読めたか（読めない時はその欄だけ「読めませんでした」・出欠と入浴の操作は動かす＝親の検収 軽3） */
@@ -379,6 +385,7 @@ export function DaycarePersonPage({ staff = undefined, actorId = null }: Daycare
           attendance,
           baths,
           vitals: dv?.live ?? [],
+          vitalKeys: dv?.keys ?? [],
           vitalsOk: dv !== null,
           meals: intake?.meals ?? (keep ? prev.meals : []),
           fluids: intake?.fluids ?? (keep ? prev.fluids : []),
@@ -405,6 +412,7 @@ export function DaycarePersonPage({ staff = undefined, actorId = null }: Daycare
           attendance: m.attendance,
           baths: m.baths,
           vitals: m.vitals,
+          vitalKeys: m.vitals.flatMap((v) => (v.client_key === null ? [] : [v.client_key])),
           vitalsOk: memoVitalsOk(m),
           meals: m.meals,
           fluids: m.fluids,
@@ -604,7 +612,21 @@ export function DaycarePersonPage({ staff = undefined, actorId = null }: Daycare
     arriveAt: dayState.state?.arrive,
   })
 
-  // ── 昼食・おやつ ──
+  /** 書けた測定を一覧と控えに入れる（送信待ちの後の読み直しと同じ形） */
+  const putVital = (v: KeyedVital) => {
+    updateDaycareDayMemo((m) => memoWithVital(m, v))
+    setData((prev) => {
+      if (prev === null || prev.day !== v.measured_on) return prev
+      const ck = v.client_key
+      return {
+        ...prev,
+        vitals: [...prev.vitals.filter((x) => x.id !== v.id && x.client_key !== ck), v],
+        vitalKeys: ck === null || prev.vitalKeys.includes(ck) ? prev.vitalKeys : [...prev.vitalKeys, ck],
+      }
+    })
+  }
+
+  // ── 昼食・おやつ（2026-12-31 本人の指示でおやつの欄は外した。前に入れたおやつの送信待ちの片づけのため、保存の口は残す） ──
   const targetOf = (slot: MealSlot2): MealTarget => ({ residentId, day, slot })
   const mealRowFor = (t: MealTarget): DaycareMealRow | null =>
     data === null || data.day !== t.day
@@ -954,6 +976,12 @@ export function DaycarePersonPage({ staff = undefined, actorId = null }: Daycare
         >
           最新に更新
         </button>
+        {/* 個別記録（2026-12-30）: この方を開く。先の日は書けないので出さない */}
+        {day <= today ? (
+          <Link to={careNotesPath(day, today, residentId)} className="inline-flex min-h-tap items-center rounded border border-primary bg-surface px-3 text-base font-bold text-primary">
+            個別記録を書く
+          </Link>
+        ) : null}
         <div className="flex flex-wrap items-center gap-gap" role="group" aria-label="日付">
         <button
           type="button"
@@ -1073,12 +1101,13 @@ export function DaycarePersonPage({ staff = undefined, actorId = null }: Daycare
     'min-h-tap min-w-[4rem] rounded border-2 border-border-strong bg-surface px-3 text-base font-bold text-ink disabled:border-border disabled:text-ink3'
   const lunchRow = mealRowOf('lunch')
   const lunch = mealShown('lunch')
-  const snack = mealShown('snack')
   const queuedNow = queuedFluids[personKey] ?? null
   const fluidTotal = fluidTotalOf(fluidsOf, residentId, data.day) + (queuedNow?.ml ?? 0)
   // 2026-12-26 本人の指示（1画面で多くの情報を見る）: 欄は見出し・いまの値・操作を横に続けて並べる（入らない時だけ折り返す）。
   // 押す所の高さ 44px と間 8px は変えない。知らせの帯は w-full で1段を使う
   const sectionCls = 'flex flex-wrap items-center gap-x-3 gap-y-1 rounded-lg border border-border bg-surface px-2.5 py-1.5'
+  /** バイタルをこの画面で入れられるか（一覧と同じ方＝休み・入院中を除く。その日の測定を読めていない時は要約だけ） */
+  const vitalsWritable = canWrite && data.vitalsOk && row !== undefined && daycareBulkRows([row]).length > 0
   /** 昼食・おやつ・水分の欄を押せるか（食事・水分を読めていない時は押せない） */
   const intakeWritable = canWrite && data.intakeOk
   const intakeFailedNote = data.intakeOk ? null : (
@@ -1141,7 +1170,7 @@ export function DaycarePersonPage({ staff = undefined, actorId = null }: Daycare
         </div>
       </section>
 
-      {/* 1024px 以上は2列（左＝到着・バイタル・入浴・昼食・おやつ・水分／右＝活動・機能訓練・排泄）。欄の順は今までと同じ（昼食の〔拒食〕は割合の前・いまの値はボタンの後ろ）。
+      {/* 1024px 以上は2列（左＝到着・バイタル・入浴・昼食・水分／右＝活動・機能訓練・排泄）。欄の順は今までと同じ（昼食の〔拒食〕は割合の前・いまの値はボタンの後ろ）。
           左の列の最低 39rem は、主食・副食の 0〜10 が1行に入る幅（幅 1080px の iPad でも折り返さない） */}
       <div className="space-y-2 lg:grid lg:grid-cols-[minmax(min(39rem,70%),3fr)_minmax(0,2fr)] lg:items-start lg:gap-2 lg:space-y-0">
       <div className="min-w-0 space-y-2">
@@ -1267,45 +1296,64 @@ export function DaycarePersonPage({ staff = undefined, actorId = null }: Daycare
         <h3 id="h-vital" className="text-base font-bold text-ink">
           バイタル
         </h3>
-        <ul className="flex flex-wrap gap-x-3 gap-y-1 text-base text-ink">
-          {DAYCARE_VITAL_FIELDS.map((f) => {
-            const value = (x: DaycareVitalField) => {
-              const v = latestOf(x)
-              const lv = vitalLevel(x, v, targets.get(residentId), limits.lookup(residentId, data.day))
-              return (
-                <>
-                  <span className="font-num font-bold">{v === null ? '—' : v}</span>
-                  {lv !== null ? (
-                    <span className="ml-1 font-bold">
-                      {LEVEL_MARK[lv]} {LEVEL_WORD[lv]}
-                    </span>
-                  ) : null}
-                </>
-              )
-            }
-            const unit = (show: boolean) => (show ? <span className="text-sm text-ink2">{DAYCARE_VITAL_UNIT[f]}</span> : null)
-            // 血圧は「血圧 128 / 74 mmHg」と1つにまとめて出し、途中で折り返さない（読み上げは「血圧の上」「血圧の下」のまま・2026-12-26）
-            if (f === 'dia_bp') return null
-            if (f === 'sys_bp')
+        {vitalsWritable ? (
+          <DaycareVitalsInput
+            key={`${residentId}:${data.day}`}
+            residentId={residentId}
+            name={name}
+            day={data.day}
+            actorId={actorId}
+            live={data.vitals}
+            keys={data.vitalKeys}
+            queueTick={queueTick}
+            levelOf={(f, v) => vitalLevel(f, v, targets.get(residentId), limits.lookup(residentId, data.day))}
+            onSaved={putVital}
+            onBeforeSave={() => void ensureOpened()}
+            onReload={scheduleReload}
+            notify={show}
+          />
+        ) : (
+          <ul className="flex flex-wrap gap-x-3 gap-y-1 text-base text-ink">
+            {DAYCARE_VITAL_FIELDS.map((f) => {
+              const value = (x: DaycareVitalField) => {
+                const v = latestOf(x)
+                const lv = vitalLevel(x, v, targets.get(residentId), limits.lookup(residentId, data.day))
+                return (
+                  <>
+                    <span className="font-num font-bold">{v === null ? '—' : v}</span>
+                    {lv !== null ? (
+                      <span className="ml-1 font-bold">
+                        {LEVEL_MARK[lv]} {LEVEL_WORD[lv]}
+                      </span>
+                    ) : null}
+                  </>
+                )
+              }
+              const unit = (show: boolean) => (show ? <span className="text-sm text-ink2">{DAYCARE_VITAL_UNIT[f]}</span> : null)
+              // 血圧は「血圧 128 / 74 mmHg」と1つにまとめて出し、途中で折り返さない（読み上げは「血圧の上」「血圧の下」のまま・2026-12-26）
+              if (f === 'dia_bp') return null
+              if (f === 'sys_bp')
+                return (
+                  <li key={f} className="whitespace-nowrap">
+                    <span aria-hidden="true">血圧</span>
+                    <span className="sr-only">{DAYCARE_VITAL_LABEL.sys_bp}</span> {value('sys_bp')}
+                    <span aria-hidden="true"> / </span>
+                    <span className="sr-only">、{DAYCARE_VITAL_LABEL.dia_bp}</span>
+                    {value('dia_bp')} {unit(latestOf('sys_bp') !== null || latestOf('dia_bp') !== null)}
+                  </li>
+                )
               return (
                 <li key={f} className="whitespace-nowrap">
-                  <span aria-hidden="true">血圧</span>
-                  <span className="sr-only">{DAYCARE_VITAL_LABEL.sys_bp}</span> {value('sys_bp')}
-                  <span aria-hidden="true"> / </span>
-                  <span className="sr-only">、{DAYCARE_VITAL_LABEL.dia_bp}</span>
-                  {value('dia_bp')} {unit(latestOf('sys_bp') !== null || latestOf('dia_bp') !== null)}
+                  {DAYCARE_VITAL_LABEL[f]} {value(f)} {unit(latestOf(f) !== null)}
                 </li>
               )
-            return (
-              <li key={f} className="whitespace-nowrap">
-                {DAYCARE_VITAL_LABEL[f]} {value(f)} {unit(latestOf(f) !== null)}
-              </li>
-            )
-          })}
-        </ul>
+            })}
+          </ul>
+        )}
         {/* 2026-11-09 計画B3: バイタル一括は食事一括と1つの画面（バイタル・食事）にした（古い道も送るが、名前と道を新しい画面に合わせた） */}
-        <Link to={DAYCARE_VITALS_MEALS_PATH} className="inline-flex min-h-tap items-center rounded border border-border-strong px-3 text-base text-link">
-          バイタル・食事で入力する<span aria-hidden="true"> ›</span>
+        {/* 2026-12-31 本人の指示: 名前を「一覧に移動」に。この方の欄を選んだ状態で開く（日付も引き継ぐ） */}
+        <Link to={vitalsMealsPathFor(residentId, data.day, today)} className="inline-flex min-h-tap items-center rounded border border-border-strong px-3 text-base text-link">
+          一覧に移動<span aria-hidden="true"> ›</span>
         </Link>
         {marks.button(
           { kind: 'vital' },
@@ -1375,7 +1423,7 @@ export function DaycarePersonPage({ staff = undefined, actorId = null }: Daycare
           <div key={f} role="group" aria-label={f === 'main_amount' ? '昼食 主食の割合' : '昼食 副食の割合'} className="flex w-full items-center gap-1.5">
             <p className="shrink-0 text-sm text-ink2">{f === 'main_amount' ? '主食' : '副食'}</p>
             <div className="flex flex-wrap gap-2">
-              {DAYCARE_MEAL_AMOUNTS.map((n) => (
+              {MEAL_AMOUNTS_DESC.map((n) => (
                 <button
                   key={n}
                   type="button"
@@ -1398,35 +1446,6 @@ export function DaycarePersonPage({ staff = undefined, actorId = null }: Daycare
         />
         {/* 申し送りの文はサーバーの値から（送信待ちの値は送れてから） */}
         {marks.button({ kind: 'lunch' }, mealMarkText('lunch', lunchLabel(lunchRow?.meal ?? null)))}
-      </section>
-
-      <section aria-labelledby="h-snack" className={sectionCls}>
-        <h3 id="h-snack" className="text-base font-bold text-ink">
-          おやつ
-        </h3>
-        <div className="flex flex-wrap gap-gap" role="group" aria-label="おやつ">
-          {DAYCARE_SNACK_CHOICES.map((c) => (
-            <button
-              key={c.value}
-              type="button"
-              aria-pressed={snack?.main_amount === c.value && (snack?.status ?? 'eaten') === 'eaten'}
-              disabled={!intakeWritable}
-              onClick={() => void saveMeal(targetOf('snack'), withEaten(snack?.status, { main_amount: c.value }))}
-              className={chipCls(snack?.main_amount === c.value && (snack?.status ?? 'eaten') === 'eaten')}
-            >
-              {c.label}
-            </button>
-          ))}
-        </div>
-        <p className="text-base text-ink">
-          いま: <span className="font-bold">{data.intakeOk ? snackLabel(snack) : '—（読めませんでした）'}</span>
-        </p>
-        <MealStatusLine
-          st={mealState[mealKeyOf(targetOf('snack'))]}
-          onTake={(t, fields) => void resolveTake(t, fields)}
-          onMine={(t, cs) => void resolveMine(t, cs)}
-        />
-        {marks.button({ kind: 'snack' }, mealMarkText('snack', snackLabel(mealRowOf('snack')?.meal ?? null)))}
       </section>
 
       <section aria-labelledby="h-fluid" className={sectionCls}>

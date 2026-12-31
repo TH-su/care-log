@@ -247,8 +247,8 @@ describe('静的検査: バイタル一括の列と欄送り（計画B2）', () 
     assert.match(diaCls, /\brelative\b/)
     assert.match(
       body,
-      // 2026-12-26 4項目の表（本人の指示・固定し直し・意図は同じ）: 「/」の字の色は欄の地に合わせる（黒地＝surface・グレー＝ink3・ほかは ink2）。置き方は同じ
-      /\{f === 'dia_bp' \? \(\s*<span aria-hidden="true" className=\{`pointer-events-none absolute left-px top-1\/2 -translate-x-1\/2 -translate-y-1\/2 text-lg font-bold \$\{black \? 'text-surface' : done \? 'text-ink3' : 'text-ink2'\}`\}>\s*\/\s*<\/span>\s*\) : null\}/,
+      // 2026-12-26 4項目の表（本人の指示・固定し直し・意図は同じ）: 「/」の字の色は欄の地に合わせる（グレー＝ink3・ほかは ink2。2026-12-31 に黒地をやめた）。置き方は同じ
+      /\{f === 'dia_bp' \? \(\s*<span aria-hidden="true" className=\{`pointer-events-none absolute left-px top-1\/2 -translate-x-1\/2 -translate-y-1\/2 text-lg font-bold \$\{done \? 'text-ink3' : 'text-ink2'\}`\}>\s*\/\s*<\/span>\s*\) : null\}/,
     )
     assert.equal((dia.l - sys.r) / 2, 1, '「/」は間のまん中（下の列の左の端から left-px＝1px）')
     // 押している欄の外側の線（2px）と「/」の箱（text-lg の太字で幅 約9.4px・Chrome で実測）が触れない: 間の半分 − 線 ≧ 箱の半分
@@ -283,11 +283,12 @@ describe('静的検査: 空の枠の見た目（一括の4画面・計画B2）',
     // 2026-12-26 4項目の表（本人の指示「未入力だけ目立つ・入力済みはグレー」・固定し直し・仕様の変更）: バイタル・食事の画面（V）と昼食の欄（M）の空の見た目は、
     // 黒地に白（FOUR_BLANK_CLS＝daycareFour.ts の1か所）に替えた。活動一括・機能訓練は今までどおり注意の地＋太い点線
     const four = code('../src/lib/daycareFour.ts')
-    assert.match(four, /export const FOUR_BLANK_CLS = 'bg-ink text-surface'/)
+    // 2026-12-31 本人の指示（固定し直し・仕様の変更）: 黒地をやめ、未入力の方の氏名の欄を薄い赤にした（FOUR_BLANK_NAME_CLS）
+    assert.match(four, /export const FOUR_BLANK_NAME_CLS = 'bg-blank-name-bg text-ink'/)
     assert.match(four, /export const FOUR_DONE_CLS = 'bg-surface2 text-ink3'/)
     for (const [k, p] of Object.entries({ V, M })) {
-      assert.match(p, /FOUR_BLANK_CLS/, k)
-      assert.doesNotMatch(p, /DAYCARE_BLANK_CELL_CLS|border-dashed border-warn|bg-ink text-surface/, `${k}: 黒地に白は共通の定数だけ`)
+      assert.match(p, k === 'vitals' ? /FOUR_BLANK_NAME_CLS/ : /FOUR_DONE_CLS/, k)
+      assert.doesNotMatch(p, /DAYCARE_BLANK_CELL_CLS|border-dashed border-warn|bg-ink\b/, `${k}: 黒地は使わない`)
     }
     for (const [k, p] of Object.entries({ A, T })) {
       assert.match(p, /DAYCARE_BLANK_CELL_CLS/, k)
@@ -303,15 +304,16 @@ describe('静的検査: 空の枠の見た目（一括の4画面・計画B2）',
     // 2026-12-26 4項目の表（本人の指示「未入力だけ目立つ・入力済みはグレー」・固定し直し・仕様の変更）: 到着した方（rem !== null）の空の欄は黒地に白の「未」（black）、
     // 入った欄（基準内の値・未測定）はグレー（done）。押している欄が先・基準を外れた値の色（levelTone）は消さないのは同じ。来所前・休みの方の空の欄は
     // 今までどおりの細い枠に小さく薄い「前回…」（黒くしない・「未」を出さない）
-    assert.match(V, /const black = blank && rem !== null/)
-    assert.match(V, /isActive \? ACTIVE_CELL_CLS : black \? `border border-ink \$\{FOUR_BLANK_CLS\}` : done \? `border border-border \$\{FOUR_DONE_CLS\}` : levelTone\(lv\)/)
-    assert.match(V, /black \? \(\s*(\/\/[^\n]*\n\s*)?<span aria-hidden="true" className="text-base font-bold leading-tight">\s*未\s*<\/span>/)
+    // 2026-12-31 本人の指示（固定し直し・仕様の変更）: 黒地をやめ、到着した方の空の欄（todo）も白い地に「前回…」（前回が無い時だけ「未」）
+    assert.match(V, /const todo = blank && rem !== null/)
+    assert.match(V, /isActive \? ACTIVE_CELL_CLS : done \? `border border-border \$\{FOUR_DONE_CLS\}` : levelTone\(lv\)/)
+    assert.match(V, /\{pv === undefined && todo \? \(\s*<span aria-hidden="true" className="text-base font-bold leading-tight text-ink">\s*未\s*<\/span>\s*\) : \(/)
     assert.doesNotMatch(V, /DaycareBlankTag/)
     assert.match(V, /<span className="font-num text-xs leading-tight text-ink3" aria-hidden="true">\s*\{pv \? `前回\$\{fmtVal\(f, pv\.value\)\}` : '—'\}/)
     // 反証 軽2: 「未」と「前回…」は横に並べる（間 4px）。左右の余白（px-1）の分だけ中身を広げ（-mx-1）、体温の「未 前回36.4」も 88px の枠に1行で収める
     // 2026-11-10 未測定（固定し直し・意図は同じ）: 〔未測定〕の印のある欄は先に「未測定」の字を出す（その後の値の無い欄の中身は同じ）
     // 2026-12-26 4項目の表（本人の指示「未入力だけ目立つ・入力済みはグレー」・固定し直し・意図は同じ）: 黒地の欄は「未」だけ（前回の値はテンキーの案内の行）。黒くしない欄の「前回…」は横1行のまま
-    assert.match(V, /\) : \(\s*<span className="-mx-1 flex items-center gap-1 whitespace-nowrap">\s*<span className="font-num text-xs leading-tight text-ink3"/)
+    assert.match(V, /\) : v === null \? \(\s*(\/\/[^\n]*\n\s*)*<span className="-mx-1 flex items-center gap-1 whitespace-nowrap">\s*\{pv === undefined && todo \?/)
     assert.doesNotMatch(V, /flex-col[^`'"]*-mx-1|-mx-1[^`'"]*flex-col/, '中身は縦に積まない')
     // 「前回」の字を必ず付ける（値だけを出さない）
     assert.doesNotMatch(V, /\{pv \? fmtVal\(f, pv\.value\)/)
@@ -336,7 +338,7 @@ describe('静的検査: 空の枠の見た目（一括の4画面・計画B2）',
   it('凡例（反証 軽3）: 「— 未測定」はそのまま、「未＝未入力」を足した（確認の反証 軽1: 1180px で1行に収めるため「（点線の枠）」は付けない）', () => {
     // 2026-11-10 未測定（固定し直し・意図は同じ）・2026-11-10 未測定の反証（固定し直し・意図は同じ）（軽6）: 記号の4語は元のまま、「—＝記録なし（数えない回）」「未測定＝測らなかった記録」
     // 「未＝未入力」を足した。凡例だけで 1296px になり、1180px（枠 1052px）で2段に収めるため、食事の説明を短くして同じ段落の続きに置いた
-    assert.match(V, /記号: ↑↑ 危険（高い）・↑ 注意（高い）・↓ 注意（低い）・↓↓ 危険（低い）・—＝記録なし（数えない回）・未測定＝測らなかった記録・未（黒地）＝未入力・グレー＝入力済み。範囲外と血圧の上下逆は保存しません。\{' '\}\s*<span>主食・副食は/)
+    assert.match(V, /記号: ↑↑ 危険（高い）・↑ 注意（高い）・↓ 注意（低い）・↓↓ 危険（低い）・—＝記録なし（数えない回）・未測定＝測らなかった記録・未・前回＝未入力・氏名が薄い赤＝バイタルが未入力・グレー＝入力済み。範囲外と血圧の上下逆は保存しません。\{' '\}\s*<span>主食・副食は/)
     // 2026-12-26 4項目の表（本人の指示「未入力だけ目立つ・入力済みはグレー」・固定し直し）: 「未＝未入力」は「未（黒地）＝未入力・グレー＝入力済み」に
     assert.doesNotMatch(V, /（点線の枠）/)
   })
@@ -365,10 +367,10 @@ describe('静的検査: 空の枠の見た目（一括の4画面・計画B2）',
     assert.match(M, /const selectCls = 'min-h-tap min-w-tap rounded border border-border-strong bg-surface px-1 text-lg text-ink disabled:text-ink3'/)
     // 2026-12-26 4項目の表（本人の指示「未入力だけ目立つ・入力済みはグレー」・固定し直し・仕様の変更）: 到着した方（tone＝four）の空の選択肢は黒地に白・入った選択肢はグレー。
     // 来所前・休みの方（plain）は selectCls のまま。押せる範囲（44px）・文字の大きさ（text-lg）・枠と地が1つずつなのは同じ
-    assert.match(M, /const selectBlankCls = `min-h-tap min-w-tap rounded border border-ink \$\{FOUR_BLANK_CLS\} px-1 text-lg font-bold`/)
+    assert.match(M, /const selectBlankCls = 'min-h-tap min-w-tap rounded border border-border-strong bg-surface px-1 text-lg font-bold text-ink disabled:text-ink3'/)
     assert.match(M, /const selectDoneCls = `min-h-tap min-w-tap rounded border border-border \$\{FOUR_DONE_CLS\} px-1 text-lg`/)
-    assert.match(M, /const black = tone === 'four' && v === ''/)
-    assert.match(M, /className=\{`whitespace-nowrap \$\{tone !== 'four' \? selectCls : black \? selectBlankCls : selectDoneCls\}`\}/)
+    assert.match(M, /const blank = tone === 'four' && v === ''/)
+    assert.match(M, /className=\{`whitespace-nowrap \$\{tone !== 'four' \? selectCls : blank \? selectBlankCls : selectDoneCls\}`\}/)
     // 2026-12-30（本人の指示・固定し直し・仕様の変更）: 端末の選択肢を、主食・副食が左右に並ぶ窓（MealPad）を開くボタンに変えた（空は「未」の字）
     assert.match(M, /\{v === '' \? '未' : now\}/)
     // 「未入力」の字は選択肢の文字（—（未入力））で出る
@@ -430,7 +432,7 @@ describe('静的検査: 全部の枠が埋まるまでの知らせ（計画B2）
     assert.match(BULK.vitals, /<span className=\{`flex min-w-0 items-baseline text-base font-bold leading-tight \$\{nameInk\}`\}>\s*<span className="min-w-0 truncate">\{nameOf\(row\.residentId\)\}<\/span>\s*\{markMk !== null \? \([\s\S]*?\) : null\}\s*<span className="sr-only">\s*さんの1日の記録を開く\s*\{markMk === 'live' \? '（申し送り済み）' : markMk === 'pending' \? '（申し送りは送信待ち）' : markMk === 'stopped' \? '（申し送りは止まっています）' : ''\}\s*<\/span>\s*<\/span>/)
     assert.equal((BULK.vitals.match(/<DaycareRowBlankMark /g) ?? []).length, 0)
     // 2026-12-26 反証レビュー（固定し直し）: 氏名を黒くするのはバイタルが未入力の時だけ（午前に全員が黒になり測り忘れを見分けられないため）。読めていない項目がある間はグレーにしない
-    assert.match(BULK.vitals, /const nameInk = rem === null \? 'text-link' : rem\.vitals \? 'text-surface' : rem\.count > 0 \|\| rem\.unknown \? 'text-ink' : 'text-ink3'/)
+    assert.match(BULK.vitals, /const nameInk = rem === null \? 'text-link' : rem\.count > 0 \|\| rem\.unknown \? 'text-ink' : 'text-ink3'/)
     assert.doesNotMatch(LUNCH, /DaycareRowBlankMark/)
     for (const k of ['activity', 'training']) assert.doesNotMatch(BULK[k], /<DaycareRowBlankMark lead/, `${k}: 氏名の横のまま`)
     // 活動一括・機能訓練: 見える印はリンクの中の氏名の横、読み上げはリンクの外（リンクの aria-label は今のまま）
