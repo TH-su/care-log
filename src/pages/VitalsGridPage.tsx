@@ -97,6 +97,8 @@ import { diaBpLevelBy, pulseLevelBy, spo2LevelBy, sysBpLevelBy, tempLevelBy, vit
 import type { VitalThresholds } from '../lib/vitalThresholds'
 import { INDIVIDUAL_LIMIT_NOTE, ownLevel } from '../lib/vitalLimits'
 import { useVitalLimits } from '../hooks/useVitalLimits'
+import { CellPopover, POPOVER_W_WIDE } from '../components/CellPopover'
+import { VitalPad, VitalPadHead, VitalPadSide, vitalGroupRect, vitalPadPress } from '../components/VitalPad'
 import { VitalLimitsFailedNote } from '../components/VitalLimitsFailedNote'
 import type { ResidentTargets } from '../lib/vitalAlerts'
 
@@ -122,13 +124,6 @@ const FIELD_LABEL: Record<Field, string> = {
   pulse: '脈拍',
   spo2: 'SpO2',
 }
-const FIELD_UNIT: Record<Field, string> = {
-  temp: '℃',
-  sys_bp: 'mmHg',
-  dia_bp: 'mmHg',
-  pulse: '回/分',
-  spo2: '%',
-}
 const FIELD_DIGITS: Record<Field, number> = { temp: 1, sys_bp: 0, dia_bp: 0, pulse: 0, spo2: 0 }
 /** 判定（t＝その方のその日の基準。段階2d-2: 個人の閾値を合成した物・個人の値が無い方は施設の基準そのもの） */
 const LEVEL_BY: Record<Field, (v: number | null, t: VitalThresholds) => Level> = {
@@ -151,11 +146,6 @@ const PREV_LOOKBACK_DAYS = 7
 
 /** 居室が未設定の利用者を入れるフロア区分 */
 const FLOOR_OTHER = 'other'
-
-/** キーパッドの入力桁上限（誤打の暴走を止める歯止め） */
-const MAX_INPUT_LEN = 6
-
-const KEYPAD_KEYS = ['1', '2', '3', '4', '5', '6', '7', '8', '9', '.', '0', '⌫'] as const
 
 const ERR_LOAD =
   'バイタルの一覧を読み込めませんでした。通信状況を確認して、「再試行する」を押してください。'
@@ -653,6 +643,10 @@ export function VitalsGridPage({
   const [floor, setFloor] = useState<string>(() => readFloor() ?? '1')
   const [sel, setSel] = useState<{ rowId: string; field: Field } | null>(null)
   const [edit, setEdit] = useState('')
+  /** 欄に入ってまだ打っていない（数字を押すと今の値を置き換える） */
+  const padFreshRef = useRef(true)
+  /** テンキーの窓を出す欄 */
+  const [padAnchor, setPadAnchor] = useState<HTMLElement | null>(null)
   const [pending, setPending] = useState(0)
   const [draftSeq, setDraftSeq] = useState(0)
   const [clearAsk, setClearAsk] = useState<{ labels: string } | null>(null)
@@ -1573,6 +1567,7 @@ export function VitalsGridPage({
       // 編集を始めた時に画面に出ていた値を、この欄の基準として控える（構造規約 R-E）
       editBaseRef.current = { rowId, field, text: shown }
       setEdit(shown)
+      padFreshRef.current = true
     },
     [commitEditWith, saveResident],
   )
@@ -1615,14 +1610,22 @@ export function VitalsGridPage({
     [closeKeypad, openCell, visibleRows],
   )
 
-  const onKey = useCallback((k: string) => {
-    setEdit((cur) => {
-      if (k === '⌫') return cur.slice(0, -1)
-      if (k === '.' && cur.includes('.')) return cur
-      if (cur.length >= MAX_INPUT_LEN) return cur
-      return cur + k
-    })
-  }, [])
+  /** テンキーの1キー。桁がそろえば右の欄へ進む（最後の欄は次の方へ移るので〔次へ〕を押した時だけ） */
+  const onKey = useCallback(
+    (k: string) => {
+      const s = selRef.current
+      if (!s) return
+      const r = vitalPadPress(s.field, edit, padFreshRef.current, k)
+      if (r.text === edit && !r.done) return
+      const v = normalizeVitalInput(r.text, s.field)
+      const bad = v !== null && outOfRange(s.field, v)
+      // 範囲外でそろった時はその欄に残り、次の数字で打ち直しにする
+      padFreshRef.current = r.done && bad
+      setEdit(r.text)
+      if (r.done && !bad && s.field !== FIELDS[FIELDS.length - 1]) advanceWith(r.text)
+    },
+    [advanceWith, edit],
+  )
 
   /** 再検の行を1本足す（保存は他の行と同じ経路。id 無し＝insert される） */
   const addRecheck = useCallback(
@@ -1876,6 +1879,10 @@ export function VitalsGridPage({
     // 欄が変わる・キーパッドを閉じる時に、入った時に配った欄そのものを取り消す
     return presenceEnter(focusOf(t))
   }, [selTargetKey, presenceEnter])
+  // 次の方へ進んだ時に、その欄を画面の中へ送る
+  useEffect(() => {
+    padAnchor?.scrollIntoView({ block: 'nearest', inline: 'nearest' })
+  }, [padAnchor])
   const editParsed = sel ? normalizeVitalInput(edit, sel.field) : null
   const editInvalid = sel != null && editParsed != null && outOfRange(sel.field, editParsed)
 
@@ -1902,7 +1909,7 @@ export function VitalsGridPage({
   }
 
   return (
-    <div className={sel ? 'pb-80' : 'pb-4'}>
+    <div className="pb-4">
       <div className="border-b border-border bg-surface p-4">
         <div className="flex flex-wrap items-center justify-between gap-gap">
           <h1 className="text-xl font-bold text-ink">
@@ -1912,6 +1919,7 @@ export function VitalsGridPage({
             </span>
           </h1>
           <p
+            style={{ minWidth: '12em' }} // 保存のたびに折り返しが変わって表と入力の窓が動かないように
             role="status"
             aria-live="polite"
             className={
@@ -2103,6 +2111,7 @@ export function VitalsGridPage({
                     target={targets.get(row.residentId)}
                     limitsT={limits.lookup(row.residentId, day)}
                     presence={presence}
+                    onSelRef={setPadAnchor}
                     onOpenCell={(field) => openCell(row.rowId, field, edit)}
                     onAddRecheck={() => addRecheck(row.residentId)}
                     onRemoveDraft={isEmptyDraft ? () => removeDraftRow(row.rowId) : null}
@@ -2120,83 +2129,36 @@ export function VitalsGridPage({
         </>
       )}
 
-      {sel && selRow && canInput ? (
-        <div className="fixed inset-x-0 bottom-14 z-40 border-t border-border-strong bg-surface p-3 lg:bottom-0">
-          <div className="mx-auto max-w-md">
-            <div className="mb-2 flex items-baseline justify-between gap-gap">
-              <p className="text-base text-ink2">
-                <span className="tabular">{selResident?.room ?? '—'}</span>
-                <span className="ml-2 font-bold text-ink">{selResident?.name ?? ''}</span>
-                {selRow.kind !== 'routine' ? (
-                  <span className="ml-2 text-sm text-ink3">（{KIND_LABEL[selRow.kind]}）</span>
-                ) : null}
-                <span className="ml-2">{FIELD_LABEL[sel.field]}</span>
-              </p>
-              <p className="tabular text-xl font-bold text-ink" aria-live="polite">
-                {edit === '' ? '—' : edit}
-                <span className="ml-1 text-sm font-normal text-ink2">{FIELD_UNIT[sel.field]}</span>
-              </p>
-            </div>
-
-            {editInvalid ? (
-              <p
-                role="alert"
-                className="mb-2 rounded border border-warn bg-warn-bg p-2 text-base text-ink"
-              >
-                <span aria-hidden="true">▲ </span>
-                入力値を確認してください（{rangeText(sel.field)}）。
-              </p>
-            ) : null}
-
-            <div className="flex gap-gap">
-              <div className="grid grid-cols-3 gap-gap">
-                {KEYPAD_KEYS.map((k) => (
-                  <button
-                    key={k}
-                    type="button"
-                    onClick={() => onKey(k)}
-                    aria-label={k === '⌫' ? '1文字消す' : k === '.' ? '小数点' : k}
-                    className="min-h-16 w-14 rounded border border-border-strong bg-surface2 text-xl font-bold text-ink"
-                  >
-                    {k}
-                  </button>
-                ))}
-              </div>
-              <div className="flex flex-1 flex-col gap-gap">
-                <button
-                  type="button"
-                  onClick={() => {
-                    if (!editInvalid) advanceWith(edit)
-                  }}
-                  aria-disabled={editInvalid}
-                  className={
-                    editInvalid
-                      ? 'min-h-16 rounded border border-border bg-surface2 px-3 text-base text-ink3'
-                      : 'min-h-16 rounded border border-primary bg-primary px-3 text-base font-bold text-primary-ink'
-                  }
-                >
-                  <span aria-hidden="true">✓ </span>
-                  確定して次へ
-                </button>
-                <button
-                  type="button"
-                  onClick={() => advanceWith('')}
-                  className="min-h-tap rounded border border-border-strong px-3 text-base text-ink"
-                >
-                  <span aria-hidden="true">— </span>
-                  未測定のまま次へ
-                </button>
-                <button
-                  type="button"
-                  onClick={() => closeKeypad(edit)}
-                  className="min-h-tap rounded border border-border-strong px-3 text-base text-ink"
-                >
-                  閉じて保存する
-                </button>
-              </div>
-            </div>
-          </div>
-        </div>
+      {/* テンキー（2026-12-31 本人の指示）: 画面の下に固定せず、押した欄のそばの窓に出す。窓の外を押すと保存して閉じる。
+          確認の窓が出ている間は隠す（重ねない） */}
+      {sel && selRow && canInput && padAnchor !== null && clearAsk == null && !dayAsk ? (
+        <CellPopover
+          label={`${selResident?.name ?? ''} バイタルの入力`}
+          onClose={() => closeKeypad(edit)}
+          anchor={padAnchor}
+          width={POPOVER_W_WIDE}
+          closeButton={false}
+          rectOf={(cell) => vitalGroupRect(cell, FIELDS.indexOf(sel.field), FIELDS.length)}
+          // 別の欄を押した時は、閉じずにその欄へ移る（今の欄の確定は openCell が受け持つ）
+          isInside={(t) => t.closest('[data-vital-cell]') !== null}
+        >
+          <VitalPadHead
+            who={`${selResident?.room ?? ''} ${selResident?.name ?? ''}`.trim()}
+            sub={selRow.kind !== 'routine' ? KIND_LABEL[selRow.kind] : ''}
+            field={sel.field}
+            text={edit}
+            error={editInvalid ? `入力値を確認してください（${rangeText(sel.field)}）。` : null}
+          />
+          <VitalPad field={sel.field} onKey={onKey} compact>
+            <VitalPadSide
+              onNext={() => {
+                if (!editInvalid) advanceWith(edit)
+              }}
+              onSkip={() => advanceWith('')}
+              onClose={() => closeKeypad(edit)}
+            />
+          </VitalPad>
+        </CellPopover>
       ) : null}
 
       <ConflictResolver
@@ -2269,6 +2231,8 @@ interface FragmentRowProps {
   limitsT: VitalThresholds
   /** 他の端末が入力中の欄・行の表示（Presence） */
   presence: CellPresence
+  /** 選んでいる欄の要素（テンキーの窓の基準） */
+  onSelRef: (el: HTMLElement | null) => void
   onOpenCell: (field: Field) => void
   onAddRecheck: () => void
   onRemoveDraft: (() => void) | null
@@ -2388,6 +2352,7 @@ function FragmentRow({
   target,
   limitsT,
   presence,
+  onSelRef,
   onOpenCell,
   onAddRecheck,
   onRemoveDraft,
@@ -2432,6 +2397,8 @@ function FragmentRow({
           return (
             <td key={f} className="px-1 py-1">
               <button
+                ref={selected ? onSelRef : undefined}
+                data-vital-cell=""
                 type="button"
                 disabled={!inputEnabled}
                 onClick={() => onOpenCell(f)}
@@ -2441,7 +2408,7 @@ function FragmentRow({
                 aria-describedby={busy ? busyId : undefined}
                 className={[
                   busy ? `relative ${BUSY_RING}` : '',
-                  'min-h-14 w-full rounded px-1 text-center text-base',
+                  'min-h-14 w-full scroll-my-24 rounded px-1 text-center text-base',
                   selected
                     ? 'border-2 border-primary bg-accent-bg text-ink'
                     : bad
