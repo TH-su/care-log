@@ -3048,6 +3048,34 @@ export function queuePending(): number {
 }
 
 /**
+ * 送信待ちが残り始めた時刻の一覧（2027-01-01 代表者の決定・care-backend 統合 0294。端末の外へ出すのは、care-tools の部品
+ * su-unsent-beat.js が数えた「24時間以上残った件数といちばん古い日」だけ）。数え方は queuePending と同じ（退避 op は1件ずつ・
+ * バイタル等は1行ずつ）で、1行に複数の欄がある時はいちばん古い欄の時刻。値・行キー・表の名前は返さない。読むだけ。
+ * bad: 読めずに原文のまま控えている分がある（「無くなった」と知らせないため）
+ */
+export function queueUnsentTimes(): { ats: number[]; bad: boolean } {
+  const at = new Map<string, number>()
+  const put = (id: string, v: unknown): void => {
+    if (typeof v === 'number' && Number.isFinite(v)) at.set(id, Math.min(v, at.get(id) ?? v))
+  }
+  const oldestEdit = (edits: unknown): number | null => {
+    const list = Object.values((edits ?? {}) as Record<string, { at?: unknown } | null>)
+    const ts = list.map((e) => e?.at).filter((v): v is number => typeof v === 'number' && Number.isFinite(v))
+    return ts.length === 0 ? null : Math.min(...ts)
+  }
+  const { s1, s2 } = readStoresQuiet()
+  const opDone = opDoneIndex(s2?.done)
+  for (const op of storedOps()) put(`op:${op.qid}`, op.at)
+  for (const op of queue) if (op.sending === true || !isOpDone(op, opDone)) put(`op:${op.qid}`, op.at)
+  for (const [k, e] of currentCellRows()) put(`row:${k}`, oldestEdit(e.edits))
+  for (const r of s1?.foreign ?? []) put(`op:${str(r.qid) ?? ''}`, r.at)
+  for (const [k, v] of s2?.foreign ?? []) put(`row:${k}`, oldestEdit((v as { edits?: unknown } | null)?.edits))
+  const unread =
+    (s1 === null && getRaw(LS.sendQueue) !== null) || (s2 === null && getRaw(LS.sendQueue2) !== null) || queueBrokenRaw !== null || cellBrokenRaw !== null
+  return { ats: [...at.values()], bad: unread }
+}
+
+/**
  * この版では送れない未送信の件数（F27③）: 読めずに原文のまま控えている行（brokenRaw）と、新しい版のタブが積んだ op・行。
  * 0 でない時、画面は「この端末に別の版の画面のタブが開いています。すべて閉じてから開き直してください」と知らせる
  * （古いタブが入浴・与薬・事故などの送信待ちを読めずに畳んだ・新しい版の送信待ちがある）。読むだけ
