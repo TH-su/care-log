@@ -649,8 +649,13 @@ describe('画面（静的検査）', () => {
     assert.match(screen, /let seq = nextDaycareSeq\(\[\.\.\.data\.keys, \.\.\.local, \.\.\.marked, \.\.\.slotsOf\(row\.residentId\)\.map\(\(s\) => s\.key\)\], data\.day, row\.residentId\)/)
   })
   it('反証 軽2: 数える回は今日の画面と同じ純関数（daycareCountSeq）・空の枠を光らせるのもその回', () => {
-    assert.match(screen, /const cs = daycareCountSeq\(\s*slots\.filter\(\(s\) => s\.vital !== null \|\| pendingRow\('vitals', targetOf\(s\)\) !== null\)\.map\(\(s\) => s\.seq\),\s*unmeasuredSeqsOf\(data\?\.unmeasured, r\.residentId, day\),\s*slots\.map\(\(s\) => s\.seq\),\s*\)/)
-    assert.match(screen, /const first = slots\.find\(\(s\) => s\.seq === cs\) \?\? slots\[0\]/)
+    // 2026-12-31 メニューの「デイ」の札「未n」（固定し直し・意図は同じ）: バイタル・食事の画面の数える回は、札と同じ純関数（daycareProgress.ts の
+    // countedVitalBlank）へ切り出した。中身は前と同じ（行のある回＝生きている行か送信待ち・印の回・行に出している回から daycareCountSeq で選ぶ）
+    const progSrc = code('../src/lib/daycareProgress.ts')
+    assert.match(progSrc, /export function countedVitalBlank[\s\S]*?const cs = daycareCountSeq\(\s*slots\.filter\(hasRow\)\.map\(\(s\) => s\.seq\),\s*unmeasuredSeqsOf\(unmeasured, residentId, day\),\s*slots\.map\(\(s\) => s\.seq\),\s*\)/)
+    assert.match(progSrc, /const first = slots\.find\(\(s\) => s\.seq === cs\) \?\? slots\[0\]/)
+    assert.match(screen, /const counted = countedVitalBlank\(\s*slotsOf\(r\.residentId\),\s*\(s\) => s\.vital !== null \|\| pendingRow\('vitals', targetOf\(s\)\) !== null,\s*\(s, f\) => valueOf\(s, f\)\.v,\s*data\?\.unmeasured,\s*r\.residentId,\s*day,\s*\)/)
+    assert.match(screen, /countSeqOfRow\.set\(r\.residentId, counted\.seq\)/)
     assert.match(screen, /const countedSlot = slot\.seq === countSeqOfRow\.get\(row\.residentId\) && blankCount !== undefined/)
     assert.match(today, /const cs = daycareCountSeq\(\s*shown\.filter\(\(s\) => live\.has\(keyOf\(s\.seq\)\) \|\| pendingRow\('vitals', vitalTarget\(id, keyOf\(s\.seq\)\)\) !== null\)\.map\(\(s\) => s\.seq\),\s*unmeasuredSeqsOf\(data\.unmeasured, id, data\.day\),\s*shown\.map\(\(s\) => s\.seq\),\s*\)/)
     // 確認の反証 軽1: 今日の画面も印だけの回を回に入れる（取り消した行のキーは読まないので、生きている行のキーだけで見分ける）

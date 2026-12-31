@@ -10,7 +10,8 @@
 // ・特記: 行の右端の〔＋特記〕で小さな窓（ModalShell）を開き、決まった文から選ぶか自由に書いて、区分「デイ」の申し送りとして残す
 //   （既存の insertNote だけ・新しい表や列は作らない。鍵は dcsp:<日>:<利用者id>:<送るたびの印>＝daycareFour.ts）。
 //   読み取りは申し送りの印の部品（useDaycareNoteMarksDay）がその日の全員分を1本で読んだものを使う（読み取りを増やさない）。
-//   直す・取り消すのは申し送りの画面（日報）で行う。19時のロック・送信待ちの扱いは申し送りの印と同じ
+//   2026-12-31: 今日の特記がある方の窓に、特記の一覧（文と時刻）と1件ずつの〔取り消す〕を出す。取り消しは日報と同じ関数（deleteNote＝見た行のままの時だけ
+//   取り消す）・同じ守り（19時のロック・記録者・確かめの窓）。直すのは申し送りの画面（日報）で行う。19時のロック・送信待ちの扱いは申し送りの印と同じ
 // ・表示はこの3つの読み込みを待たない（読めるまで「…」）。端末に業務データを残さない・console に出さない
 import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { ReactNode } from 'react'
@@ -19,17 +20,19 @@ import {
   NOTE_LOCKED_MESSAGE,
   cachedMyRole,
   canUnlockNotes,
+  deleteNote,
   fetchMyRole,
   fetchTrainingSessions,
   insertNote,
   isNoteLockedError,
   isQueuePersisted,
   isTrainingMissingError,
+  noteDeleted,
   pendingDaycareNoteMarks,
   pendingTrainingOps,
 } from '../lib/db'
-import type { DaycareDayNoteRow, MyRole } from '../lib/db'
-import { LoadingBlock, ModalShell } from '../components/ui'
+import type { DaycareDayNoteRow, MyRole, NoteMeta } from '../lib/db'
+import { ConfirmDialog, LoadingBlock, ModalShell } from '../components/ui'
 import {
   SPECIAL_NOTE_MAX,
   SPECIAL_NOTE_PHRASES,
@@ -39,8 +42,8 @@ import {
   specialNoteError,
   specialNoteKey,
   specialNoteShort,
-  specialNoteWithPhrase,
-  specialNotesOf,
+  specialNoteRowsOf,
+  specialNoteTogglePhrase,
   parseSpecialNoteKey,
   FOUR_DONE_CLS,
 } from '../lib/daycareFour'
@@ -53,7 +56,8 @@ import type { HbSnapshot } from '../lib/excretionClient'
 import { lockState } from '../lib/noteLock'
 import { noteTimeFor } from '../lib/nextMorning'
 import { plainText } from '../lib/richText'
-import type { Resident, Staff } from '../lib/types'
+import { fmtTimeHM } from '../lib/format'
+import type { Note, Resident, Staff } from '../lib/types'
 
 // 機能訓練の小さな窓（2026-12-26 本人の指示「機能訓練もこの表の中で入力できるようにして」）。保存の処理はこの表に写さず、
 // 機能訓練の画面の「1人分だけの窓の形」（embed）をそのまま使う。欄を押した時に初めて読み込む（表の表示を遅くしない）
@@ -65,6 +69,13 @@ const MSG_QUEUED = '電波が届かないため、この端末に保存しまし
 const MSG_NOT_PERSISTED =
   '送信待ちにしましたが、端末に控えを残せませんでした（保存領域の空きが不足している可能性があります）。この画面を閉じずに電波の回復をお待ちください。'
 const MSG_SAVE_FAILED = '特記を保存できませんでした。通信状態を確認して、もう一度押してください。'
+const MSG_CANCEL_FAILED = '特記を取り消せませんでした。通信状態を確認して、もう一度押してください。'
+const MSG_CANCEL_HELD = '他の端末で先に変更されていたため、取り消しを止めました。設定の「送れていない申し送り」で確かめてください。'
+
+/** 申し送りの行の付帯情報（日報・申し送りの印と同じ形。送信待ちに積む時にどの日・区分の行かを残す） */
+function noteMetaOf(n: Note): NoteMeta {
+  return { note_on: n.note_on, shift: n.shift, resident_id: n.resident_id, after16: n.after16 }
+}
 
 /** 機能訓練の読み込み（rows＝null は読めない・missing＝表がまだ無い＝数えない） */
 interface TrainingState {
@@ -325,8 +336,20 @@ export function useDaycareFourColumns({
   useEffect(() => {
     setNoteFor(null)
     setLanded({ day, rows: [] })
+    setRemoved({ day, ids: [] })
+    setCancelAsk(null)
   }, [day])
+  /** 取り消した特記（読み直しが届くまで欄と一覧から外す。申し送りの id。日が替わったら捨てる） */
+  const [removed, setRemoved] = useState<{ day: string; ids: number[] }>({ day, ids: [] })
+  /** 取り消しの確かめの窓（押した時の人・日・見た行） */
+  const [cancelAsk, setCancelAsk] = useState<{ rid: number; name: string; d: string; row: DaycareDayNoteRow; text: string } | null>(null)
   const openNote = (rid: number, name: string) => {
+    // ロック中・記録者なしなど、書けない時は窓を開く前に理由を出す（書いた後で止めない・2026-12-31 反証レビューの軽い指摘）
+    const why = precheck()
+    if (why !== null) {
+      show(`${name}さんの特記：${why}`)
+      return
+    }
     setNoteText('')
     setNoteErr(null)
     // 送り直しの印は窓を開いた時に決める（失敗に見えて実は届いていた後の送り直しも同じ鍵＝二重にならない）
@@ -391,11 +414,15 @@ export function useDaycareFourColumns({
     }
   }
   // その日の特記（読んだ申し送り＋送れた控え＋この端末の送信待ち）。描画ごとに1回だけ組む
-  const noteRows = (dayNotes ?? []).map((r) => ({ clientKey: r.clientKey, deleted: r.deleted, body: plainText(r.note.body), residentId: r.note.resident_id }))
+  // 取り消した特記（読み直しが届く前）は外す
+  const removedIds = removed.day === day ? removed.ids : []
+  const noteRows = (dayNotes ?? [])
+    .filter((r) => !removedIds.includes(r.note.id))
+    .map((r) => ({ clientKey: r.clientKey, deleted: r.deleted, body: plainText(r.note.body), residentId: r.note.resident_id, row: r }))
   const readKeys = new Set((dayNotes ?? []).map((r) => r.clientKey))
   const pendNotes = pendingDaycareNoteMarks(specialNoteDayPrefix(day))
   const noteCell = (rid: number, name: string): ReactNode => {
-    const texts = specialNotesOf(noteRows, day, rid)
+    const texts = specialNoteRowsOf(noteRows, day, rid).map((r) => r.body.trim())
     if (landed.day === day) for (const l of landed.rows) if (l.rid === rid && !readKeys.has(l.key)) texts.push(l.text)
     const pend = pendNotes.filter((p) => parseSpecialNoteKey(p.clientKey)?.residentId === rid)
     const stopped = pend.some((p) => p.state !== 'pending')
@@ -422,12 +449,12 @@ export function useDaycareFourColumns({
     const all = texts.join('／')
     return (
       <td className="bg-warn-bg px-1 py-1">
-        {/* 今日の特記がある方: 注意の地に文（長ければ先頭だけ・全文は title と読み上げ）。押すと、もう1件足す窓 */}
+        {/* 今日の特記がある方: 注意の地に文（長ければ先頭だけ・全文は title と読み上げ）。押すと、今日の特記の一覧（1件ずつ取り消せる）と、もう1件足す窓 */}
         <button
           type="button"
           onClick={() => openNote(rid, name)}
           title={all}
-          aria-label={`特記：${name}さん ${all}${pend.length > 0 ? (stopped ? '（止まっている特記があります）' : '（送信待ち）') : ''}。押すと特記を足す`}
+          aria-label={`特記：${name}さん ${all}${pend.length > 0 ? (stopped ? '（止まっている特記があります）' : '（送信待ち）') : ''}。押すと特記の一覧を開く（取り消す・足す）`}
           className="flex min-h-tap w-full items-center whitespace-nowrap rounded text-left text-sm font-bold text-warn"
         >
           {pend.length > 0 ? <span aria-hidden="true">{stopped ? '▲ ' : '↻ '}</span> : null}
@@ -436,6 +463,64 @@ export function useDaycareFourColumns({
       </td>
     )
   }
+  /** 窓に出す今日の特記（読めた申し送りだけ＝取り消せる行。送信待ち・読み直しの前の分は欄にだけ出る） */
+  const listed = noteFor !== null && noteFor.d === day ? specialNoteRowsOf(noteRows, day, noteFor.rid) : []
+  /** 〔取り消す〕: 書けない時は理由を窓に出す。できる時は窓を閉じて確かめの窓へ */
+  const askCancel = (row: DaycareDayNoteRow, text: string) => {
+    if (noteFor === null || busyRef.current) return
+    const why = precheck()
+    if (why !== null) {
+      setNoteErr(why)
+      return
+    }
+    setCancelAsk({ rid: noteFor.rid, name: noteFor.name, d: noteFor.d, row, text })
+    setNoteFor(null)
+  }
+  /** 取り消しを送る（日報と同じ deleteNote＝見た行のままの時だけ取り消す・F09）。d・name は押した時の日・人 */
+  const sendCancel = async () => {
+    if (cancelAsk === null || busyRef.current) return
+    const { name, d, row } = cancelAsk
+    setCancelAsk(null)
+    const why = precheck()
+    if (why !== null) {
+      show(`${name}さんの特記：${why}`)
+      return
+    }
+    busyRef.current = true
+    try {
+      const res = await deleteNote({ id: row.note.id }, row.note, { meta: noteMetaOf(row.note), editedBy: actorId })
+      if (res !== 'queued' && !noteDeleted(res)) {
+        // 他の端末が先に直していた: 黙って消さない（止まった取り消しは設定の「送れていない申し送り」に出る）
+        if (dayRef.current === d) show(`${name}さんの特記：${MSG_CANCEL_HELD}`)
+        reloadNotes()
+        return
+      }
+      // 送信待ちにした取り消しも欄からは外す（押した操作のとおりに見せる＝日報と同じ）
+      setRemoved((prev) => (prev.day === d ? { day: d, ids: [...prev.ids, row.note.id] } : prev))
+      if (dayRef.current === d) show(res === 'queued' ? `${name}さんの特記の取り消し：${isQueuePersisted() ? MSG_QUEUED : MSG_NOT_PERSISTED}` : `${name}さんの特記を取り消しました`)
+      if (res !== 'queued') reloadNotes()
+    } catch (e) {
+      if (dayRef.current === d) show(`${name}さんの特記：${isNoteLockedError(e) ? NOTE_LOCKED_MESSAGE : e instanceof DbError ? e.message : MSG_CANCEL_FAILED}`)
+    } finally {
+      busyRef.current = false
+    }
+  }
+  const cancelDialog = (
+    <ConfirmDialog
+      open={cancelAsk !== null}
+      title={cancelAsk === null ? '' : `${cancelAsk.name}さんの特記「${specialNoteShort(cancelAsk.text, 12)}」を取り消しますか`}
+      body="取り消すと、この表と申し送りの一覧から消えます（記録は復元できません）。よろしければ「取り消す」を押してください。"
+      confirmLabel="取り消す"
+      danger
+      onConfirm={() => void sendCancel()}
+      onCancel={() => {
+        // やめた時は特記の窓（一覧）へ戻る（2026-12-31 反証レビュー。日が替わっていたら戻らない）
+        const back = cancelAsk
+        setCancelAsk(null)
+        if (back !== null && back.d === dayRef.current) openNote(back.rid, back.name)
+      }}
+    />
+  )
   const noteDialog = (
     <ModalShell open={noteFor !== null} label="特記を書く" onClose={() => (busyRef.current ? undefined : setNoteFor(null))} initialFocus={inputRef} narrow>
       <form
@@ -446,7 +531,39 @@ export function useDaycareFourColumns({
       >
         <div className="space-y-3 p-4">
           <h2 className="text-lg font-bold text-ink">{noteFor?.name ?? ''}さんの特記</h2>
-          <p className="text-sm text-ink2">決まった文を選ぶか、自由に書いてください。区分「デイ」の申し送りとして残ります（直す・取り消すのは申し送りの画面です）。</p>
+          {listed.length > 0 ? (
+            // 今日の特記の一覧（文と時刻）と、1件ずつの〔取り消す〕（2026-12-31）
+            <section aria-labelledby="dc-four-note-list" className="space-y-2">
+              <h3 id="dc-four-note-list" className="text-sm font-bold text-ink2">
+                今日の特記（{listed.length}件）
+              </h3>
+              <ul className="space-y-2">
+                {listed.map((r) => {
+                  const at = fmtTimeHM(r.row.note.occurred_at)
+                  return (
+                    <li key={r.row.note.id} className="flex items-center gap-gap rounded border border-border bg-surface2 px-2 py-1">
+                      <p className="min-w-0 flex-1 break-words text-base text-ink">
+                        {r.body.trim()}
+                        {at !== '' ? <span className="ml-2 whitespace-nowrap font-num text-sm text-ink2">{at}</span> : null}
+                      </p>
+                      <button
+                        type="button"
+                        disabled={noteBusy}
+                        onClick={() => askCancel(r.row, r.body.trim())}
+                        aria-label={`特記「${r.body.trim()}」${at !== '' ? `（${at}）` : ''}を取り消す`}
+                        className="min-h-tap shrink-0 whitespace-nowrap rounded border border-danger bg-surface px-3 text-base font-bold text-danger disabled:border-border disabled:text-ink3"
+                      >
+                        取り消す
+                      </button>
+                    </li>
+                  )
+                })}
+              </ul>
+            </section>
+          ) : null}
+          <p className="text-sm text-ink2">
+            {listed.length > 0 ? 'もう1件足す時は、' : ''}決まった文を選ぶか、自由に書いてください。区分「デイ」の申し送りとして残ります（直すのは申し送りの画面です）。
+          </p>
           <div className="flex flex-wrap gap-gap" role="group" aria-label="決まった文">
             {SPECIAL_NOTE_PHRASES.map((p) => {
               const on = noteText.trim().split('・').includes(p)
@@ -456,7 +573,8 @@ export function useDaycareFourColumns({
                   type="button"
                   aria-pressed={on}
                   onClick={() => {
-                    setNoteText((cur) => specialNoteWithPhrase(cur, p))
+                    // もう一度押すと外れる（2026-12-31 反証レビューの軽い指摘）
+                    setNoteText((cur) => specialNoteTogglePhrase(cur, p))
                     setNoteErr(null)
                   }}
                   className={
@@ -508,6 +626,7 @@ export function useDaycareFourColumns({
   const dialogs = (
     <>
       {noteDialog}
+      {cancelDialog}
       {trainingDialog}
     </>
   )

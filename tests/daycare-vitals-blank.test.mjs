@@ -442,13 +442,19 @@ describe('静的検査: 全部の枠が埋まるまでの知らせ（計画B2）
     assert.match(BULK.training, /<\/Link>\s*\{blank \? <DaycareRowBlankSr \/> : null\}/)
   })
   it('4画面とも同じ数え方（bulkBlankSummary）・同じ部品・読めない時（活動・訓練）は数を出さない', () => {
-    assert.match(BULK.vitals, /vitalBlankFields\(/)
+    // 2026-12-31 メニューの「デイ」の札「未n」（固定し直し・意図は同じ）: バイタルの数える回と空の欄の数は、札と同じ純関数（daycareProgress.ts の
+    // countedVitalBlank）へ切り出した（数え方を二重に持たない）。中身は前と同じ（daycareCountSeq の回・vitalBlankFields・数える回の〔未測定〕の印）
+    assert.match(BULK.vitals, /countedVitalBlank\(/)
+    assert.match(code('../src/lib/daycareProgress.ts'), /export function countedVitalBlank[\s\S]*?const cs = daycareCountSeq\(\s*slots\.filter\(hasRow\)\.map\(\(s\) => s\.seq\),\s*unmeasuredSeqsOf\(unmeasured, residentId, day\),\s*slots\.map\(\(s\) => s\.seq\),\s*\)/)
+    assert.match(code('../src/lib/daycareProgress.ts'), /blank: vitalBlankFields\(first === undefined \? null : vals, unmeasuredFieldsOf\(unmeasured, residentId, day, cs \?\? first\?\.seq \?\? 1\)\)/)
     // 2026-11-09 計画B3（固定し直し・意図は同じ）: 昼食の空の欄はフックの blankOf（同じ lunchBlankFields）で、バイタル・食事の画面がバイタルの5欄と合わせて数える
     assert.match(LUNCH, /lunchBlankFields\(mealShownFor\(targetOf\(rid\)\)\)/)
     // 2026-11-09 計画B3 の反証の直し（固定し直し・意図は同じ）（軽3）: 昼食を読めない時はバイタルの5欄だけ
     // 2026-11-10 未測定（固定し直し・意図は同じ）: 最初の回の〔未測定〕の印のある欄は入力済み（同じ純関数の2つ目の引数）
     // 2026-11-10 未測定の反証（固定し直し・意図は同じ）（軽2）: 印は数える回（daycareCountSeq の cs）のもの
-    assert.match(BULK.vitals, /const vitalBlank = vitalBlankFields\(first === undefined \? null : vals, unmeasuredFieldsOf\(data\?\.unmeasured, r\.residentId, day, cs \?\? first\?\.seq \?\? 1\)\)/)
+    // 2026-12-31（固定し直し・意図は同じ）: 上の countedVitalBlank の結果を使う（値は画面に出している値＝valueOf・行のある回は生きている行か送信待ち）
+    assert.match(BULK.vitals, /const counted = countedVitalBlank\(\s*slotsOf\(r\.residentId\),\s*\(s\) => s\.vital !== null \|\| pendingRow\('vitals', targetOf\(s\)\) !== null,\s*\(s, f\) => valueOf\(s, f\)\.v,\s*data\?\.unmeasured,\s*r\.residentId,\s*day,\s*\)/)
+    assert.match(BULK.vitals, /const vitalBlank = counted\.blank/)
     assert.match(BULK.vitals, /lunchReady \? \(vitalsMealsBlankFields\(vitalBlank, lunch\.blankOf\(r\.residentId\)\) \?\? 0\) : vitalBlank/)
     assert.match(BULK.activity, /recordBlankFields\(filledOf\.get\(rid\) \?\? false\)/)
     assert.match(BULK.training, /recordBlankFields\(trainingFilled\(sessions, pending, rid, day\)\)/)

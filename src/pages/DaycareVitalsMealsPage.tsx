@@ -123,8 +123,8 @@ import { writeDaycareHandoffFor } from '../lib/daycareHandoff'
 import {
   DAYCARE_CATEGORY_CLS,
   applyUnmeasuredOps,
+  countedVitalBlank,
   daycareCameShort,
-  daycareCountSeq,
   daycareRowTone,
   daycareVitalSlotsWithPending,
   mergeSaveMarks,
@@ -133,7 +133,6 @@ import {
   unmeasuredRowOf,
   unmeasuredSeqsOf,
   unmeasuredSlotSeqs,
-  vitalBlankFields,
   vitalShownValue,
   vitalsMealsBlankFields,
 } from '../lib/daycareProgress'
@@ -1288,18 +1287,18 @@ export function DaycareVitalsMealsPage({ staff = undefined, actorId = null }: Da
   const remOf = new Map<number, FourRemaining | null>()
   const blankOf = new Map<number, number>(
     countRows.map((r) => {
-      const slots = slotsOf(r.residentId)
-      const cs = daycareCountSeq(
-        slots.filter((s) => s.vital !== null || pendingRow('vitals', targetOf(s)) !== null).map((s) => s.seq),
-        unmeasuredSeqsOf(data?.unmeasured, r.residentId, day),
-        slots.map((s) => s.seq),
-      )
-      const first = slots.find((s) => s.seq === cs) ?? slots[0]
-      countSeqOfRow.set(r.residentId, first?.seq ?? null)
-      const vals: Partial<Record<DaycareVitalField, number | null>> = {}
-      if (first !== undefined) for (const f of DAYCARE_VITAL_FIELDS) vals[f] = valueOf(first, f).v
+      // 数える回と空の欄の数は、メニューの「デイ」の札「未n」と同じ純関数（daycareProgress.ts の countedVitalBlank・2026-12-31）。
       // 2026-11-10 未測定: 数える回の〔未測定〕の印のある欄は入力済み（昼食の拒食と同じ）
-      const vitalBlank = vitalBlankFields(first === undefined ? null : vals, unmeasuredFieldsOf(data?.unmeasured, r.residentId, day, cs ?? first?.seq ?? 1))
+      const counted = countedVitalBlank(
+        slotsOf(r.residentId),
+        (s) => s.vital !== null || pendingRow('vitals', targetOf(s)) !== null,
+        (s, f) => valueOf(s, f).v,
+        data?.unmeasured,
+        r.residentId,
+        day,
+      )
+      countSeqOfRow.set(r.residentId, counted.seq)
+      const vitalBlank = counted.blank
       remOf.set(
         r.residentId,
         fourRemaining({

@@ -642,6 +642,35 @@ export function daycareCountSeq(rowSeqs: readonly number[], markSeqs: readonly n
 }
 
 /**
+ * 1人のバイタルの「数える回」と、その回の空の欄の数（2026-12-31: バイタル・食事の画面の「バイタル n」の札と、メニューの「デイ」の札「未n」が
+ * 同じ数え方を使うように、画面から切り出した。数え方を二重に持たない）。
+ * slots＝その方の行に出す回（daycareVitalSlotsWithPending の結果）・hasRow＝その回に測定の行がある（生きている行か送信待ち）・
+ * valueOf＝その回のその欄に出している値（無ければ null）・unmeasured＝その日の〔未測定〕の印。
+ * seq＝数える回（行が無ければ null）・blank＝空の欄の数（0〜5。〔未測定〕の印のある欄は入力済み）
+ */
+export function countedVitalBlank<S extends { seq: number }>(
+  slots: readonly S[],
+  hasRow: (slot: S) => boolean,
+  valueOf: (slot: S, f: DaycareVitalField) => number | null,
+  unmeasured: readonly Pick<DaycareVitalUnmeasured, 'resident_id' | 'day' | 'seq' | 'field'>[] | null | undefined,
+  residentId: number,
+  day: string,
+): { seq: number | null; blank: number } {
+  const cs = daycareCountSeq(
+    slots.filter(hasRow).map((s) => s.seq),
+    unmeasuredSeqsOf(unmeasured, residentId, day),
+    slots.map((s) => s.seq),
+  )
+  const first = slots.find((s) => s.seq === cs) ?? slots[0]
+  const vals: Partial<Record<DaycareVitalField, number | null>> = {}
+  if (first !== undefined) for (const f of DAYCARE_VITAL_FIELDS) vals[f] = valueOf(first, f)
+  return {
+    seq: first?.seq ?? null,
+    blank: vitalBlankFields(first === undefined ? null : vals, unmeasuredFieldsOf(unmeasured, residentId, day, cs ?? first?.seq ?? 1)),
+  }
+}
+
+/**
  * 今日の画面の件数の帯「バイタル未」とカードの VS の印の「済」（2026-11-10 反証 軽7・確認の反証 軽5＝カードの VS も同じ・仮置き）:
  * どれかの回のどれかの欄に値がある（今の決まり）か、数える回の5欄が値か〔未測定〕の印で全部埋まっている（来所者で5欄とも〔未測定〕なら
  * 「バイタル未」に入れない・VS は済）

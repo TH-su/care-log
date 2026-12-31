@@ -505,7 +505,10 @@ describe('静的検査（計画B）', () => {
     // 2026-11-09 計画B3（固定し直し・意図は同じ）: 1人7欄＝バイタルの5欄＋昼食の主食・副食（vitalsMealsBlankFields）
     // 2026-11-10 未測定の反証（固定し直し・意図は同じ）（軽2）: 数える回は今日の画面と同じ純関数（daycareCountSeq）で決める（ふつうは最初の回）
     // 2026-11-10 未測定の確認の反証（固定し直し・意図は同じ）（軽1）: 数える回は行に出している回から選ぶ（無ければ最初の行）
-    assert.match(v, /const first = slots\.find\(\(s\) => s\.seq === cs\) \?\? slots\[0\]/)
+    // 2026-12-31 メニューの「デイ」の札「未n」（固定し直し・意図は同じ）: 数える回と空の欄の数は、札と同じ純関数（daycareProgress.ts の countedVitalBlank）へ
+    // 切り出した（数え方を二重に持たない・中身は前と同じ）
+    assert.match(code('../src/lib/daycareProgress.ts'), /export function countedVitalBlank[\s\S]*?const first = slots\.find\(\(s\) => s\.seq === cs\) \?\? slots\[0\]/)
+    assert.match(v, /const counted = countedVitalBlank\(/)
     assert.match(v, /return \[r\.residentId, lunchReady \? \(vitalsMealsBlankFields\(vitalBlank, lunch\.blankOf\(r\.residentId\)\) \?\? 0\) : vitalBlank\]/)
     // 活動一括: 見出しの段（読めない時は出さない）
     const a = BULK.activity
