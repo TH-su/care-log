@@ -121,6 +121,12 @@ export function memoWithoutFluid(m: DaycareDayMemo, f: Pick<FluidIntake, 'id' | 
   return { ...m, fluids: m.fluids.filter((x) => x.id !== f.id) }
 }
 
+/** 控えの測定の行を、書けた行で置き換える（同じ行・同じ回の行を外して足す＝画面の saveVitalEdits の後と同じ・2026-12-31）。違う日は元のまま */
+export function memoWithVital(m: DaycareDayMemo, v: KeyedVital): DaycareDayMemo {
+  if (m.day !== v.measured_on) return m
+  return { ...m, vitals: [...m.vitals.filter((x) => x.id !== v.id && x.client_key !== v.client_key), v] }
+}
+
 /** 控えの昼食・おやつの行を、書けた行で置き換える（画面の saveMealEdits の後と同じ。取り込み・画面の入力の印は渡された値）。違う日は元のまま */
 export function memoWithMeal(m: DaycareDayMemo, row: DaycareMealRow): DaycareDayMemo {
   if (m.day !== row.meal.meal_on) return m

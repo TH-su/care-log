@@ -166,7 +166,7 @@ if (DP === null) {
       assert.match(page, /const selectCls = 'min-h-tap min-w-tap rounded border border-border-strong bg-surface px-1 text-lg text-ink disabled:text-ink3'/)
       // 2026-11-09 計画B3（固定し直し・意図は同じ）: 水分の欄の幅は 80px から 56px に（左右の余白 4px・バイタルと同じ表で iPad 横 1180px に横に送らずに収める）
       // 2026-12-26 4項目の表（本人の指示「水分量は別で入力すればよい」・固定し直し・仕様の変更）: 水分の欄と〔＋〕は外した。押す所は選択肢（3つの見た目とも 44px・rounded・text-lg）と〔完食〕（44px・rounded）
-      assert.match(page, /const selectBlankCls = `min-h-tap min-w-tap rounded border border-ink \$\{FOUR_BLANK_CLS\} px-1 text-lg font-bold`/)
+      assert.match(page, /const selectBlankCls = 'min-h-tap min-w-tap rounded border border-border-strong bg-surface px-1 text-lg font-bold text-ink disabled:text-ink3'/)
       assert.match(page, /const selectDoneCls = `min-h-tap min-w-tap rounded border border-border \$\{FOUR_DONE_CLS\} px-1 text-lg`/)
       assert.match(page, /className=\{`min-h-tap min-w-tap whitespace-nowrap rounded border text-sm font-bold disabled:border-border disabled:bg-surface disabled:text-ink3 \$\{fullCls\}`\}/)
       assert.doesNotMatch(page, /<input\b|<form\b/)

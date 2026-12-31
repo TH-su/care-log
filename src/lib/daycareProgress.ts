@@ -55,7 +55,7 @@ export function daycarePlanWarning(row: Pick<DaycareBoardRow, 'dup' | 'plans'>):
 /** 来所前・予定外（点線の枠）／在席（緑）／帰宅（青）／休み・入院中（灰＝今の休みと同じ） */
 export const DAYCARE_CARD_CLS = {
   before: 'border-dashed border-border-strong bg-surface',
-  present: 'border-ok bg-ok-bg',
+  present: 'border-ok bg-came-bg',
   left: 'border-info bg-info-bg',
   muted: 'border-border bg-surface2',
 } as const
@@ -157,7 +157,7 @@ export const PROGRESS_STATE_WORD: Record<ProgressState, string> = {
 /**
  * 札の形（色だけに頼らない: 実線＝済・点線＝未・枠なし＝対象外・太枠＝要確認・細い点線＝読めない）。札の文字はどの状態も同じ
  * （VS・食・活・訓・浴）。読めない項目は、一覧の上の1行の知らせ（unreadProgressNotice）で名前を出す（親の決定 2026-11-09）。
- * 済の地は bg-surface（在席のカードの地 bg-ok-bg と同じ色にしない＝反証 軽3。text-ok と bg-surface は明 7.2・暗 8.8）
+ * 済の地は bg-surface（在席のカードの地と同じ緑にしない＝反証 軽3。text-ok と bg-surface は明 7.2・暗 8.8）
  */
 export const PROGRESS_MARK_CLS: Record<ProgressState, string> = {
   done: 'border border-ok bg-surface font-bold text-ok',

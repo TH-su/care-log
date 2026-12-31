@@ -23,7 +23,7 @@ const BULK = {
   training: code('../src/pages/DaycareTrainingPage.tsx'),
 }
 const LUNCH = code('../src/pages/DaycareLunchColumns.tsx')
-// 2026-12-26 4項目の表（本人の指示・固定し直し）: 昼食の欄は見た目の種類（four＝未入力は黒地に白・入力済みはグレー／plain＝今までどおり）を受け取る
+// 2026-12-26 4項目の表（本人の指示・固定し直し）: 昼食の欄は見た目の種類（four＝未入力は白い地に「未」・入力済みはグレー／plain＝今までどおり）を受け取る
 const LUNCH_CELLS = LUNCH.slice(LUNCH.indexOf("const cells = (rid: number, tone: 'four' | 'plain' = 'plain')"), LUNCH.indexOf('const notes = (rid: number)'))
 const FOUR = code('../src/pages/DaycareFourColumns.tsx')
 
@@ -43,24 +43,26 @@ describe('デイの今日のカードを小さく（2026-11-09）', () => {
   })
   it('〔休み〕〔取消〕は押せる下限の 44px（高さ・幅とも）で、どのカードも同じ幅・カードの間は 8px（gap-gap と同じ --tap-gap）', () => {
     assert.match(today, /const REST_BTN =\s*'inline-flex min-h-tap min-w-tap /)
-    assert.match(today, /const DANGER_CELL_BTN =\s*'inline-flex min-h-tap min-w-tap /)
+    // 2026-12-31 本人の指示（固定し直し・仕様の変更）: 休みの方の〔来た〕〔取消〕は薄い枠と字（QUIET_BTN）。押せる大きさは同じ
+    assert.match(today, /const QUIET_BTN =\s*'inline-flex min-h-tap min-w-tap /)
     assert.doesNotMatch(list, /min-w-\[5rem\]/)
   })
   it('カードの中: 氏名は〔休み〕の横・行の間を詰める・文字は 15px 以上（ふりがなだけ 14px）・切らずに折り返す', () => {
     // 2026-11-09 計画B（固定し直し・意図は同じ）: ふりがなは〔休み〕の横から、氏名と〔休み〕の段の下（カードの幅いっぱい）へ戻した
     // （2026-10-24 の決まり）。予定・到着と帰宅の2段は状態の段1つに、入浴・昼食・バイタルの文字の段は進み具合の印にした（daycare-progress.test.mjs）
     assert.match(list, /<div className="min-w-\[5em\] flex-1">\s*<Link to=\{personPath\(row\.residentId, day, today\)\} className="dc-card-link block rounded">/)
-    assert.match(list, /<span className="block break-words text-base font-bold leading-tight text-ink">/)
-    assert.match(list, /<p className="break-words text-xs leading-tight text-ink2">\{kana\}<\/p>/)
+    // 2026-12-31 本人の指示（固定し直し・仕様の変更）: 休み・入院中の方は薄い字（muted）。ほかの方は今までどおり太字
+    assert.match(list, /<span className=\{`block break-words text-base leading-tight \$\{muted \? 'text-ink3' : 'font-bold text-ink'\}`\}>/)
+    assert.match(list, /<p className=\{`break-words text-xs leading-tight \$\{muted \? 'text-ink3' : 'text-ink2'\}`\}>\{kana\}<\/p>/)
     // 14px（text-xs）はふりがなの1か所だけ。13px（text-2xs）は使わない
     assert.equal((list.match(/\btext-xs\b/g) ?? []).length, 1)
     assert.doesNotMatch(today, /\btext-2xs\b/)
     assert.doesNotMatch(list, /\btruncate\b/)
     // 状態の段と進み具合の印は 15px（text-sm）の詰めた段
     // 2026-11-10 計画D（固定し直し・意図は同じ）: 状態の段の右に申し送りの数「⚑n」（0件は出さない・枠なし・押せない表示）を足した。段の作りは同じ
-    assert.match(list, /<p className="break-words text-sm font-bold leading-tight text-ink">\s*<span aria-hidden="true">\{tone\.mark\} <\/span>\s*\{tone\.word\}\s*(\{\}\s*)?\{noteN > 0 \? \([\s\S]*?\) : null\}\s*<\/p>/)
+    assert.match(list, /<p className=\{`break-words text-sm leading-tight \$\{muted \? 'text-ink3' : 'font-bold text-ink'\}`\}>\s*<span aria-hidden="true">\{tone\.mark\} <\/span>\s*\{tone\.word\}\s*(\{\}\s*)?\{noteN > 0 \? \([\s\S]*?\) : null\}\s*<\/p>/)
     // 2026-11-09 計画B3（固定し直し・意図は同じ）: 札の下に分類の色の細い線（progressCategoryLine・枠の形の区別はそのまま）
-    assert.match(list, /className=\{`rounded px-1 text-sm leading-tight \$\{PROGRESS_MARK_CLS\[mk\.state\]\} \$\{progressCategoryLine\(mk\.key\)\}`\}/)
+    assert.match(list, /className=\{`rounded px-1 text-sm leading-tight \$\{PROGRESS_MARK_CLS\[mk\.state\]\} \$\{muted \? '' : progressCategoryLine\(mk\.key\)\}`\}/)
     // 入浴の予定は印の「浴」で分かるので、状態の段に「・入浴」を足さない
     assert.doesNotMatch(list, /'・入浴'/)
     assert.doesNotMatch(list, /入浴 \{bathText\}/)
@@ -94,7 +96,7 @@ describe('一括の4画面で行を増やす（2026-11-09）', () => {
       // 来所前と休みの方＝行の地のまま）。どれも不透明な地で、下を流れる欄を透かさないのは同じ
       assert.match(p, k === 'vitals' ? /<th scope="row" className=\{`sticky left-0 z-10 \$\{si === 0 \? nameBg : rowBg\} px-2 py-1 text-left font-normal`\}>/ : /<th scope="row" className=\{`sticky left-0 z-10 \$\{rowBg\} px-2 py-1 text-left font-normal`\}>/, k)
     // 2026-12-26 反証レビュー（固定し直し）: 氏名を黒くするのはバイタルが未入力の時だけ（午前に全員が黒になり測り忘れを見分けられないため）。読めていない項目がある間はグレーにしない
-      if (k === 'vitals') assert.match(p, /const nameBg = rem === null \? rowBg : rem\.vitals \? 'bg-ink' : rem\.count > 0 \|\| rem\.unknown \? rowBg : 'bg-surface2'/)
+      if (k === 'vitals') assert.match(p, /const nameBg = rem === null \? rowBg : rem\.vitals \? 'bg-blank-name-bg' : rem\.count > 0 \|\| rem\.unknown \? rowBg : 'bg-surface2'/)
       assert.match(p, /const rowBg = daycareRowTone\(pi\)/, k)
     }
   })
@@ -108,7 +110,7 @@ describe('一括の4画面で行を増やす（2026-11-09）', () => {
     // 2026-11-09 計画B3（固定し直し・意図は同じ）: 昼食と水分の欄（フックの cells）も同じ
     assert.doesNotMatch(LUNCH_CELLS, /\bpy-0(\.5)?\b/, 'meals')
     // 2026-12-26 4項目の表（本人の指示・固定し直し・意図は同じ）: 欄の地（黒・グレー）を足した。上下 4px（py-1）は同じ。機能訓練・排泄・特記の欄も 4px より詰めない
-    assert.match(LUNCH_CELLS, /<td key=\{f\} className=\{`px-1 py-1 \$\{tone !== 'four' \? '' : black \? FOUR_BLANK_CLS : FOUR_DONE_CLS\}`\}>/)
+    assert.match(LUNCH_CELLS, /<td key=\{f\} className=\{`px-1 py-1 \$\{tone !== 'four' \|\| blank \? '' : FOUR_DONE_CLS\}`\}>/)
     assert.doesNotMatch(FOUR, /\bpy-0(\.5)?\b|\bp-0\b/, '4項目の欄')
     assert.equal((FOUR.match(/<td className=/g) ?? []).length, (FOUR.match(/<td className=(\{`|")(bg-warn-bg |bg-danger-bg )?px-1 py-1/g) ?? []).length, '4項目の欄は全部 上下 4px')
   })

@@ -207,9 +207,9 @@ const DAY_READERS: DaycareDayReaders = {
   isServerMissing: (e) => e instanceof DbError && e.kind === 'server',
 }
 
-/** カードの〔取消〕（押せる範囲 44px・角は 6px） */
-const DANGER_CELL_BTN =
-  'inline-flex min-h-tap min-w-tap items-center justify-center rounded border border-danger bg-surface px-1.5 text-sm text-danger disabled:border-border disabled:text-ink3'
+/** 休みの方のカードの〔来た〕〔取消〕（押せる範囲は 44px のまま・枠と字は薄く＝2026-12-31 本人の指示） */
+const QUIET_BTN =
+  'inline-flex min-h-tap min-w-tap items-center justify-center rounded border border-border-strong px-1.5 text-sm text-ink3 disabled:border-border'
 /**
  * 〔休み〕は押しやすく（カードの右上にそろえ、幅をそろえる＝代表者の要望）。2026-11-09 代表者の指示「ボタン自体を小さくし、
  * より多くの利用者を１画面で」で、幅は 5rem から押せる下限の 44px に（どのカードも同じ幅のまま・太い枠で押し間違えない）
@@ -1133,6 +1133,8 @@ export function DaycarePage({ staff = undefined, actorId = null }: DaycarePagePr
             const tone = daycareStateTone(row)
             const marks = marksOf.get(row.residentId) ?? []
             const noteN = noteCountOf(row.residentId)
+            // 休み・入院中の方は、字も札もボタンも薄くして目立たせない（2026-12-31 本人の指示。字と地の差は 4.5:1 以上＝ink3 と surface2）
+            const muted = tone.kind === 'absent' || tone.kind === 'hospitalized'
             return (
               <li key={row.residentId} className={`dc-card relative flex min-w-0 flex-col rounded-lg border px-1.5 py-1.5 ${tone.cardCls}`}>
                 <div className="flex flex-wrap items-center gap-2">
@@ -1141,7 +1143,7 @@ export function DaycarePage({ staff = undefined, actorId = null }: DaycarePagePr
                       〔休み〕を氏名の下へ回す（氏名の幅を 5 文字分は残す） */}
                   <div className="min-w-[5em] flex-1">
                     <Link to={personPath(row.residentId, day, today)} className="dc-card-link block rounded">
-                      <span className="block break-words text-base font-bold leading-tight text-ink">
+                      <span className={`block break-words text-base leading-tight ${muted ? 'text-ink3' : 'font-bold text-ink'}`}>
                         {name}
                         <span className="sr-only">さんの1日の記録を開く</span>
                       </span>
@@ -1155,7 +1157,7 @@ export function DaycarePage({ staff = undefined, actorId = null }: DaycarePagePr
                       onClick={() => void ops.onCame(row)}
                       disabled={disabled}
                       aria-label={`${name}さんが来た（今の時刻で到着を記録する）`}
-                      className={`relative z-[1] shrink-0 ${REST_BTN}`}
+                      className={`relative z-[1] shrink-0 ${QUIET_BTN}`}
                     >
                       来た
                     </button>
@@ -1165,7 +1167,7 @@ export function DaycarePage({ staff = undefined, actorId = null }: DaycarePagePr
                       onClick={() => ops.askCancelAbsent(row)}
                       disabled={disabled}
                       aria-label={`${name}さんの休みを取り消す`}
-                      className={`relative z-[1] shrink-0 ${DANGER_CELL_BTN}`}
+                      className={`relative z-[1] shrink-0 ${QUIET_BTN}`}
                     >
                       取消
                     </button>
@@ -1183,9 +1185,9 @@ export function DaycarePage({ staff = undefined, actorId = null }: DaycarePagePr
                 </div>
                 {/* 段2: ふりがな（カードの幅いっぱい・切らずに折り返す。〔休み〕の横に置かない＝2026-10-24 の決まりに戻した）。
                     文字は 14px（入居者マスタの決まり＝0.875rem 未満を使わない・2026-10-24 の A4 と同じ下限） */}
-                {kana !== null && kana !== '' ? <p className="break-words text-xs leading-tight text-ink2">{kana}</p> : null}
+                {kana !== null && kana !== '' ? <p className={`break-words text-xs leading-tight ${muted ? 'text-ink3' : 'text-ink2'}`}>{kana}</p> : null}
                 {/* 段3: 状態の段（予定・到着・帰宅を1段に。記号は読み上げない・言葉と時刻を読む） */}
-                <p className="break-words text-sm font-bold leading-tight text-ink">
+                <p className={`break-words text-sm leading-tight ${muted ? 'text-ink3' : 'font-bold text-ink'}`}>
                   <span aria-hidden="true">{tone.mark} </span>
                   {tone.word}
                   {/* 2026-11-10 計画D（仮置き）: その日のデイの申し送りの数（0件は出さない・押せない表示・枠なし）。iPad 横 6列でカードの高さを変えない
@@ -1212,7 +1214,7 @@ export function DaycarePage({ staff = undefined, actorId = null }: DaycarePagePr
                       key={mk.key}
                       title={`${mk.label}: ${PROGRESS_STATE_WORD[mk.state]}`}
                       // 2026-11-09 計画B3: 札の下に分類の色の細い線（控えめに。枠の線＝済・未・対象外の形の区別はそのまま・入浴は線なし）
-                      className={`rounded px-1 text-sm leading-tight ${PROGRESS_MARK_CLS[mk.state]} ${progressCategoryLine(mk.key)}`}
+                      className={`rounded px-1 text-sm leading-tight ${PROGRESS_MARK_CLS[mk.state]} ${muted ? '' : progressCategoryLine(mk.key)}`}
                     >
                       <span aria-hidden="true">{mk.short}</span>
                       <span className="sr-only">
