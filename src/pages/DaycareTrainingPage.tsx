@@ -27,6 +27,7 @@ import {
   fetchMyRole,
   fetchRecentTrainingSessions,
   fetchStaffing,
+  fetchStaffingBefore,
   fetchTrainingDueCopy,
   fetchTrainingSessions,
   getKindInputGate,
@@ -67,6 +68,7 @@ import { buildDaycareBoard, canEditPastDaycareTimes } from '../lib/daycare'
 import {
   STAFFING_ROLES,
   STAFFING_ROLE_LABEL,
+  TRAINING_BULK_MAX,
   TRAINING_CANCEL_NOTE_MAX,
   TRAINING_CANCEL_REASONS,
   TRAINING_CANCEL_REASON_LABEL,
@@ -77,6 +79,10 @@ import {
   TRAINING_RESULTS,
   TRAINING_RESULT_LABEL,
   arrivedAtOf,
+  bulkDoneChosen,
+  bulkDonePicks,
+  bulkDoneSummary,
+  bulkDoneToggle,
   defaultStartTime,
   startFloored,
   dualRoleWithoutTime,
@@ -86,13 +92,15 @@ import {
   sessionOf,
   sessionText,
   sessionsOutsideTargets,
+  staffingCopyPlan,
+  staffingCopySource,
   staffingTimeText,
   trainersOf,
   trainingInputErrors,
   trainingPayload,
   trainingTargets,
 } from '../lib/daycareTraining'
-import type { DaycareStaffing, DaycareTrainingSession, StaffingRole, TrainingInput, TrainingResult } from '../lib/daycareTraining'
+import type { BulkDonePick, DaycareStaffing, DaycareTrainingSession, StaffingCopyItem, StaffingRole, TrainingInput, TrainingResult } from '../lib/daycareTraining'
 import { personPath, readPersonDay } from '../lib/daycarePerson'
 import { DAYCARE_BLANK_CELL_CLS, DAYCARE_CATEGORY_CLS, bulkBlankSummary, daycareRowTone, recordBlankFields, trainingFilled } from '../lib/daycareProgress'
 import { addDays, fmtDayLabel, todayIso } from '../lib/format'
@@ -148,6 +156,27 @@ const MSG_DISCARD_TITLE = '保存していない入力があります'
 const MSG_DISCARD_BODY = 'このまま閉じると、入れた内容は記録に残りません。閉じてよろしいですか。'
 // ぶつかった相手が取り消しだった・読み直せなかった時（偽って「読み直しました」と出さない＝2026-11-28 反証）
 const MSG_GONE = 'この記録は、他の端末で取り消されたか、今は読み直せませんでした。閉じて一覧を確かめてください。'
+
+// ── 始めやすくする（2026-12-31 代表者の決定 案A）──
+/** 前回の配置を写す確かめの窓（写す先の日・写す元の日・中身は押した時に固定する） */
+type CopyAsk = { day: string; from: string; items: StaffingCopyItem[] }
+/** まとめて〔完了〕の窓。on＝✔︎を付けた方（初めは誰も付けない・1回 TRAINING_BULK_MAX 名まで）。program＝前回の無い方に入れる定型の内容（選ばなければ null）。result＝終わった後の結果 */
+type BulkAsk = {
+  day: string
+  on: number[]
+  program: string | null
+  result?: { text: string; ok: boolean; saved: DaycareTrainingSession[]; undone: number[] }
+}
+const MSG_BULK_TAKEN = '先に別の端末で記録されていました'
+const MSG_BULK_CHANGED = '押した時には、まとめての対象から外れていました'
+const MSG_BULK_DAY = '日付が変わったため、入れていません'
+const MSG_BULK_LEFT = '画面を離れたため、入れていません'
+const MSG_BULK_MAX = `1回にまとめられるのは${TRAINING_BULK_MAX}名までです（小集団の記録）。続きはもう一度まとめて完了を押してください`
+const MSG_BULK_LEAD = '実際に行った方だけを選んでください。選んだ方に、同じ時刻・同じ指導員の記録が入ります。'
+const MSG_STAFF_LOADING = '職員の一覧を読み込み中です'
+const MSG_COPY_HAS = 'この日の配置がもう入っているため、写しませんでした。下の一覧を確かめてください。'
+/** '2026-12-30' → '12/30' */
+const monthDay = (iso: string) => `${Number(iso.slice(5, 7))}/${Number(iso.slice(8, 10))}`
 
 /**
  * 1人分だけを小さな窓に出す形（2026-12-26 本人の指示「機能訓練もこの表の中で入力できるようにして」＝4項目の表から使う）。
@@ -205,6 +234,23 @@ export function DaycareTrainingPage({ staff = undefined, actorId = null, embed =
   const [addStaffId, setAddStaffId] = useState<string>('')
   const [addFrom, setAddFrom] = useState('')
   const [addTo, setAddTo] = useState('')
+  // 前回の配置を写す（2026-12-31 案A）: 写す元（その日の配置が0件の時だけ・1回だけ読む）と、確かめの窓
+  const [copySrc, setCopySrc] = useState<{ key: string; src: { day: string; items: StaffingCopyItem[] } | null } | null>(null)
+  const [copyAsk, setCopyAsk] = useState<CopyAsk | null>(null)
+  // まとめて〔完了〕（2026-12-31 案A）: 確かめの窓と、表の上に残す結果の文
+  const [bulk, setBulk] = useState<BulkAsk | null>(null)
+  // keep＝入らなかった方がいる知らせ（日を変えても・読み直しても、〔閉じる〕まで消さない）
+  const [bulkMsg, setBulkMsg] = useState<{ day: string; msg: Msg; keep?: true } | null>(null)
+  /** 画面を離れた（アンマウント）か。送っている途中で離れたら、残りを送らない */
+  const goneRef = useRef(false)
+  useEffect(() => {
+    goneRef.current = false
+    return () => {
+      goneRef.current = true
+    }
+  }, [])
+  /** 二重押しの止め（保存の途中にもう一度押しても、2本目を走らせない） */
+  const runningRef = useRef(false)
   const [, setQueueTick] = useState(0)
   /** 読み直しの回数（居宅訪問の区画も合わせて読み直す・段階3b） */
   const [dataTick, setDataTick] = useState(0)
@@ -306,8 +352,26 @@ export function DaycareTrainingPage({ staff = undefined, actorId = null, embed =
     setRowMsg(null)
     setStaffMsg(null)
     setEditor(null)
+    setCopyAsk(null)
+    setBulkMsg((cur) => (cur !== null && cur.keep === true ? cur : null))
     void load(day, false)
   }, [day, reloadKey, load])
+  // 日を変えた・日付が変わった時は、まとめての窓を閉じる（前の日の方へ入れない）
+  useEffect(() => setBulk(null), [day, today])
+
+  // 写す元の配置（その日の配置が0件と分かった時だけ・日と読み直しごとに1回。対象者の表の読み込みは待たせない）
+  const staffingEmpty = data !== null && data.day === day && data.staffing !== null && data.staffing.length === 0
+  const copyKey = `${day}:${reloadKey}`
+  useEffect(() => {
+    if (!staffingEmpty) return
+    let alive = true
+    fetchStaffingBefore(day)
+      .then((rows) => alive && setCopySrc({ key: copyKey, src: staffingCopySource(rows, day) }))
+      .catch(() => alive && setCopySrc({ key: copyKey, src: null }))
+    return () => {
+      alive = false
+    }
+  }, [staffingEmpty, day, copyKey])
 
   const reloadTimer = useRef<number | null>(null)
   const scheduleReload = useCallback(() => {
@@ -586,7 +650,7 @@ export function DaycareTrainingPage({ staff = undefined, actorId = null, embed =
   }
 
   /** 〔元に戻す〕（取り消し）。結果を必ず知らせる（取り消せなかった・送信待ち・止まった時も黙らない＝反証 軽2） */
-  const undoSession = async (row: DaycareTrainingSession) => {
+  const undoSession = async (row: DaycareTrainingSession): Promise<boolean> => {
     // 小さな窓の形では窓がもう閉じているので、結果は呼び出し元の知らせにも出す
     const tell = (msg: Msg) => {
       setRowMsg({ rid: row.resident_id, day: row.day, msg })
@@ -597,20 +661,26 @@ export function DaycareTrainingPage({ staff = undefined, actorId = null, embed =
       if (r === 'queued') tell(queuedMsg())
       else if (r === 'conflict') tell({ tone: 'warn', text: `取り消せませんでした。${MSG_CONFLICT}` })
       else tell({ tone: 'info', text: '記録を取り消しました。' })
+      return r !== 'conflict' && (r !== 'queued' || isQueuePersisted())
     } catch (e) {
       tell({ tone: 'danger', text: `取り消せませんでした。${errText(e, row.day)}` })
+      return false
     } finally {
       scheduleReload()
       embed?.onSaved?.()
     }
   }
 
+  /** 新しい記録の送り口（1回押しの〔完了〕・小窓の〔記録する〕・まとめて〔完了〕が、同じこの1か所から送る） */
+  const sendNew = (rid: number, d: string, input: TrainingInput) =>
+    insertTrainingSession({ resident_id: rid, day: d, recorded_by: actorId, ...trainingPayload(input) })
+
   /** 新しい記録を送る。小窓を閉じてよい（保存した・送信待ち）時は true。先の記録があった時は、その記録の小窓に替えるので false */
   const saveNew = async (rid: number, d: string, input: TrainingInput, quick: boolean): Promise<boolean> => {
     if (Object.keys(trainingInputErrors(input)).length > 0) return false
     setBusy(true)
     try {
-      const r = await insertTrainingSession({ resident_id: rid, day: d, recorded_by: actorId, ...trainingPayload(input) })
+      const r = await sendNew(rid, d, input)
       if (r.kind === 'queued') {
         setRowMsg({ rid, day: d, msg: queuedMsg() })
         embed?.show?.(queuedMsg().text)
@@ -718,6 +788,10 @@ export function DaycareTrainingPage({ staff = undefined, actorId = null, embed =
     }
   }
 
+  /** 配置の追加の送り口（〔配置に入れる〕と〔前回の配置を写す〕が、同じこの1か所から送る） */
+  const sendStaffing = (d: string, x: StaffingCopyItem) =>
+    insertStaffing({ day: d, staff_id: x.staff_id, role: x.role, from_time: x.from_time, to_time: x.to_time, recorded_by: actorId })
+
   const addStaffing = async () => {
     const d = day
     const why = precheck()
@@ -729,14 +803,7 @@ export function DaycareTrainingPage({ staff = undefined, actorId = null, embed =
     if (!Number.isInteger(sid) || sid <= 0) return
     setBusy(true)
     try {
-      const r = await insertStaffing({
-        day: d,
-        staff_id: sid,
-        role: addRole,
-        from_time: addFrom === '' ? null : addFrom,
-        to_time: addTo === '' ? null : addTo,
-        recorded_by: actorId,
-      })
+      const r = await sendStaffing(d, { staff_id: sid, role: addRole, from_time: addFrom === '' ? null : addFrom, to_time: addTo === '' ? null : addTo })
       if (r.kind === 'queued') setStaffMsg({ day: d, msg: queuedMsg() })
       else if (r.kind === 'taken') setStaffMsg({ day: d, msg: { tone: 'warn', text: 'その方は同じ役割・同じ時間帯で、もう配置に入っています。' } })
       else {
@@ -774,6 +841,195 @@ export function DaycareTrainingPage({ staff = undefined, actorId = null, embed =
       setBusy(false)
       scheduleReload()
     }
+  }
+
+  // ── 前回の配置を写す（2026-12-31 案A）──
+  const activeStaffIds = new Set(staffList.map((x) => x.id))
+  /** 写す元（その日の配置が送信待ちも含めて0件で、写す元を読めた時だけ。ほかは null＝ボタンを出さない） */
+  const copyFrom = staffingEmpty && staffingShown.length === 0 && copySrc !== null && copySrc.key === copyKey ? copySrc.src : null
+  const copyItemText = (x: StaffingCopyItem) => `${STAFFING_ROLE_LABEL[x.role]} ${staffName(x.staff_id)}${staffingTimeText(x) !== '' ? `（${staffingTimeText(x)}）` : ''}`
+  const openCopy = () => {
+    if (copyFrom === null) return
+    const why = precheck()
+    if (why !== null) {
+      setStaffMsg({ day, msg: { tone: 'warn', text: why } })
+      return
+    }
+    setCopyAsk({ day, from: copyFrom.day, items: copyFrom.items })
+  }
+  /** 職員の一覧を読めているか（読めるまでは「今は居ない方」と決めつけない・〔写す〕も押せない） */
+  const staffLoaded = Array.isArray(staff)
+  const copyPlan = copyAsk === null || !staffLoaded ? null : staffingCopyPlan(copyAsk.items, activeStaffIds)
+  /** 〔写す〕。1件ずつ今の配置の追加と同じ送り口で送り、入った分・入らなかった分をそのまま知らせる */
+  const runCopy = async () => {
+    const ask = copyAsk
+    if (ask === null || copyPlan === null || runningRef.current) return
+    const d = ask.day
+    const why = precheck()
+    if (d !== dayRef.current || why !== null) {
+      setCopyAsk(null)
+      if (why !== null) setStaffMsg({ day: d, msg: { tone: 'warn', text: why } })
+      return
+    }
+    // 窓を開いている間にほかの端末・この端末で配置が入った時は写さない（二重に入れない）
+    if (staffingShown.length > 0) {
+      setCopyAsk(null)
+      setStaffMsg({ day: d, msg: { tone: 'warn', text: MSG_COPY_HAS } })
+      return
+    }
+    runningRef.current = true
+    setBusy(true)
+    let saved = 0
+    let queued = 0
+    let taken = 0
+    const failed: string[] = []
+    try {
+      for (const x of copyPlan.copy) {
+        try {
+          const r = await sendStaffing(d, x)
+          // taken＝同じ方・同じ役割・同じ時間帯が先に入っていた（ほかの端末と同時に写した時など。「写しました」には数えない）
+          if (r.kind === 'queued') queued += 1
+          else if (r.kind === 'taken') taken += 1
+          else saved += 1
+        } catch (e) {
+          failed.push(`${copyItemText(x)}: ${errText(e, d)}`)
+        }
+      }
+    } finally {
+      runningRef.current = false
+      setBusy(false)
+      setCopyAsk(null)
+      scheduleReload()
+    }
+    const lost = queued > 0 && !isQueuePersisted()
+    const parts = [
+      saved > 0 ? `${monthDay(ask.from)}の配置を${saved}件写しました。` : '',
+      taken > 0 ? `${taken}件は既に入っていました。` : '',
+      queued > 0 ? (lost ? `${queued}件は送信できず、この端末にも保存できていません。電波が戻ってから、もう一度入れてください。` : `${queued}件は電波が届かないため、この端末に保存しました（電波が戻ると自動で送信します）。`) : '',
+      failed.length > 0 ? `${failed.length}件は入りませんでした（${failed.join('／')}）。` : '',
+    ].filter((t) => t !== '')
+    setStaffMsg({ day: d, msg: { tone: failed.length > 0 || lost ? 'danger' : 'info', text: parts.length > 0 ? parts.join('') : '写す配置がありませんでした。' } })
+  }
+
+  // ── まとめて〔完了〕（2026-12-31 案A）──
+  // 在席の方だけ（帰宅済みの方は出さない＝代表者の決定 2026-12-31 の後の直し）
+  const arrivedSet = new Set((board?.rows ?? []).filter((r) => r.state === 'present').map((r) => r.residentId))
+  /** まとめての対象（1回押しの〔完了〕と同じ材料・同じ決まり。押した時刻 nowMin は呼ぶ側が1回だけ取る） */
+  const bulkPick = (program: string | null, nowMin: number) =>
+    bulkDonePicks({
+      targets,
+      day,
+      today,
+      recorded: new Set(targets.filter((rid) => trainingFilled(sessions, pending, rid, day))),
+      arrived: arrivedSet,
+      recent: data?.recent ?? [],
+      attendance: data?.attendance ?? [],
+      staffing,
+      nowMin,
+      program,
+    })
+  const bulkReady = canWrite && data !== null && data.sessions !== null
+  const bulkBase = bulkReady && day === today && targets.length > 0 ? bulkPick(null, nowMinutes()) : null
+  /** 内容を選べば対象に入る、前回の記録の無い方（定型の内容を1つ入れて数える） */
+  const bulkFirst = (program: string | null) => bulkPick(program ?? TRAINING_PROGRAM_CHIPS[0], nowMinutes())
+  const bulkBaseFirst = bulkBase === null ? null : bulkFirst(null)
+  const bulkBaseFirstN = bulkBaseFirst === null ? 0 : bulkBaseFirst.picks.filter((x) => !x.fromPrevious).length
+  const openBulk = () => {
+    const why = precheck()
+    if (why !== null) {
+      setBulkMsg({ day, msg: { tone: 'warn', text: why } })
+      return
+    }
+    setBulkMsg(null)
+    setBulk({ day, on: [], program: null })
+  }
+  const bulkShown = bulk !== null && bulk.result === undefined && bulkReady ? bulkPick(bulk.program, nowMinutes()) : null
+  const bulkFirstN = bulk === null || bulk.result !== undefined || !bulkReady ? 0 : bulkFirst(bulk.program).picks.filter((x) => !x.fromPrevious).length
+  const bulkOn = bulkShown === null || bulk === null ? [] : bulkDoneChosen(bulkShown.picks, bulk.on)
+  const bulkFull = bulkOn.length >= TRAINING_BULK_MAX
+  /** 〔n名を完了にする〕。1人ずつ、1回押しの〔完了〕と同じ入力（freshInput）を同じ送り口（sendNew）で順に送る。失敗・競合した方は飛ばして続ける */
+  const runBulk = async () => {
+    const ask = bulk
+    if (ask === null || ask.result !== undefined || runningRef.current) return
+    const d = ask.day
+    const why = precheck()
+    if (why !== null || d !== dayRef.current || d !== todayIso()) {
+      setBulk(null)
+      setBulkMsg({ day: d, msg: { tone: 'warn', text: why ?? MSG_BULK_DAY } })
+      return
+    }
+    // 押した時刻は1回だけ取り、全員の開始時刻と判定に同じ時刻を使う（1回押しの〔完了〕と同じ）
+    const now = nowMinutes()
+    const fresh = bulkPick(ask.program, now)
+    const shown = bulkOn.map((x) => x.residentId)
+    if (shown.length === 0) return
+    runningRef.current = true
+    setBusy(true)
+    // 前の知らせ（取り消しました など）を、これから入れる方の行に残さない
+    setRowMsg(null)
+    const saved: DaycareTrainingSession[] = []
+    let queued = 0
+    const failed: { name: string; why: string }[] = []
+    try {
+      for (const rid of shown) {
+        const name = nameOf(rid)
+        // 画面を離れた時は、残りを送らずに打ち切る
+        if (goneRef.current) {
+          failed.push({ name, why: MSG_BULK_LEFT })
+          continue
+        }
+        if (d !== dayRef.current || d !== todayIso()) {
+          failed.push({ name, why: MSG_BULK_DAY })
+          continue
+        }
+        // 窓に出していた方が、押した時刻では対象から外れていたら入れない（内容・指導員が窓の表示と変わる時も入れない）
+        const pick: BulkDonePick | undefined = fresh.picks.find((x) => x.residentId === rid)
+        const was = bulkOn.find((x) => x.residentId === rid)
+        if (pick === undefined || was === undefined || pick.program !== was.program || pick.instructor_id !== was.instructor_id) {
+          failed.push({ name, why: MSG_BULK_CHANGED })
+          continue
+        }
+        const input: TrainingInput = { ...freshInput(rid, d, 'done', now), program: pick.program }
+        if (input.instructor_id !== pick.instructor_id || input.started_at !== pick.started_at || Object.keys(trainingInputErrors(input)).length > 0) {
+          failed.push({ name, why: MSG_BULK_CHANGED })
+          continue
+        }
+        try {
+          const r = await sendNew(rid, d, input)
+          if (r.kind === 'saved') saved.push(r.row)
+          else if (r.kind === 'taken') failed.push({ name, why: MSG_BULK_TAKEN })
+          else if (isQueuePersisted()) queued += 1
+          else failed.push({ name, why: '送信できず、この端末にも保存できていません' })
+        } catch (e) {
+          failed.push({ name, why: errText(e, d).replace(/。$/, '') })
+        }
+      }
+    } finally {
+      runningRef.current = false
+      setBusy(false)
+      scheduleReload()
+    }
+    const text = bulkDoneSummary({ saved: saved.length, queued, failed })
+    const ok = failed.length === 0
+    setBulkMsg({ day: d, msg: { tone: ok ? 'info' : 'warn', text }, ...(ok ? {} : { keep: true as const }) })
+    // 共通の知らせにも出す（窓を閉じた後・表の上を見ていない時にも分かるように）
+    show(text)
+    // 窓が開いたままなら結果に替える（入った方の〔元に戻す〕を1人ずつ出す）。日が変わって閉じていたら、表の上の文だけ残す
+    setBulk((cur) => (cur === null || cur.day !== d ? cur : { ...cur, result: { text, ok, saved, undone: [] } }))
+  }
+  const undoBulkRow = async (row: DaycareTrainingSession) => {
+    if (runningRef.current) return
+    runningRef.current = true
+    setBusy(true)
+    try {
+      if (await undoSession(row)) setBulk((cur) => (cur === null || cur.result === undefined ? cur : { ...cur, result: { ...cur.result, undone: [...cur.result.undone, row.id] } }))
+    } finally {
+      runningRef.current = false
+      setBusy(false)
+    }
+  }
+  const closeBulk = () => {
+    if (!busy) setBulk(null)
   }
 
   const goDay = (d: string) => navigate(trainingPath(d, today), { replace: true })
@@ -1104,6 +1360,85 @@ export function DaycareTrainingPage({ staff = undefined, actorId = null, embed =
             </div>
           </>
         ) : null
+  // 前回の配置を写す確かめの窓（この画面と、1人分だけの窓の形の両方で同じものを出す）
+  const copyDialog = (
+    <ModalShell open={copyAsk !== null} label="前回の配置を写す" onClose={() => (busy ? undefined : setCopyAsk(null))}>
+      {copyAsk !== null && copyPlan === null ? (
+        <>
+          <div className="space-y-3 p-4">
+            <h2 className="text-lg font-bold text-ink">
+              {fmtDayLabel(copyAsk.from)}の配置を、{fmtDayLabel(copyAsk.day)}に写しますか
+            </h2>
+            <p role="status" className="text-base text-ink">
+              {MSG_STAFF_LOADING}（読めたら〔写す〕を押せます）。
+            </p>
+          </div>
+          <div className="flex flex-wrap justify-end gap-gap border-t border-border p-4">
+            <button type="button" onClick={() => setCopyAsk(null)} className={btn}>
+              キャンセル
+            </button>
+            <button type="button" disabled className={primaryBtn}>
+              写す
+            </button>
+          </div>
+        </>
+      ) : copyAsk !== null && copyPlan !== null ? (
+        <>
+          <div className="min-h-0 flex-1 space-y-3 overflow-y-auto p-4">
+            <h2 className="text-lg font-bold text-ink">
+              {fmtDayLabel(copyAsk.from)}の配置を、{fmtDayLabel(copyAsk.day)}に写しますか
+            </h2>
+            {copyPlan.copy.length > 0 ? (
+              <div className="space-y-1">
+                <h3 className="text-base font-bold text-ink">写す配置（{copyPlan.copy.length}件）</h3>
+                <ul className="divide-y divide-border">
+                  {copyPlan.copy.map((x, i) => (
+                    <li key={i} className="py-2 text-base text-ink">
+                      <span className="font-bold">{STAFFING_ROLE_LABEL[x.role]}</span> {staffName(x.staff_id)}
+                      {staffingTimeText(x) !== '' ? <span className="ml-2 text-ink2">{staffingTimeText(x)}</span> : null}
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            ) : (
+              <p className="text-base text-ink">写せる配置がありません。</p>
+            )}
+            {copyPlan.skip.length > 0 ? (
+              <div className="space-y-1 rounded border border-warn bg-warn-bg p-2">
+                <h3 className="text-base font-bold text-ink">
+                  <span aria-hidden="true">▲ </span>写さない配置（{copyPlan.skip.length}件・今は職員の一覧に居ない方）
+                </h3>
+                <ul>
+                  {copyPlan.skip.map((x, i) => (
+                    <li key={i} className="text-base text-ink">
+                      {copyItemText(x)}
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            ) : null}
+            <p className="text-sm text-ink2">写した後も、下の「その日の配置」で足したり外したりできます。</p>
+          </div>
+          <div className="flex flex-wrap justify-end gap-gap border-t border-border p-4">
+            <button type="button" disabled={busy} onClick={() => setCopyAsk(null)} className={btn}>
+              キャンセル
+            </button>
+            <button type="button" disabled={!canWrite || busy || copyPlan.copy.length === 0} onClick={() => void runCopy()} className={primaryBtn}>
+              写す（{copyPlan.copy.length}件）
+            </button>
+          </div>
+        </>
+      ) : null}
+    </ModalShell>
+  )
+  /** 〔前回の配置を写す（12/30）〕（その日の配置が0件で、写す元がある時だけ） */
+  const copyButton =
+    copyFrom !== null ? (
+      <button type="button" disabled={!canWrite || busy} onClick={openCopy} className={primaryBtn}>
+        前回の配置を写す（{monthDay(copyFrom.day)}）
+      </button>
+    ) : null
+
   const delSessionDialog = (
     <ConfirmDialog
       open={delSession !== null}
@@ -1134,7 +1469,7 @@ export function DaycareTrainingPage({ staff = undefined, actorId = null, embed =
     return (
       <>
         {/* 取り消しの確かめを出している間は、この窓を畳む（窓を2つ重ねない） */}
-        <ModalShell open={delSession === null} label={`${name}さんの機能訓練`} onClose={ed !== null ? tryClose : closeEmbed}>
+        <ModalShell open={delSession === null && copyAsk === null} label={`${name}さんの機能訓練`} onClose={ed !== null ? tryClose : closeEmbed}>
           {ed !== null ? (
             editorPane
           ) : (
@@ -1188,6 +1523,14 @@ export function DaycareTrainingPage({ staff = undefined, actorId = null, embed =
                     </div>
                   </dl>
                 ) : null}
+                {/* 配置が無くて指導員が決まらない時は、この窓からも前回の配置を写せる（2026-12-31 案A） */}
+                {fresh !== null && fresh.instructor_id === null && copyButton !== null ? (
+                  <div className="space-y-1">
+                    <p className="text-sm text-ink2">この日の配置がまだ入っていません。写すと、〔完了〕の指導員が決まります。</p>
+                    {copyButton}
+                  </div>
+                ) : null}
+                {staffMsg !== null && staffMsg.day === day ? msgBox(staffMsg.msg) : null}
                 {stoppedNote ? msgBox({ tone: 'warn', text: MSG_STOPPED }) : null}
                 {m !== null ? msgBox(m) : null}
               </div>
@@ -1203,6 +1546,7 @@ export function DaycareTrainingPage({ staff = undefined, actorId = null, embed =
           )}
         </ModalShell>
         {delSessionDialog}
+        {copyDialog}
         {embed.show === undefined ? toast : null}
       </>
     )
@@ -1235,6 +1579,33 @@ export function DaycareTrainingPage({ staff = undefined, actorId = null, embed =
         <p className="text-sm leading-snug text-ink2">
           予定の方（休み・入院中を除く）と予定外で来た方です（五十音順）。〔完了〕は前回と同じ内容・{TRAINING_DEFAULT_MIN}分・配置の機能訓練指導員で記録します（違う時は〔一部〕か、記録の後に〔記録を開く〕で直してください）。
         </p>
+        {/* まとめて〔完了〕（2026-12-31 案A）: 今日・まだ記録が無い・到着している・1回押しの〔完了〕が成り立つ方をまとめて入れる */}
+        {bulkBase !== null && bulkBaseFirst !== null ? (
+          bulkBase.picks.length > 0 || bulkBaseFirstN > 0 ? (
+            <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+              <button type="button" disabled={busy} onClick={openBulk} className={primaryBtn}>
+                {bulkBase.picks.length > 0 ? `まとめて完了（${TRAINING_BULK_MAX}名まで）` : `まとめて完了（内容を選ぶ・${TRAINING_BULK_MAX}名まで）`}
+              </button>
+              <span className="text-sm text-ink2">在席していて、まだ記録の無い方から、実際に行った方を選んで〔完了〕にします。</span>
+            </div>
+          ) : bulkBaseFirst.skipped.noInstructor.length > 0 ? (
+            <p className="text-sm text-ink2">
+              <span aria-hidden="true">ⓘ </span>〔まとめて完了〕は、今の時間帯の機能訓練指導員が1人に決まると使えます（下の「その日の配置」で入れてください）。
+            </p>
+          ) : null
+        ) : null}
+        {bulkMsg !== null && (bulkMsg.day === day || bulkMsg.keep === true) ? (
+          bulkMsg.keep === true ? (
+            <div className="flex flex-wrap items-start gap-gap">
+              <div className="min-w-0 flex-1">{msgBox({ tone: bulkMsg.msg.tone, text: `${bulkMsg.day === day ? '' : `${fmtDayLabel(bulkMsg.day)}のまとめて完了: `}${bulkMsg.msg.text}` })}</div>
+              <button type="button" onClick={() => setBulkMsg(null)} className={btn} aria-label="まとめて完了の知らせを閉じる">
+                閉じる
+              </button>
+            </div>
+          ) : (
+            msgBox(bulkMsg.msg)
+          )
+        ) : null}
         {data.sessions === null && !missing ? (
           <p role="alert" className="rounded border border-danger bg-danger-bg p-2 text-base text-ink">
             <span aria-hidden="true">▲ </span>機能訓練の記録を読み込めませんでした。通信状態を確認して、〔最新に更新〕を押してください。
@@ -1553,6 +1924,13 @@ export function DaycareTrainingPage({ staff = undefined, actorId = null, embed =
             })}
           </ul>
         ) : null}
+        {/* 前回の配置を写す（2026-12-31 案A）: その日の配置が1件も無く、14日までさかのぼって写す元がある時だけ */}
+        {copyButton !== null ? (
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+            {copyButton}
+            <span className="text-sm text-ink2">中身を確かめてから写します。</span>
+          </div>
+        ) : null}
         {/* min-w-0: fieldset は既定で中身の最小幅より狭くならず、選択欄の長い氏名に引っぱられて横にはみ出した（積み残し 47） */}
         <fieldset className="min-w-0 space-y-2" disabled={!canWrite || busy}>
           <legend className="text-base font-bold text-ink">配置に入れる</legend>
@@ -1628,6 +2006,115 @@ export function DaycareTrainingPage({ staff = undefined, actorId = null, embed =
         onConfirm={() => void removeStaffing()}
         onCancel={() => setDelStaff(null)}
       />
+      {copyDialog}
+      <ModalShell open={bulk !== null} label="まとめて完了にする" onClose={closeBulk}>
+        {bulk !== null && bulk.result !== undefined ? (
+          <>
+            <div className="min-h-0 flex-1 space-y-3 overflow-y-auto p-4">
+              <h2 className="text-lg font-bold text-ink">まとめて完了の結果</h2>
+              {msgBox({ tone: bulk.result.ok ? 'info' : 'warn', text: bulk.result.text })}
+              {bulk.result.saved.length > 0 ? (
+                <ul className="divide-y divide-border" aria-label="完了にした方">
+                  {bulk.result.saved.map((row) => {
+                    const gone = bulk.result?.undone.includes(row.id) === true
+                    return (
+                      <li key={row.id} className="flex flex-wrap items-center justify-between gap-gap py-1">
+                        <p className="min-w-0 text-base text-ink">
+                          <span className="font-bold">{nameOf(row.resident_id)}</span>
+                          <span className="ml-2 text-ink2">{gone ? '元に戻しました' : `開始 ${row.started_at.replace(/^0(\d)/, '$1')}・${row.duration_min ?? '—'}分 ${row.program}`}</span>
+                        </p>
+                        <button type="button" disabled={busy || gone} onClick={() => void undoBulkRow(row)} className={btn} aria-label={`${nameOf(row.resident_id)}さんの機能訓練の記録を元に戻す`}>
+                          元に戻す
+                        </button>
+                      </li>
+                    )
+                  })}
+                </ul>
+              ) : null}
+              {rowMsg !== null && rowMsg.day === bulk.day && bulk.result.saved.some((r) => r.resident_id === rowMsg.rid) ? msgBox(rowMsg.msg) : null}
+            </div>
+            <div className="flex justify-end border-t border-border p-4">
+              <button type="button" disabled={busy} onClick={closeBulk} className={btn}>
+                閉じる
+              </button>
+            </div>
+          </>
+        ) : bulk !== null ? (
+          <>
+            <div className="min-h-0 flex-1 space-y-3 overflow-y-auto p-4">
+              <h2 className="text-lg font-bold text-ink">まとめて完了にする（{fmtDayLabel(bulk.day)}）</h2>
+              <p className="text-base font-bold leading-snug text-ink">{MSG_BULK_LEAD}</p>
+              <p className="text-sm leading-snug text-ink2">
+                前回と同じ内容・{TRAINING_DEFAULT_MIN}分・配置の機能訓練指導員で記録します。開始時刻は、押した時刻の{TRAINING_DEFAULT_MIN}分前です。1回に選べるのは{TRAINING_BULK_MAX}名までです。
+              </p>
+              {bulkFirstN > 0 ? (
+                <fieldset disabled={busy} className="min-w-0 space-y-1 rounded border border-border p-2">
+                  <legend className="px-1 text-sm font-bold text-ink">前回の記録が無い方（{bulkFirstN}名）も選ぶ時は、内容を選ぶ</legend>
+                  <div className="flex flex-wrap gap-gap">
+                    {TRAINING_PROGRAM_CHIPS.map((c) => (
+                      <button key={c} type="button" aria-pressed={bulk.program === c} onClick={() => setBulk((cur) => (cur === null ? cur : { ...cur, program: cur.program === c ? null : c }))} className={chipCls(bulk.program === c)}>
+                        {bulk.program === c ? <span aria-hidden="true">✓ </span> : null}
+                        {c}
+                      </button>
+                    ))}
+                  </div>
+                  <p className="text-sm text-ink2">{bulk.program === null ? '選ばなければ、前回の記録がある方だけが下に並びます。' : `前回の記録が無い方は「${bulk.program}」で並びます（前回がある方は前回の内容のまま）。もう一度押すと外れます。`}</p>
+                </fieldset>
+              ) : null}
+              {bulkShown !== null && bulkShown.picks.length > 0 ? (
+                <ul className="space-y-1" aria-label="まとめて完了にする方">
+                  {bulkShown.picks.map((x) => {
+                    const on = bulkOn.some((y) => y.residentId === x.residentId)
+                    // 上限まで選んだ後の残りは、押しても付かない（理由は下の1行）。disabled にはせず、読み上げで分かる形にする
+                    const capped = !on && bulkFull
+                    const ids = bulkOn.map((y) => y.residentId)
+                    return (
+                      <li key={x.residentId}>
+                        <button
+                          type="button"
+                          role="checkbox"
+                          aria-checked={on}
+                          aria-disabled={capped ? true : undefined}
+                          aria-describedby={capped ? 'tr-bulk-max' : undefined}
+                          disabled={busy}
+                          onClick={() => setBulk((cur) => (cur === null ? cur : { ...cur, on: bulkDoneToggle(ids, x.residentId) }))}
+                          className={`flex min-h-tap w-full items-start gap-2 rounded border px-2 py-1 text-left ${on ? 'border-2 border-primary bg-surface' : capped ? 'border-border bg-surface2' : 'border-border-strong bg-surface'}`}
+                        >
+                          <span aria-hidden="true" className={`w-6 shrink-0 text-lg font-bold leading-tight ${on ? 'text-primary' : 'text-ink3'}`}>
+                            {on ? '✔︎' : '□'}
+                          </span>
+                          <span className="min-w-0 flex-1">
+                            <span className={`block text-base font-bold leading-tight ${capped ? 'text-ink2' : 'text-ink'}`}>{nameOf(x.residentId)}</span>
+                            <span className="block text-sm leading-tight text-ink2">
+                              {x.fromPrevious ? '前回と同じ' : '選んだ内容'}: {x.program}／{TRAINING_DEFAULT_MIN}分／指導員 {staffName(x.instructor_id)}
+                            </span>
+                          </span>
+                        </button>
+                      </li>
+                    )
+                  })}
+                </ul>
+              ) : (
+                <p className="text-base text-ink">{bulkFirstN > 0 ? '前回の記録がある方がいません。上で内容を選ぶと、前回の記録が無い方を選べます。' : 'まとめて完了にできる方がいません。'}</p>
+              )}
+            </div>
+            {bulkFull ? (
+              <p id="tr-bulk-max" role="status" className="border-t border-border px-4 pt-2 text-sm text-ink">
+                <span aria-hidden="true">ⓘ </span>
+                {MSG_BULK_MAX}
+              </p>
+            ) : null}
+            <div className={`flex flex-wrap items-center justify-end gap-gap p-4 ${bulkFull ? '' : 'border-t border-border'}`}>
+              <button type="button" disabled={busy} onClick={closeBulk} className={btn}>
+                閉じる
+              </button>
+              <button type="button" disabled={!canWrite || busy || bulkOn.length === 0} onClick={() => void runBulk()} className={primaryBtn}>
+                {busy ? '記録しています…' : `選んだ ${bulkOn.length}名を完了にする`}
+              </button>
+            </div>
+          </>
+        ) : null}
+      </ModalShell>
       {marks.dialogs}
       <DaycareContactSectionDialog
         residentId={contactFor}

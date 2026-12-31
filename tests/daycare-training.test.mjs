@@ -317,8 +317,9 @@ describe('静的検査（段階3a の規律）', () => {
     assert.match(db, /const REALTIME_DAYCARE_TRAINING_TABLES = \['daycare_training_sessions', 'daycare_staffing', 'daycare_home_visits'\] as const/)
     assert.match(db, /sb\.channel\(`cl_dctrn_/)
     const reads = db.slice(db.indexOf('export async function fetchTrainingSessions'), db.indexOf('export type TrainingSessionAdd'))
-    assert.equal((reads.match(/\.is\('deleted_at', null\)/g) ?? []).length, 3)
-    assert.equal((reads.match(/\.limit\(/g) ?? []).length, 3)
+    // 2026-12-31 案A（固定し直し・意図は同じ）: 前回の配置を写す元の読み取り（fetchStaffingBefore）を足したので4つ。どれも削除済みを除き・上限つき
+    assert.equal((reads.match(/\.is\('deleted_at', null\)/g) ?? []).length, 4)
+    assert.equal((reads.match(/\.limit\(/g) ?? []).length, 4)
     // 中止 ↔ 実施を切り替える修正は、時間と理由を一緒に送る（両向きの check に当たらない）
     assert.match(db, /if \('result' in sent\) \{\s*sent\.duration_min = next\.duration_min\s*sent\.cancel_reason = next\.cancel_reason/)
   })

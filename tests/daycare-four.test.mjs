@@ -259,7 +259,8 @@ describe('静的検査: 4項目の欄（DaycareFourColumns.tsx）', () => {
     assert.ok(block.indexOf('quickDone(rid)') < block.indexOf('記録済み'), '押す所が先')
     assert.equal((block.match(/disabled=\{!canWrite \|\| busy \|\| waiting\}/g) ?? []).length, 3)
     // 小窓は画面と同じ中身（editorPane）・書きかけの確かめ（tryClose）を通す・取り消しの確かめの間は窓を重ねない
-    assert.match(block, /<ModalShell open=\{delSession === null\} label=\{`\$\{name\}さんの機能訓練`\} onClose=\{ed !== null \? tryClose : closeEmbed\}>/)
+    // 2026-12-31 案A（固定し直し・意図は同じ）: 前回の配置を写す確かめの窓を出している間も、この窓を畳む（窓を2つ重ねない）
+    assert.match(block, /<ModalShell open=\{delSession === null && copyAsk === null\} label=\{`\$\{name\}さんの機能訓練`\} onClose=\{ed !== null \? tryClose : closeEmbed\}>/)
     assert.match(block, /\{ed !== null \? \(\s*editorPane\s*\) : \(/)
     assert.match(block, /\{delSessionDialog\}/)
     assert.match(block, /<Link to=\{trainingPath\(day, today\)\}[^>]*>\s*機能訓練の画面を開く<span aria-hidden="true"> ›<\/span>/)

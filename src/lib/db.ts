@@ -106,6 +106,7 @@ import { daycareAheadLimit } from './daycarePerson'
 import { activityLabelError, normalizeActivityLabel, participationOf } from './daycareActivity'
 import type { ActivityParticipation, DaycareActivity } from './daycareActivity'
 import {
+  STAFFING_COPY_BACK_DAYS,
   TRAINING_MAX_MIN,
   TRAINING_MIN_MIN,
   TRAINING_PROGRAM_MAX,
@@ -9282,6 +9283,23 @@ export async function fetchStaffing(dayIso: string): Promise<DaycareStaffing[]> 
     .select(DAYCARE_STAFFING_COLS)
     .eq('day', dayIso)
     .is('deleted_at', null)
+    .order('id', { ascending: true })
+    .limit(DAYCARE_TRAINING_ROWS)) as Res<unknown>
+  if (res.error !== null) throw trainingReadError(res)
+  return list(res.data, normalizeStaffing, DAYCARE_TRAINING_ROWS)
+}
+
+/** day より前の日（STAFFING_COPY_BACK_DAYS 日まで）の配置（前回の配置を写す元。読むだけ・選ぶのは daycareTraining.ts の staffingCopySource） */
+export async function fetchStaffingBefore(beforeIso: string): Promise<DaycareStaffing[]> {
+  assertDay(beforeIso)
+  const sb = await getClient()
+  const res = (await sb
+    .from('daycare_staffing')
+    .select(DAYCARE_STAFFING_COLS)
+    .lt('day', beforeIso)
+    .gte('day', addDaysIso(beforeIso, -STAFFING_COPY_BACK_DAYS))
+    .is('deleted_at', null)
+    .order('day', { ascending: false })
     .order('id', { ascending: true })
     .limit(DAYCARE_TRAINING_ROWS)) as Res<unknown>
   if (res.error !== null) throw trainingReadError(res)
