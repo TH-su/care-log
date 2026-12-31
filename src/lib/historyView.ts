@@ -69,6 +69,8 @@ export const HISTORY_TABLE_LABEL: Record<string, string> = {
   daycare_contact_notes: 'デイの連絡帳のひと言',
   // デイの個別記録（2026-12-30・0078）
   daycare_care_records: 'デイの個別記録',
+  // 個別記録に職員が登録した言葉（2026-12-31・0079）
+  daycare_care_phrases: 'デイの個別記録の登録した言葉',
   // デイのバイタルの〔未測定〕の印（2026-11-10・0062。取り消すと変更の記録に残る）
   daycare_vital_unmeasured: 'デイのバイタルの未測定',
 }
@@ -200,6 +202,12 @@ const TABLE_LABEL: Record<string, Record<string, string>> = {
     day: '日付',
     kind: '項目',
     body: '文',
+  },
+  // 個別記録に職員が登録した言葉（2026-12-31・0079）
+  daycare_care_phrases: {
+    kind: '項目',
+    label: 'ボタンの言葉',
+    texts: '出る文',
   },
   // デイのバイタルの〔未測定〕の印（2026-11-10・0062）。seq はデイの測定の回・field は欄（temp など）
   daycare_vital_unmeasured: {
@@ -339,7 +347,8 @@ export function fmtHistoryValue(
   if (table === 'meals' && (column === 'main_amount' || column === 'side_amount' || column === 'status')) {
     return fmtMealValue(column, v)
   }
-  if (table === 'daycare_care_records' && column === 'kind') {
+  if (table === 'daycare_care_phrases' && column === 'texts' && Array.isArray(v)) return v.map(String).join('／')
+  if ((table === 'daycare_care_records' || table === 'daycare_care_phrases') && column === 'kind') {
     const k = careKindOf(v)
     return k === null ? String(v) : CARE_KIND_LABEL[k]
   }

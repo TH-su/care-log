@@ -145,8 +145,9 @@ describe('配線と規律（静的検査）', () => {
     for (const s of [page, code('../src/lib/daycareCareText.ts')]) assert.doesNotMatch(s, /fetch\(|https?:|localStorage|sessionStorage|console\./)
   })
   it('保存は入力解禁・rev 照合つき・物理削除なし。連絡帳の表に触れない', () => {
-    assert.equal((part.match(/await assertKindWritable\('daycare'\)/g) ?? []).length, 2)
-    assert.equal((part.match(/\.eq\('rev', base\.rev\)\.is\('deleted_at', null\)/g) ?? []).length, 2)
+    // 2026-12-31 登録した言葉の保存・外すが加わり、2つずつ増えた（固定し直し・意図は同じ）
+    assert.equal((part.match(/await assertKindWritable\('daycare'\)/g) ?? []).length, 4)
+    assert.equal((part.match(/\.eq\('rev', base\.rev\)\.is\('deleted_at', null\)/g) ?? []).length, 4)
     assert.doesNotMatch(part, /\.delete\(|daycare_contact_notes|daycare_training_sessions/)
   })
   it('前回から入れるのは下書きだけ（保存を呼ばない）・離れる前に確かめる', () => {
@@ -173,5 +174,75 @@ describe('配線と規律（静的検査）', () => {
     assert.match(m, new RegExp(`between 1 and ${C.CARE_BODY_MAX}\\)`))
     assert.doesNotMatch(m.replace(/^--.*$/gm, ''), /do \$\$|drop table/i)
     assert.match(read('../supabase/rollback/0078_back.sql'), /drop table if exists public\.daycare_care_records;/)
+  })
+})
+
+describe('職員が登録した言葉（2026-12-31 本人指示・0079）', () => {
+  const ph = (over = {}) => ({ id: 7, kind: 'bath', label: '入浴剤', texts: ['入浴剤の香りを喜ばれた'], rev: 1, ...over })
+  it('登録した文は、決まった言葉の文の後ろ・手で打った文の前に、そのまま1文で入る', () => {
+    const t = C.composeCareText('bath', ['skin.ok', 'x.7'], 0, '右肘に小さな傷あり', [ph()])
+    assert.ok(t.startsWith(C.composeCareText('bath', ['skin.ok'], 0)))
+    assert.ok(t.endsWith('入浴剤の香りを喜ばれた。右肘に小さな傷あり。'))
+  })
+  it('ほかの項目の登録・外した登録は文に出ない（印は控えに残る）', () => {
+    assert.equal(C.composeCareText('meal', ['x.7'], 0, '', [ph()]), '')
+    assert.equal(C.composeCareText('bath', ['x.7'], 0, '', []), '')
+    assert.deepEqual(C.readCareChoice('bath', { p: ['x.7', 'x.0', 'x.a', 'zz.1'], s: 1 }).p, ['x.7'])
+  })
+  it('言い方が2つ以上あれば番号で変わり、別の言い方を選べる', () => {
+    const l = [ph({ texts: ['一つ目の文', '二つ目の文', '三つ目の文'] })]
+    const seen = new Set(Array.from({ length: 60 }, (_, s) => C.composeCareText('bath', ['x.7'], s, '', l)))
+    assert.deepEqual([...seen].sort(), ['一つ目の文。', '三つ目の文。', '二つ目の文。'])
+    const now = C.composeCareText('bath', ['x.7'], 5, '', l)
+    assert.notEqual(C.composeCareText('bath', ['x.7'], C.pickSeed('bath', ['x.7'], 5, [now], '', l), '', l), now)
+  })
+  it('いくつでも選べ、もう一度押すと外れる', () => {
+    const p = C.toggleCarePick('bath', C.toggleCarePick('bath', ['skin.ok'], 'x.7'), 'x.8')
+    assert.deepEqual(p, ['skin.ok', 'x.7', 'x.8'])
+    assert.deepEqual(C.toggleCarePick('bath', p, 'x.7'), ['skin.ok', 'x.8'])
+  })
+  it('前回からは今ある登録だけを写す', () => {
+    assert.deepEqual(C.carryPicks('bath', ['skin.ok', 'x.7', 'x.8'], [], [ph()]), ['skin.ok', 'x.7'])
+    assert.deepEqual(C.carryPicks('bath', ['skin.ok', 'x.7'], []), ['skin.ok'])
+  })
+  it('登録を直しても・外しても、書き終えた記録の文は変わらない', () => {
+    const body = C.composeCareText('bath', ['x.7'], 3, '', [ph()])
+    const row = { id: 1, resident_id: 1, day: '2026-12-31', kind: 'bath', body, choice: { v: 1, p: ['x.7'], s: 3, f: '', manual: false }, recorded_by: null, rev: 1 }
+    assert.equal(C.draftOfRow(row, [ph()]).text, null)
+    for (const l of [[], [ph({ texts: ['直した文'] })]]) {
+      const d = C.draftOfRow(row, l)
+      assert.equal(C.draftText('bath', d, l), body)
+      assert.equal(C.isDraftDirty('bath', d, l), false)
+    }
+  })
+  it('登録の検査: 空・長すぎ・同じ項目の同じ言葉は断る', () => {
+    const e = (label, texts, list = [], self = null) => C.carePhraseError({ label, texts }, 'bath', list, self)
+    assert.equal(e('入浴剤', ['文']), null)
+    assert.ok(e(' ', ['文']))
+    assert.ok(e('入浴剤', [' ']))
+    assert.ok(e('あ'.repeat(21), ['文']))
+    assert.ok(e('入浴剤', ['あ'.repeat(101)]))
+    assert.ok(e(' 入浴剤 ', ['文'], [ph()]))
+    assert.equal(e('入浴剤', ['文'], [ph()], 7), null)
+    assert.equal(e('入浴剤', ['文'], [ph({ kind: 'meal' })]), null)
+    assert.deepEqual(C.cleanPhrase(' 入浴剤 ', ['a ', '', 'a', 'b']), { label: '入浴剤', texts: ['a', 'b'] })
+  })
+  it('0079: 上限が画面と同じ・do $$ と消す処理が無い・戻しがある。変更の記録に読める名前で出る', () => {
+    const m = read('../supabase/migrations/0079_daycare_care_phrases.sql')
+    assert.ok(m.includes(`check (kind in (${C.CARE_KINDS.map((k) => `'${k}'`).join(', ')}))`))
+    assert.match(m, new RegExp(`char_length\\(label\\) between 1 and ${C.CARE_LABEL_MAX}\\)`))
+    assert.equal((m.match(new RegExp(`between 1 and ${C.CARE_PHRASE_MAX}\\b`, 'g')) ?? []).length, 3)
+    assert.match(m, new RegExp(`cardinality\\(texts\\) between 1 and ${C.CARE_PHRASE_WAYS}\\b`))
+    assert.doesNotMatch(m.replace(/^--.*$/gm, ''), /do \$\$|drop table/i)
+    assert.match(read('../supabase/rollback/0079_back.sql'), /drop table if exists public\.daycare_care_phrases;/)
+    assert.equal(HV.historyColumnLabel('daycare_care_phrases', 'label'), 'ボタンの言葉')
+    assert.equal(HV.fmtHistoryValue('daycare_care_phrases', 'texts', ['a', 'b'], () => null), 'a／b')
+  })
+  it('登録の書きかけは端末に残さず、離れる前に確かめる。外す前に確かめる', () => {
+    const page = code('../src/pages/DaycareCarePage.tsx')
+    const comp = code('../src/components/DaycareCarePhrases.tsx')
+    assert.doesNotMatch(comp, /localStorage|sessionStorage|console\.|fetch\(/)
+    assert.match(page, /anyDirtyRef\.current = anyDirty \|\| Object\.values\(forms\)/)
+    assert.match(page, /onRemove=\{\(x\) => setAsk\(\{ kind: 'phrase', row: x \}\)\}/)
   })
 })

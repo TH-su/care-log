@@ -7,6 +7,7 @@
 // ・同じ言葉でも番号（seed）で言い回しが変わる。前回と同じ文にならない番号を選ぶ（pickSeed）
 // ・いつもと違う事（発熱・ゴロ音など）は手で打つ（free）。文の最後にそのまま付ける
 // ・昼食の量は食事の記録から（amt.m10s8 の形）。参加した活動は活動の記録から入れる
+// ・職員が後から登録した言葉（daycare_care_phrases・0079・2026-12-31 本人指示）は 'x.番号'。登録した文をそのまま1文として、決まった言葉の文の後ろに足す
 // 個人情報は扱わない（氏名を文に入れない）。
 
 export type CareKind = 'bath' | 'exercise' | 'stand' | 'behavior' | 'meal'
@@ -136,8 +137,43 @@ export function exercisePicks(list: readonly { label: string; participation: str
   return list.some((a) => a.label === '体操' && (a.participation === 'full' || a.participation === 'partial')) ? ['what.group'] : []
 }
 
-/** 知っている言葉か（保存した値・前回の値の検査。知らない言葉は捨てる） */
+// ── 職員が登録した言葉（0079） ──
+
+/** 登録した言葉の1つ。label＝ボタンの言葉・texts＝押した時に出る文（1〜3通り） */
+export interface CarePhrase {
+  id: number
+  kind: CareKind
+  label: string
+  texts: string[]
+  rev: number
+}
+/** ボタンの言葉・出る文1つの長さと、文の通りの数の上限（DB の check と同じ） */
+export const CARE_LABEL_MAX = 20
+export const CARE_PHRASE_MAX = 100
+export const CARE_PHRASE_WAYS = 3
+
+export const phrasePick = (id: number): string => `x.${id}`
+const isPhrasePick = (pick: string): boolean => /^x\.[1-9]\d{0,15}$/.test(pick)
+
+/** 登録の前にそろえる（前後の空白を外す・空の言い方と同じ言い方は落とす） */
+export function cleanPhrase(label: string, texts: readonly string[]): { label: string; texts: string[] } {
+  const t = texts.map((x) => x.replace(/\s+/g, ' ').trim()).filter((x) => x !== '')
+  return { label: label.replace(/\s+/g, ' ').trim(), texts: [...new Set(t)] }
+}
+/** 登録の検査。だめな時は理由の文（list＝今ある登録・selfId＝直している行） */
+export function carePhraseError(p: { label: string; texts: readonly string[] }, kind: CareKind, list: readonly CarePhrase[], selfId: number | null): string | null {
+  const { label, texts } = cleanPhrase(p.label, p.texts)
+  if (label === '') return 'ボタンの言葉を入れてください。'
+  if ([...label].length > CARE_LABEL_MAX) return `ボタンの言葉は ${CARE_LABEL_MAX} 字までです。`
+  if (texts.length === 0) return '押した時に出る文を入れてください。'
+  if (texts.length > CARE_PHRASE_WAYS || texts.some((t) => [...t].length > CARE_PHRASE_MAX)) return `出る文は1つ ${CARE_PHRASE_MAX} 字まで、${CARE_PHRASE_WAYS} 通りまでです。`
+  if (list.some((x) => x.kind === kind && x.id !== selfId && x.label === label)) return `「${label}」はもう登録してあります。`
+  return null
+}
+
+/** 知っている言葉か（保存した値・前回の値の検査。知らない言葉は捨てる）。登録した言葉は番号の形だけを見る（外した登録は文に出ない） */
 export function isCarePick(kind: CareKind, pick: string): boolean {
+  if (isPhrasePick(pick)) return true
   if (kind === 'meal' && mealAmounts(pick) !== null) return true
   const i = pick.indexOf('.')
   const g = CARE_GROUPS[kind].find((x) => x.id === pick.slice(0, i))
@@ -147,6 +183,7 @@ export function isCarePick(kind: CareKind, pick: string): boolean {
 /** 言葉を押した: もう選んであれば外す。1つだけの組は入れ替え、両立しない組は外す */
 export function toggleCarePick(kind: CareKind, picks: readonly string[], pick: string): string[] {
   if (picks.includes(pick)) return picks.filter((p) => p !== pick)
+  if (isPhrasePick(pick)) return [...picks, pick]
   const gid = pick.slice(0, pick.indexOf('.'))
   const g = CARE_GROUPS[kind].find((x) => x.id === gid)
   if (g === undefined) return [...picks]
@@ -409,8 +446,8 @@ function closeText(t: string): string {
   return s === '' ? '' : /[。！？!?）」]$/.test(s) ? s : `${s}。`
 }
 
-/** 言葉から文を作る。言葉も手で打つ文も無ければ '' */
-export function composeCareText(kind: CareKind, picks: readonly string[], seed: number, free = ''): string {
+/** 言葉から文を作る。言葉も手で打つ文も無ければ ''。phrases＝登録した言葉（決まった言葉の文の後ろ・手で打った文の前に置く） */
+export function composeCareText(kind: CareKind, picks: readonly string[], seed: number, free = '', phrases: readonly CarePhrase[] = []): string {
   const set = new Set(picks.filter((p) => isCarePick(kind, p)))
   const has: Has = (p) => set.has(p)
   const one: One = (g) => {
@@ -442,6 +479,9 @@ export function composeCareText(kind: CareKind, picks: readonly string[], seed: 
       out += `${x.tone * y.tone < 0 ? fx[1] : fx[0]}、${fy[2]}。`
     }
   }
+  for (const x of phrases) {
+    if (x.kind === kind && x.texts.length > 0 && set.has(phrasePick(x.id))) out += closeText(pick(x.texts, seed, phrasePick(x.id)))
+  }
   return out + closeText(free)
 }
 
@@ -451,9 +491,9 @@ export function baseSeed(residentId: number, day: string): number {
 }
 
 /** 前回・今の文と違う言い回しになる番号を選ぶ（言い回しが1つしか無い時は from のまま） */
-export function pickSeed(kind: CareKind, picks: readonly string[], from: number, avoid: readonly (string | null | undefined)[], free = ''): number {
+export function pickSeed(kind: CareKind, picks: readonly string[], from: number, avoid: readonly (string | null | undefined)[], free = '', phrases: readonly CarePhrase[] = []): number {
   for (let k = 0; k < 24; k++) {
-    const t = composeCareText(kind, picks, from + k, free)
+    const t = composeCareText(kind, picks, from + k, free, phrases)
     if (!avoid.includes(t)) return from + k
   }
   return from
@@ -507,11 +547,12 @@ export function previousCare(list: readonly DaycareCareRecord[], residentId: num
 
 /**
  * 前回の選択を今日の下書きに移す時の言葉。日ごとに変わる事実（昼食の量・参加した活動）は前回から写さず、今日の記録（today）を使う。
- * 手で打った文（いつもと違う事）は写さない（呼ぶ側も free を空にする）
+ * 手で打った文（いつもと違う事）は写さない（呼ぶ側も free を空にする）。登録から外した言葉も写さない
  */
-export function carryPicks(kind: CareKind, prev: readonly string[], today: readonly string[]): string[] {
+export function carryPicks(kind: CareKind, prev: readonly string[], today: readonly string[], phrases: readonly CarePhrase[] = []): string[] {
   const daily = kind === 'meal' ? 'amt.' : kind === 'behavior' ? 'act.' : null
-  const kept = prev.filter((p) => isCarePick(kind, p) && (daily === null || !p.startsWith(daily)))
+  const live = (p: string) => !isPhrasePick(p) || phrases.some((x) => x.kind === kind && phrasePick(x.id) === p)
+  const kept = prev.filter((p) => isCarePick(kind, p) && live(p) && (daily === null || !p.startsWith(daily)))
   return [...new Set([...today, ...kept])]
 }
 
@@ -534,17 +575,17 @@ export interface CareDraft {
   /** 書き始めた時に画面が読んでいた行（保存の時の照合の基準） */
   base: DaycareCareRecord | null
 }
-export function draftText(kind: CareKind, d: Pick<CareDraft, 'p' | 's' | 'f' | 'text'>): string {
-  return d.text ?? composeCareText(kind, d.p, d.s, d.f)
+export function draftText(kind: CareKind, d: Pick<CareDraft, 'p' | 's' | 'f' | 'text'>, phrases: readonly CarePhrase[] = []): string {
+  return d.text ?? composeCareText(kind, d.p, d.s, d.f, phrases)
 }
-/** 保存してある行から下書きを始める（手で直した文・今の言い回しと違う文は、文のまま持つ＝開いただけで文を変えない） */
-export function draftOfRow(row: DaycareCareRecord): CareDraft {
+/** 保存してある行から下書きを始める（手で直した文・今の言い回しや今の登録と違う文は、文のまま持つ＝開いただけで文を変えない） */
+export function draftOfRow(row: DaycareCareRecord, phrases: readonly CarePhrase[] = []): CareDraft {
   const { p, s, f, manual } = row.choice
-  return { p: [...p], s, f, text: manual || composeCareText(row.kind, p, s, f) !== row.body ? row.body : null, base: row }
+  return { p: [...p], s, f, text: manual || composeCareText(row.kind, p, s, f, phrases) !== row.body ? row.body : null, base: row }
 }
 /** 保存していない文があるか（空・保存した文と同じなら無い） */
-export function isDraftDirty(kind: CareKind, d: CareDraft): boolean {
-  const t = draftText(kind, d).trim()
+export function isDraftDirty(kind: CareKind, d: CareDraft, phrases: readonly CarePhrase[] = []): boolean {
+  const t = draftText(kind, d, phrases).trim()
   return t !== '' && t !== (d.base?.body ?? '')
 }
 export function choiceOfDraft(d: CareDraft): CareChoice {

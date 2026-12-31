@@ -1,4 +1,4 @@
-// 0078（デイの個別記録の表・2026-12-30）を、素の Postgres（0001〜最新を適用済み）で確かめる実行器。
+// 0078（デイの個別記録の表・2026-12-30）と 0079（登録した言葉・2026-12-31）を、素の Postgres（0001〜最新を適用済み）で確かめる実行器。
 // npm test には含めない（DB が要る）。使い捨てのクラスタでだけ動かす（本番に向けない）。
 //   CARELOG_PG_URL=postgres://postgres@127.0.0.1:<port>/<db> node tests/daycare-care-records-pg.mjs
 // 1件ずつトランザクションを張り、最後に必ず rollback する。個人情報は置かない（利用者01・職員01 と数値IDだけ）。
@@ -150,6 +150,49 @@ await inTx('過去の日の守り', async () => {
   ok('事務所は過去の日も書ける', !(await asUser(A, () => ins({ day: dm }))).error)
   ok('未来の日は誰も書けない（22023）', (await asUser(A, () => ins({ day: dp }))).error === '22023')
   ok('トリガ関数は誰も実行できない', !(await q(`select has_function_privilege('authenticated', 'public.daycare_care_day_guard()', 'execute') x`))[0].x)
+})
+
+const P = 'daycare_care_phrases'
+const MIG79 = readFileSync(path.join(ROOT, 'supabase', 'migrations', `0079_${P}.sql`), 'utf8').replace(/^begin;$/m, '-- begin').replace(/^commit;$/m, '-- commit')
+const insP = (over = {}) => {
+  const v = { kind: 'bath', label: '見本の言葉', texts: ['見本の文'], by: 1201, ...over }
+  return q(`insert into public.${P} (kind, label, texts, recorded_by) values ($1, $2, $3::text[], $4) returning *`, [v.kind, v.label, v.texts, v.by])
+}
+await inTx('登録した言葉（0079）', async () => {
+  await seedTwo()
+  const trg = (await q(`select tgname from pg_trigger where not tgisinternal and tgrelid = $1::regclass order by 1`, [`public.${P}`])).map((x) => x.tgname)
+  ok('印・版・変更の記録のトリガ', trg.join(',') === `carelog_fill_tenant,trg_history_${P},trg_updated_${P}`, trg)
+  const to = (await q(`select permissive, cmd, qual, with_check from pg_policies where schemaname = 'public' and tablename = $1 and policyname = 'tenant_only'`, [P]))[0]
+  ok('tenant_only は 0054 と同じ形', to?.permissive === 'RESTRICTIVE' && to.cmd === 'ALL' && to.qual === QUAL && to.with_check === QUAL, to)
+  await client.query(`select set_config('test.role', 'field', true)`)
+  const r = await asUser(A, () => insP({ texts: ['一つ目', '二つ目', '三つ目'] }))
+  ok('現場のログインでも登録できる・施設の印が入る', !r.error && r[0].tenant_id === A && r[0].rev === 1 && r[0].texts.length === 3, r)
+  const dup = await asUser(A, () => insP())
+  ok('同じ項目の同じ言葉は 23505', dup.error === '23505' && dup.constraint === `uq_${P}`, dup)
+  ok('項目が違えば登録できる', !(await asUser(A, () => insP({ kind: 'meal' }))).error)
+  ok('よその施設では同じ言葉を登録できる', !(await asUser(B, () => insP({ by: 2201 }))).error)
+  ok('よその施設の職員を指す行は 23503', (await asUser(A, () => insP({ label: '別', by: 2201 }))).error === '23503')
+  const u = await asUser(A, () => q(`update public.${P} set texts = array['直した文'], edited_by = 1201 where id = $1 and rev = 1 returning rev`, [r[0].id]))
+  ok('直すと rev が進む', u[0]?.rev === 2, u)
+  ok('古い rev では書き換わらない', (await asUser(A, () => q(`update public.${P} set label = '遅れ' where id = $1 and rev = 1 returning id`, [r[0].id]))).length === 0)
+  const h = await q(`select tenant_id from public.record_history where table_name = $1 and row_id = $2`, [P, r[0].id])
+  ok('変更の記録に施設の印つきで残る', h.length === 1 && h[0].tenant_id === A, h)
+  await asUser(A, () => q(`update public.${P} set deleted_at = now(), deleted_by = 1201 where id = $1`, [r[0].id]))
+  ok('外した後は同じ言葉を登録できる', !(await asUser(A, () => insP())).error)
+  for (const [w, o] of [['知らない項目', { kind: 'x' }], ['空の言葉', { label: '' }], ['前後に空白のある言葉', { label: ' あ' }], ['21字の言葉', { label: 'あ'.repeat(21) }], ['文が無い', { texts: [] }], ['文が4つ', { texts: ['1', '2', '3', '4'] }], ['空の文', { texts: ['1', ' '] }], ['null の文', { texts: ['1', null] }], ['101字の文', { texts: ['あ'.repeat(101)] }]]) {
+    const e = await asUser(A, () => insP({ label: '検査', ...o }))
+    ok(`${w}は 23514`, e.error === '23514', e)
+  }
+  ok('20字の言葉・100字の文は入る', !(await asUser(A, () => insP({ label: 'あ'.repeat(20), texts: ['あ'.repeat(100)] }))).error)
+  ok('よその施設の言葉は見えない', (await asUser(B, () => q(`select tenant_id from public.${P}`))).every((x) => x.tenant_id === B))
+  ok('よその施設からは直せない', (await asUser(B, () => q(`update public.${P} set label = 'x' where tenant_id = '${A}' returning id`))).length === 0)
+  ok('許可リストに無い人は見えない', (await asUser(A, () => q(`select id from public.${P}`), { member: false })).length === 0)
+  ok('anon は読めない', (await asUser(A, () => q(`select id from public.${P}`), { role: 'anon' })).error === '42501')
+  ok('物理削除はできない', (await asUser(A, () => q(`delete from public.${P}`))).error === '42501')
+  const again = await tryq(MIG79)
+  ok('もう一度流しても最後の確かめが ok', again.code === null && again.rows?.[0]?.result === 'ok', again)
+  const back = await tryq(readFileSync(path.join(ROOT, 'supabase', 'rollback', '0079_back.sql'), 'utf8').replace(/^begin;$/m, '').replace(/^commit;$/m, ''))
+  ok('戻しも最後の確かめが ok', back.code === null && back.rows?.[0]?.result === 'ok', back)
 })
 
 await inTx('冪等と戻し', async () => {

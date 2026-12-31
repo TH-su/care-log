@@ -59,7 +59,7 @@ export const FINAL_RERUN_SKIP_RE = /on\s+conflict\s*\(\s*(key|day|id|source\s*,\
  *   足していることを下で確かめる（理由の無い除外を置かない）
  */
 export const FINAL_RERUN_SKIP_FK = new Map([
-  ['0053_tenant_stage3.sql', '利用者・職員・申し送りを指す外部キーが決まった76本かの確かめ（0061・0062・0078 が組の外部キーを足した）'],
+  ['0053_tenant_stage3.sql', '利用者・職員・申し送りを指す外部キーが決まった76本かの確かめ（0061・0062・0078・0079 が組の外部キーを足した）'],
 ])
 /** 利用者・職員・申し送りを指す外部キーを全部の表で数える確かめ */
 export const FINAL_RERUN_SKIP_FK_RE = /k\.confrelid\s+in\s+\('public\.residents'::regclass,\s*'public\.staff'::regclass,\s*'public\.notes'::regclass\)/

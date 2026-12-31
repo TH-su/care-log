@@ -134,8 +134,8 @@ import {
 } from './daycareContact'
 import type { ArrivalLike, ContactNoteField, NoteDayLike, DaycareContactNote, DaycareDayNote } from './daycareContact'
 // デイの個別記録（2026-12-30・0078）
-import { careBodyError, careKindOf, readCareChoice } from './daycareCareText'
-import type { CareChoice, CareKind, DaycareCareRecord } from './daycareCareText'
+import { careBodyError, careKindOf, carePhraseError, cleanPhrase, readCareChoice } from './daycareCareText'
+import type { CareChoice, CareKind, CarePhrase, DaycareCareRecord } from './daycareCareText'
 import type { DueCopyRow, DueCopySettings } from './trainingDue'
 import type { TrainingDueCopyInput, TrainingDueSettingsInput, TrainingDueSyncResult } from './trainingPlanClient'
 import { clearWeightCache, setWeightDbReader } from './weightClient'
@@ -14688,4 +14688,108 @@ export async function removeDaycareCareRecord(base: DaycareCareRecord, by: numbe
   if (await sessionMissing(sb)) throw new DbError('network', CARE_MSG.offline)
   const live = await readCareLive(sb, base.resident_id, base.day, base.kind)
   return live === null ? 'removed' : { kind: 'conflict', row: live }
+}
+
+// ── 個別記録に職員が登録した言葉（2026-12-31 本人指示・0079_daycare_care_phrases.sql） ─────────────
+// ボタンの言葉と、押した時に出る文（daycare_care_phrases）を読む・足す・直す・外す。書き終えた個別記録（body）には触れない。
+// 作法は上の個別記録と同じ（入力解禁・rev 照合・上書きしない・行は消さず deleted_at・送信待ちは作らない）
+
+const PHRASE_MSG = {
+  missing: '言葉の登録はまだ使えません（サーバー側の設定待ち）。管理者に連絡してください。',
+  offline: '登録できませんでした。通信状態を確認して、もう一度押してください（入れた言葉は残しています）。',
+  dup: '同じ言葉がもう登録されています。〔最新に更新〕を押して確かめてください。',
+} as const
+const PHRASE_COLS = 'id,kind,label,texts,rev'
+
+function normalizeCarePhrase(row: unknown): CarePhrase | null {
+  const r = asRecord(row)
+  if (!r) return null
+  const id = idNum(r.id)
+  const kind = careKindOf(r.kind)
+  const label = str(r.label)
+  const rev = num(r.rev)
+  const texts = Array.isArray(r.texts) ? r.texts.filter((x): x is string => typeof x === 'string' && x.trim() !== '') : []
+  if (id === null || kind === null || label === null || rev === null || texts.length === 0) return null
+  return { id, kind, label, texts, rev }
+}
+
+function phraseWriteError(res: Res<unknown>): DbError {
+  if (isMissingTable(res)) return new DbError('server', PHRASE_MSG.missing)
+  if (isUniqueViolation(res)) return new DbError('server', PHRASE_MSG.dup)
+  if (isAuthFail(res)) {
+    fireAuthExpired()
+    return new DbError('auth', MSG.authWrite)
+  }
+  if (isTransient(res)) return new DbError('network', PHRASE_MSG.offline)
+  return rejectError('保存でき', errCode(res), res.status)
+}
+
+/** 登録した言葉（全項目・登録した順・外した分を除く） */
+export async function fetchDaycareCarePhrases(): Promise<CarePhrase[]> {
+  const sb = await getClient()
+  const res = (await sb.from('daycare_care_phrases').select(PHRASE_COLS).is('deleted_at', null).order('id', { ascending: true }).limit(MAX_ROWS)) as Res<unknown>
+  if (res.error !== null) throw isMissingTable(res) ? new DbError('server', PHRASE_MSG.missing) : readError(res)
+  return list(res.data, normalizeCarePhrase, MAX_ROWS)
+}
+
+/** 'conflict' の row は今の行（null＝他の端末が外していた） */
+export type CarePhraseSave = { kind: 'saved'; row: CarePhrase } | { kind: 'conflict'; row: CarePhrase | null }
+
+async function readPhraseLive(sb: SupabaseClient, by: { id: number } | { kind: CareKind; label: string }): Promise<CarePhrase | null> {
+  const base = sb.from('daycare_care_phrases').select(PHRASE_COLS).is('deleted_at', null)
+  const res = await bounded(('id' in by ? base.eq('id', by.id) : base.eq('kind', by.kind).eq('label', by.label)).limit(1).maybeSingle())
+  if (res.error !== null) throw phraseWriteError(res)
+  return res.data === null ? null : normalizeCarePhrase(res.data)
+}
+
+/** 言葉を登録する・直す（base＝画面が読んだ行。無ければ足す） */
+export async function saveDaycareCarePhrase(p: { kind: CareKind; label: string; texts: readonly string[]; base: CarePhrase | null; by: number | null }): Promise<CarePhraseSave> {
+  const clean = cleanPhrase(p.label, p.texts)
+  const why = carePhraseError(clean, p.kind, [], null)
+  if (why !== null) throw new DbError('server', why)
+  await assertKindWritable('daycare')
+  const sb = await getClient()
+  const { base } = p
+  const same = (x: CarePhrase | null): x is CarePhrase => x !== null && x.label === clean.label && JSON.stringify(x.texts) === JSON.stringify(clean.texts)
+  if (base === null) {
+    const res = await bounded(sb.from('daycare_care_phrases').insert({ kind: p.kind, ...clean, recorded_by: idNum(p.by) }).select(PHRASE_COLS).maybeSingle())
+    if (res.error !== null) {
+      // 応答を失った押し直し: 同じ言葉と文が既に載っていれば成功
+      const live = isUniqueViolation(res) ? await readPhraseLive(sb, { kind: p.kind, label: clean.label }) : null
+      if (same(live)) return { kind: 'saved', row: live }
+      throw phraseWriteError(res)
+    }
+    const row = normalizeCarePhrase(res.data)
+    if (row === null) throw new DbError('server', MSG.broken)
+    kickAfterDelivered()
+    return { kind: 'saved', row }
+  }
+  const res = await sendWithEditor(withEditor({ ...clean }, p.by), (x) =>
+    bounded(sb.from('daycare_care_phrases').update(x).eq('id', base.id).eq('rev', base.rev).is('deleted_at', null).select(PHRASE_COLS).maybeSingle()),
+  )
+  if (res.error !== null) throw phraseWriteError(res)
+  const row = res.data === null ? null : normalizeCarePhrase(res.data)
+  if (row !== null) {
+    kickAfterDelivered()
+    return { kind: 'saved', row }
+  }
+  if (await sessionMissing(sb)) throw new DbError('network', PHRASE_MSG.offline)
+  const live = await readPhraseLive(sb, { id: base.id })
+  return same(live) ? { kind: 'saved', row: live } : { kind: 'conflict', row: live }
+}
+
+/** 登録から外す（行は残す＝deleted_at）。他の端末が先に直していた時は外さずに今の行を返す */
+export async function removeDaycareCarePhrase(base: CarePhrase, by: number | null): Promise<'removed' | CarePhrase> {
+  await assertKindWritable('daycare')
+  const sb = await getClient()
+  const res = await sendWithEditor(withEditor({ deleted_at: new Date().toISOString(), deleted_by: idNum(by) }, by), (x) =>
+    bounded(sb.from('daycare_care_phrases').update(x).eq('id', base.id).eq('rev', base.rev).is('deleted_at', null).select(PHRASE_COLS).maybeSingle()),
+  )
+  if (res.error !== null) throw phraseWriteError(res)
+  if (res.data !== null) {
+    kickAfterDelivered()
+    return 'removed'
+  }
+  if (await sessionMissing(sb)) throw new DbError('network', PHRASE_MSG.offline)
+  return (await readPhraseLive(sb, { id: base.id })) ?? 'removed'
 }

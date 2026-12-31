@@ -44,9 +44,10 @@ const TABLES = ['residents', 'staff', 'vitals', 'meals', 'fluid_intake', 'notes'
  * （2026-11-10 未測定（固定し直し・意図は同じ）: 0062 の〔未測定〕の印の表。組の外部キーは 0061 の7本＋0062 の4本＝11本）
  * （2026-11-19 確認欄（固定し直し・意図は同じ）: 0065 の日報の確認欄の表。職員を指す組の外部キー4本を足して15本）
  * （2026-12-30 個別記録（固定し直し・意図は同じ）: 0078 の個別記録の表。利用者・職員を指す組の外部キー4本を足して19本）
+ * （2026-12-31 登録した言葉（固定し直し・意図は同じ）: 0079 の言葉の表。職員を指す組の外部キー3本を足して22本）
  */
-const LATER_TABLES = ['daycare_day_notes', 'daycare_contact_notes', 'daycare_vital_unmeasured', 'daily_read_checks', 'daycare_care_records']
-const LATER_FKS = 19
+const LATER_TABLES = ['daycare_day_notes', 'daycare_contact_notes', 'daycare_vital_unmeasured', 'daily_read_checks', 'daycare_care_records', 'daycare_care_phrases']
+const LATER_FKS = 22
 
 const client = new pg.Client({ connectionString: url })
 await client.connect()

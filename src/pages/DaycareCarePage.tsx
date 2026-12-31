@@ -8,6 +8,8 @@
 // ・保存は変えた項目だけ・rev 照合。他の端末が先に書いていた時は上書きせず、その文を見せて下書きを残す（saveDaycareCareRecord）
 // ・書きかけは人ごとに画面のメモリだけに持つ（ほかの方を開いても消えない）。端末に残さない。離れる前に確かめる（registerUnsaved）
 // ・書ける条件は連絡帳と同じ: 入力解禁 input_enabled_daycare／記録者がいる／未来の日は書けない／過去の日は事務所のログインだけ
+// ・登録した言葉（2026-12-31・0079）: 各項目の終わりで、ボタンの言葉と出る文を職員が足す・直す・外す（DaycareCarePhrases.tsx）。
+//   いつもと違う事の欄に打った文を、そのまま言葉として登録することもできる
 // ・内部の記録。ご家族へ渡す連絡帳には載せない。氏名・記録を console に出さない
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { Link, useNavigate, useSearchParams } from 'react-router-dom'
@@ -20,6 +22,7 @@ import {
   fetchBathDay,
   fetchDaycareActivities,
   fetchDaycareAttendance,
+  fetchDaycareCarePhrases,
   fetchDaycareCarePrev,
   fetchDaycareCareRecords,
   fetchDaycareDay,
@@ -30,11 +33,15 @@ import {
   getKindInputGate,
   isCareMissingError,
   kindBlockedMessage,
+  removeDaycareCarePhrase,
   removeDaycareCareRecord,
+  saveDaycareCarePhrase,
   saveDaycareCareRecord,
   subscribeMyRole,
 } from '../lib/db'
 import type { MyRole } from '../lib/db'
+import { DaycareCarePhrases, emptyPhraseForm, isPhraseFormDirty } from '../components/DaycareCarePhrases'
+import type { PhraseForm } from '../components/DaycareCarePhrases'
 import { DaycareChangesUnreadNote } from '../components/DaycareTodoPanel'
 import { RecorderBar } from '../components/RecorderBar'
 import { VOICE_LIVE_MSG, voiceActiveNow } from '../components/VoiceInputButton'
@@ -50,9 +57,11 @@ import {
   CARE_GROUPS,
   CARE_KINDS,
   CARE_KIND_LABEL,
+  CARE_PHRASE_MAX,
   activityPicks,
   baseSeed,
   careBodyError,
+  carePhraseError,
   careRecordOf,
   carryPicks,
   choiceOfDraft,
@@ -62,11 +71,12 @@ import {
   isDraftDirty,
   mealPick,
   mealPickLabel,
+  phrasePick,
   pickSeed,
   previousCare,
   toggleCarePick,
 } from '../lib/daycareCareText'
-import type { CareDraft, CareKind, DaycareCareRecord } from '../lib/daycareCareText'
+import type { CareDraft, CareKind, CarePhrase, DaycareCareRecord } from '../lib/daycareCareText'
 import { loadDaycareDayParts } from '../lib/daycareDayLoad'
 import type { DaycareDayParts, DaycareDayReaders } from '../lib/daycareDayLoad'
 import { writeDaycareHandoffFor } from '../lib/daycareHandoff'
@@ -112,10 +122,11 @@ interface PageData {
   careMissing: boolean
 }
 type Note = { tone: 'ok' | 'warn' | 'danger'; text: string }
-type Ask = { kind: 'remake'; item: CareKind; pick: string } | { kind: 'remove'; item: CareKind } | { kind: 'day'; to: string }
+type Ask = { kind: 'remake'; item: CareKind; pick: string } | { kind: 'remove'; item: CareKind } | { kind: 'phrase'; row: CarePhrase } | { kind: 'day'; to: string }
 
 /** 個別記録の文はそのままの字（申し送りの太字・斜体の印は使わない） */
 const careTextOf = (r: DaycareCareRecord): string => r.body
+const NO_PHRASES: readonly CarePhrase[] = []
 const keyOf = (rid: number, kind: CareKind) => `${rid}:${kind}`
 
 export interface DaycareCarePageProps {
@@ -146,6 +157,13 @@ export function DaycareCarePage({ staff = undefined, actorId = null }: DaycareCa
   const [ask, setAsk] = useState<Ask | null>(null)
   /** 保存の帯に出す知らせ（トーストは文と保存のボタンに重なるので使わない） */
   const [said, setSaid] = useState('')
+  /** 登録した言葉（全項目。null＝読めない） */
+  const [phrases, setPhrases] = useState<CarePhrase[] | null>(null)
+  const dict = phrases ?? NO_PHRASES
+  /** 書きかけの登録と、その知らせ（項目ごと） */
+  const [forms, setForms] = useState<Partial<Record<CareKind, PhraseForm>>>({})
+  const [formErr, setFormErr] = useState<Partial<Record<CareKind, string>>>({})
+  const [registering, setRegistering] = useState(false)
   const editorRef = useRef<HTMLElement>(null)
   const genRef = useRef(0)
   const dayRef = useRef(day)
@@ -191,9 +209,12 @@ export function DaycareCarePage({ staff = undefined, actorId = null }: DaycareCa
         careMissing = isCareMissingError(e)
         return null
       }),
+      fetchDaycareCarePhrases().catch(() => null),
     ])
-      .then(([parts, records]) => {
-        if (gen === genRef.current) setData({ day, parts, records, careMissing })
+      .then(([parts, records, words]) => {
+        if (gen !== genRef.current) return
+        setData({ day, parts, records, careMissing })
+        setPhrases((old) => words ?? old)
       })
       .catch(() => {
         if (gen === genRef.current) setError(ERR_LOAD)
@@ -281,16 +302,16 @@ export function DaycareCarePage({ staff = undefined, actorId = null }: DaycareCa
     const d = drafts.get(keyOf(r, kind))
     if (d !== undefined) return d
     const saved = recordOf(r, kind)
-    if (saved !== null) return draftOfRow(saved)
+    if (saved !== null) return draftOfRow(saved, dict)
     return { p: r === rid ? facts[kind] : [], s: baseSeed(r, day), f: '', text: null, base: null }
   }
   const dirtyKinds = (r: number): CareKind[] => CARE_KINDS.filter((k) => {
     const d = drafts.get(keyOf(r, k))
-    return d !== undefined && isDraftDirty(k, d)
+    return d !== undefined && isDraftDirty(k, d, dict)
   })
-  const anyDirty = [...drafts].some(([k, d]) => isDraftDirty(k.slice(k.indexOf(':') + 1) as CareKind, d))
+  const anyDirty = [...drafts].some(([k, d]) => isDraftDirty(k.slice(k.indexOf(':') + 1) as CareKind, d, dict))
   const anyDirtyRef = useRef(false)
-  anyDirtyRef.current = anyDirty
+  anyDirtyRef.current = anyDirty || Object.values(forms).some((f) => f !== undefined && isPhraseFormDirty(f))
   useEffect(() => registerUnsaved(() => anyDirtyRef.current), [])
 
   const setDraft = (kind: CareKind, d: CareDraft) => {
@@ -321,17 +342,17 @@ export function DaycareCarePage({ staff = undefined, actorId = null }: DaycareCa
   const reword = (kind: CareKind) => {
     if (rid === null) return
     const d = draftOf(rid, kind)
-    setDraft(kind, { ...d, text: null, s: pickSeed(kind, d.p, d.s + 1, [draftText(kind, { ...d, text: null }), prev[kind]?.body], d.f) })
+    setDraft(kind, { ...d, text: null, s: pickSeed(kind, d.p, d.s + 1, [draftText(kind, { ...d, text: null }, dict), prev[kind]?.body], d.f, dict) })
   }
 
   /** 書いていない項目に、前回の言葉と今日の記録を下書きとして入れる（保存はしない） */
   const fillable = (kind: CareKind): string[] => {
     if (rid === null || recordOf(rid, kind) !== null) return []
     const d = drafts.get(keyOf(rid, kind))
-    if (d !== undefined && draftText(kind, d) !== '') return []
+    if (d !== undefined && draftText(kind, d, dict) !== '') return []
     if (kind === 'bath' && (bath === null || bath.kind === 'notBathed' || bath.kind === 'noPlan')) return []
     if (kind === 'exercise' && exerciseOff) return []
-    return carryPicks(kind, prev[kind]?.choice.p ?? [], facts[kind])
+    return carryPicks(kind, prev[kind]?.choice.p ?? [], facts[kind], dict)
   }
   const fillKinds = canEdit && prevReady ? CARE_KINDS.filter((k) => fillable(k).length > 0) : []
   const fillAll = () => {
@@ -339,7 +360,7 @@ export function DaycareCarePage({ staff = undefined, actorId = null }: DaycareCa
     const next = new Map(drafts)
     for (const k of fillKinds) {
       const p = fillable(k)
-      next.set(keyOf(rid, k), { p, s: pickSeed(k, p, baseSeed(rid, day), [prev[k]?.body]), f: '', text: null, base: null })
+      next.set(keyOf(rid, k), { p, s: pickSeed(k, p, baseSeed(rid, day), [prev[k]?.body], '', dict), f: '', text: null, base: null })
     }
     setDrafts(next)
     setOpen(null)
@@ -382,7 +403,7 @@ export function DaycareCarePage({ staff = undefined, actorId = null }: DaycareCa
       kinds.map(async (kind) => {
         const d = draftOf(r, kind)
         try {
-          const res = await saveDaycareCareRecord({ residentId: r, day: d0, kind, body: draftText(kind, d), choice: choiceOfDraft(d), base: d.base, recordedBy: actorId, editedBy: actorId })
+          const res = await saveDaycareCareRecord({ residentId: r, day: d0, kind, body: draftText(kind, d, dict), choice: choiceOfDraft(d), base: d.base, recordedBy: actorId, editedBy: actorId })
           if (dayRef.current !== d0) return true
           putRecord(r, kind, res.row)
           if (res.kind === 'saved') {
@@ -448,6 +469,71 @@ export function DaycareCarePage({ staff = undefined, actorId = null }: DaycareCa
     }
   }
 
+  // ── 言葉の登録 ──
+  const canRegister = gateOpen && cur?.careMissing !== true && actorId !== null && phrases !== null && !registering
+  const setForm = (kind: CareKind, f: PhraseForm | null) => {
+    setForms((m) => ({ ...m, [kind]: f ?? undefined }))
+    setFormErr((m) => ({ ...m, [kind]: undefined }))
+  }
+  const putPhrase = (id: number, row: CarePhrase | null) =>
+    setPhrases((l) => {
+      const cur = l ?? []
+      if (row === null) return cur.filter((x) => x.id !== id)
+      return cur.some((x) => x.id === id) ? cur.map((x) => (x.id === id ? row : x)) : [...cur, row]
+    })
+  /** 登録する。いつもと違う事の欄から作った時だけ、その文を言葉に置き換える（ほかは登録だけ＝その方の文に勝手に足さない） */
+  const register = async (kind: CareKind) => {
+    const f = forms[kind]
+    if (f === undefined || !canRegister) return
+    const fail = (text: string) => setFormErr((m) => ({ ...m, [kind]: text }))
+    const why = carePhraseError(f, kind, dict, f.base?.id ?? null)
+    if (why !== null) {
+      fail(why)
+      return
+    }
+    const r = rid
+    const d0 = day
+    setRegistering(true)
+    try {
+      const res = await saveDaycareCarePhrase({ kind, label: f.label, texts: f.texts, base: f.base, by: actorId })
+      if (res.kind === 'conflict') {
+        if (f.base !== null) putPhrase(f.base.id, res.row)
+        setForms((m) => ({ ...m, [kind]: { ...f, base: res.row } }))
+        fail(res.row === null ? '他の端末がこの言葉を外していました。もう一度押すと、新しく登録します。' : `他の端末が先に直していました（いまの文:「${res.row.texts.join('／')}」）。もう一度押すと、この内容に置き換わります。`)
+        return
+      }
+      const { row } = res
+      putPhrase(row.id, row)
+      setForm(kind, null)
+      const swap = f.base === null && f.from !== null && r !== null && dayRef.current === d0 && canEdit
+      if (swap) {
+        const start = draftOf(r, kind)
+        setDrafts((m) => {
+          const d = m.get(keyOf(r, kind)) ?? start
+          if (d.text !== null || d.f !== f.from) return m
+          return new Map(m).set(keyOf(r, kind), { ...d, p: [...d.p, phrasePick(row.id)], f: '' })
+        })
+      }
+      setSaid(`✓ 「${row.label}」を登録しました。${swap ? 'この方の文にも入っています。' : 'ボタンを押すと文に入ります。'}`)
+    } catch (e) {
+      fail(e instanceof DbError ? e.message : MSG_OFFLINE)
+    } finally {
+      setRegistering(false)
+    }
+  }
+  const dropPhrase = async (p: CarePhrase) => {
+    setRegistering(true)
+    try {
+      const res = await removeDaycareCarePhrase(p, actorId)
+      putPhrase(p.id, res === 'removed' ? null : res)
+      setSaid(res === 'removed' ? `「${p.label}」を登録から外しました。` : `▲ 他の端末が「${p.label}」を直していたので、外していません。いまの内容を確かめてください。`)
+    } catch (e) {
+      setSaid(`▲ ${e instanceof DbError ? e.message : MSG_OFFLINE}`)
+    } finally {
+      setRegistering(false)
+    }
+  }
+
   const goDay = (to: string, sure = false) => {
     if (anyDirty && !sure) setAsk({ kind: 'day', to })
     else navigate(careNotesPath(to, today), { replace: true })
@@ -458,6 +544,7 @@ export function DaycareCarePage({ staff = undefined, actorId = null }: DaycareCa
     if (a === null) return
     if (a.kind === 'remake') press(a.item, a.pick, true)
     else if (a.kind === 'remove') void remove(a.item)
+    else if (a.kind === 'phrase') void dropPhrase(a.row)
     else goDay(a.to, true)
   }
 
@@ -511,7 +598,7 @@ export function DaycareCarePage({ staff = undefined, actorId = null }: DaycareCa
   /** 一覧の1人分の印 */
   const markOf = (r: number, k: CareKind): { sign: string; word: string; cls: string } => {
     const d = drafts.get(keyOf(r, k))
-    if (d !== undefined && isDraftDirty(k, d)) return { sign: '✎', word: '未保存', cls: 'border-warn bg-warn-bg text-ink' }
+    if (d !== undefined && isDraftDirty(k, d, dict)) return { sign: '✎', word: '未保存', cls: 'border-warn bg-warn-bg text-ink' }
     if (recordOf(r, k) !== null) return { sign: '✓', word: '保存済み', cls: 'border-ok bg-ok-bg text-ink' }
     return { sign: '', word: records === null ? '読めません' : 'まだ', cls: 'border-border bg-surface text-ink2' }
   }
@@ -524,8 +611,8 @@ export function DaycareCarePage({ staff = undefined, actorId = null }: DaycareCa
     const d = draftOf(rid, kind)
     const saved = recordOf(rid, kind)
     const touched = drafts.has(keyOf(rid, kind))
-    const text = draftText(kind, d)
-    const dirty = touched && isDraftDirty(kind, d)
+    const text = draftText(kind, d, dict)
+    const dirty = touched && isDraftDirty(kind, d, dict)
     const n = notes.get(keyOf(rid, kind))
     const p = prev[kind]
     const id = `dcn-${rid}-${kind}`
@@ -592,6 +679,21 @@ export function DaycareCarePage({ staff = undefined, actorId = null }: DaycareCa
                   </div>
                 )
               })}
+              <DaycareCarePhrases
+                id={id}
+                kind={kind}
+                phrases={phrases === null ? null : dict.filter((x) => x.kind === kind)}
+                picks={d.p}
+                canPress={canEdit}
+                canRegister={canRegister}
+                form={forms[kind] ?? null}
+                error={formErr[kind] ?? null}
+                busy={registering}
+                onPress={(x) => press(kind, x)}
+                onForm={(f) => setForm(kind, f)}
+                onSave={() => void register(kind)}
+                onRemove={(x) => setAsk({ kind: 'phrase', row: x })}
+              />
             </div>
             {d.text === null ? (
               <div className="space-y-1">
@@ -616,10 +718,15 @@ export function DaycareCarePage({ staff = undefined, actorId = null }: DaycareCa
                   loadSettings={voiceLoad}
                   maxLength={CARE_FREE_MAX}
                 />
+                {d.f.trim() !== '' && d.f.trim().length <= CARE_PHRASE_MAX && forms[kind] === undefined ? (
+                  <button type="button" disabled={!canRegister} onClick={() => setForm(kind, { ...emptyPhraseForm(d.f.trim()), from: d.f })} className={BTN}>
+                    この文を言葉に登録
+                  </button>
+                ) : null}
               </div>
             ) : null}
-            {/* できた文: 言葉を押している間も見えるように、下の保存の帯の上に残す */}
-            <div className="dc-care-text space-y-1 rounded border-2 border-primary bg-surface p-2">
+            {/* できた文: 言葉を押している間も見えるように、下の保存の帯の上に残す（言葉を登録している間は、欄に重なるので残さない） */}
+            <div className={`${forms[kind] === undefined ? 'dc-care-text ' : ''}space-y-1 rounded border-2 border-primary bg-surface p-2`}>
               {d.text === null ? (
                 <p aria-live="polite" className={`text-base leading-relaxed ${text === '' ? 'text-ink2' : 'text-ink'}`}>
                   {text === '' ? '言葉を押すと、ここに文ができます。' : text}
@@ -758,15 +865,17 @@ export function DaycareCarePage({ staff = undefined, actorId = null }: DaycareCa
       )}
       <ConfirmDialog
         open={ask !== null}
-        title={ask?.kind === 'remake' ? '手で直した文を作り直しますか' : ask?.kind === 'remove' ? 'この記録を取り消しますか' : '保存していない文があります'}
+        title={ask?.kind === 'remake' ? '手で直した文を作り直しますか' : ask?.kind === 'remove' ? 'この記録を取り消しますか' : ask?.kind === 'phrase' ? `「${ask.row.label}」を登録から外しますか` : '保存していない文があります'}
         body={
           ask?.kind === 'remake'
             ? '選んだ言葉から文を作り直します。手で直した所は消えます。'
             : ask?.kind === 'remove'
               ? '画面から外れます。取り消した記録は、変更の記録に残ります。'
-              : 'ほかの日へ移ると、保存していない文は消えます。'
+              : ask?.kind === 'phrase'
+                ? 'ボタンが全員の画面から消えます。書き終えた個別記録の文は変わりません。'
+                : 'ほかの日へ移ると、保存していない文は消えます。'
         }
-        confirmLabel={ask?.kind === 'remake' ? '作り直す' : ask?.kind === 'remove' ? '取り消す' : '保存せずに移る'}
+        confirmLabel={ask?.kind === 'remake' ? '作り直す' : ask?.kind === 'remove' ? '取り消す' : ask?.kind === 'phrase' ? '外す' : '保存せずに移る'}
         danger={ask?.kind !== 'remake'}
         onConfirm={answer}
         onCancel={() => setAsk(null)}
