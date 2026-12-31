@@ -327,3 +327,143 @@ export function sessionText(s: DaycareTrainingSession): string {
   }
   return `${TRAINING_RESULT_LABEL[s.result]} ${t}〜 ${s.duration_min ?? '—'}分 ${s.program}`
 }
+
+// ── 始めやすくする（2026-12-31 代表者の決定 案A）: 配置を前回から写す・複数の方をまとめて〔完了〕 ──
+
+/** 配置を写す元をさかのぼる日数（その日より前の 14日まで） */
+export const STAFFING_COPY_BACK_DAYS = 14
+
+/** 'YYYY-MM-DD' の n 日後（暦の計算だけ・時差を持ち込まない） */
+function shiftDay(iso: string, n: number): string {
+  const t = Date.UTC(Number(iso.slice(0, 4)), Number(iso.slice(5, 7)) - 1, Number(iso.slice(8, 10)) + n)
+  return new Date(t).toISOString().slice(0, 10)
+}
+
+/** 写す配置の1件（役割・職員・時間帯。番号・日は持たない） */
+export interface StaffingCopyItem {
+  staff_id: number
+  role: StaffingRole
+  from_time: string | null
+  to_time: string | null
+}
+
+/**
+ * 配置を写す元: day より前（STAFFING_COPY_BACK_DAYS 日まで）で、配置が1件以上あるいちばん近い日と、その日の配置
+ * （役割の順＝機能訓練指導員→看護職員、その中は入れた順。同じ職員・役割・開始の時刻は1件にまとめる）。無ければ null
+ */
+export function staffingCopySource(rows: readonly DaycareStaffing[], day: string): { day: string; items: StaffingCopyItem[] } | null {
+  const oldest = shiftDay(day, -STAFFING_COPY_BACK_DAYS)
+  let from: string | null = null
+  for (const r of rows) if (r.day < day && r.day >= oldest && (from === null || r.day > from)) from = r.day
+  if (from === null) return null
+  const seen = new Set<string>()
+  const items: StaffingCopyItem[] = []
+  for (const role of STAFFING_ROLES) {
+    const ofRole = rows.filter((r) => r.day === from && r.role === role).sort((a, b) => a.id - b.id)
+    for (const r of ofRole) {
+      const key = `${r.staff_id}:${r.role}:${r.from_time ?? ''}`
+      if (seen.has(key)) continue
+      seen.add(key)
+      items.push({ staff_id: r.staff_id, role: r.role, from_time: r.from_time, to_time: r.to_time })
+    }
+  }
+  return { day: from, items }
+}
+
+/** 写す分と写さない分に分ける（今は居ない職員＝active の一覧に無い方は写さない） */
+export function staffingCopyPlan(items: readonly StaffingCopyItem[], activeStaffIds: ReadonlySet<number>): { copy: StaffingCopyItem[]; skip: StaffingCopyItem[] } {
+  return { copy: items.filter((x) => activeStaffIds.has(x.staff_id)), skip: items.filter((x) => !activeStaffIds.has(x.staff_id)) }
+}
+
+/** まとめて〔完了〕で1回に選べる人数の上限（小集団の記録・代表者の決定 2026-12-31「1回5名まで・初めは✔︎なし」） */
+export const TRAINING_BULK_MAX = 5
+
+/** まとめて〔完了〕で入る1人分（内容・開始時刻・指導員は1回押しの〔完了〕と同じ決まり） */
+export interface BulkDonePick {
+  residentId: number
+  program: string
+  /** 内容が前回の内容か（false＝窓で選んだ定型の内容） */
+  fromPrevious: boolean
+  /** 'HH:MM' */
+  started_at: string
+  instructor_id: number
+}
+
+/** まとめての対象にならない理由（先に当たったものを1つ） */
+export type BulkDoneSkip = 'recorded' | 'notArrived' | 'noProgram' | 'floored' | 'noInstructor'
+
+/**
+ * まとめて〔完了〕の対象（窓に並べる方）: 今日の対象者のうち、まだ記録が無く（送信待ちを含めて）・在席していて（帰宅済みの方は出さない）・1回押しの〔完了〕が成り立つ方
+ * （内容がある・開始時刻を来所時刻へ寄せていない・その時間帯の機能訓練指導員が1人に決まる）。
+ * 内容は前回の内容。前回の無い方は、program（窓で選んだ定型の内容）がある時だけその内容で対象に入る（前回がある方は前回のまま）。
+ * 今日でない日は誰も対象にしない（過去の日は押した時刻を使わないため）。並びは targets のまま
+ */
+export function bulkDonePicks(a: {
+  targets: readonly number[]
+  day: string
+  today: string
+  /** その日の記録がある方（この端末の送信待ちの追加を含む） */
+  recorded: ReadonlySet<number>
+  /** 在席している方（到着していて、まだ帰宅していない方） */
+  arrived: ReadonlySet<number>
+  recent: readonly DaycareTrainingSession[]
+  attendance: readonly Pick<DaycareAttendance, 'resident_id' | 'day' | 'arrived_at' | 'absent'>[]
+  staffing: readonly DaycareStaffing[]
+  nowMin: number
+  program: string | null
+}): { picks: BulkDonePick[]; skipped: Record<BulkDoneSkip, number[]> } {
+  const picks: BulkDonePick[] = []
+  const skipped: Record<BulkDoneSkip, number[]> = { recorded: [], notArrived: [], noProgram: [], floored: [], noInstructor: [] }
+  if (a.day !== a.today) return { picks, skipped }
+  const chosen = a.program === null ? '' : normalizeProgram(a.program)
+  for (const rid of a.targets) {
+    if (a.recorded.has(rid)) {
+      skipped.recorded.push(rid)
+      continue
+    }
+    if (!a.arrived.has(rid)) {
+      skipped.notArrived.push(rid)
+      continue
+    }
+    const prev = previousProgram(a.recent, rid, a.day)
+    const program = prev !== null && normalizeProgram(prev) !== '' ? prev : chosen
+    if (program === '') {
+      skipped.noProgram.push(rid)
+      continue
+    }
+    const arrivedAt = arrivedAtOf(a.attendance, rid, a.day)
+    if (startFloored(a.nowMin, TRAINING_DEFAULT_MIN, arrivedAt)) {
+      skipped.floored.push(rid)
+      continue
+    }
+    const started_at = defaultStartTime(a.nowMin, TRAINING_DEFAULT_MIN, arrivedAt)
+    const instructor_id = instructorFor(a.staffing, a.day, started_at)
+    if (instructor_id === null) {
+      skipped.noInstructor.push(rid)
+      continue
+    }
+    picks.push({ residentId: rid, program, fromPrevious: program === prev, started_at, instructor_id })
+  }
+  return { picks, skipped }
+}
+
+/** ✔︎の付け外し: 付いていれば外す。付いていなければ足す（上限 TRAINING_BULK_MAX に達していたら足さない＝そのまま返す） */
+export function bulkDoneToggle(on: readonly number[], residentId: number): number[] {
+  if (on.includes(residentId)) return on.filter((id) => id !== residentId)
+  return on.length >= TRAINING_BULK_MAX ? [...on] : [...on, residentId]
+}
+
+/** 実際に入れる方: 対象（picks）のうち✔︎を付けた方だけ・対象の並びのまま・上限 TRAINING_BULK_MAX まで（6人目を渡されても入れない） */
+export function bulkDoneChosen(picks: readonly BulkDonePick[], on: readonly number[]): BulkDonePick[] {
+  return picks.filter((x) => on.includes(x.residentId)).slice(0, TRAINING_BULK_MAX)
+}
+
+/** まとめて〔完了〕の結果の文（入った数・送信待ちの数・入らなかった方と理由を、あるものだけ正直に並べる） */
+export function bulkDoneSummary(r: { saved: number; queued: number; failed: readonly { name: string; why: string }[] }): string {
+  const parts: string[] = []
+  if (r.saved > 0) parts.push(`${r.saved}名を完了にしました。`)
+  if (r.queued > 0) parts.push(`${r.queued}名は電波が届かないため、この端末に保存しました（電波が戻ると自動で送信します）。`)
+  if (r.failed.length > 0) parts.push(`${r.failed.length}名は入りませんでした（${r.failed.map((f) => `${f.name}さん: ${f.why}`).join('／')}）。`)
+  if (parts.length === 0) parts.push('完了にした方はいません。')
+  return parts.join('')
+}
