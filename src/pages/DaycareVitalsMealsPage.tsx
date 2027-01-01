@@ -154,6 +154,7 @@ import { addDays, fmtDayLabel, todayIso } from '../lib/format'
 import { LEVEL_MARK, LS } from '../lib/types'
 import type { DaycareAttendance, DaycarePlanRow, DaycarePlanSource, Level, Resident, Staff } from '../lib/types'
 import type { ResidentTargets } from '../lib/vitalAlerts'
+import { showSince } from '../lib/undoKey'
 
 const ERR_LOAD = 'デイのバイタルを読み込めませんでした。通信状態を確認して、再試行してください。'
 const MSG_NO_RECORDER = '記録者が選ばれていません。上の「記録者」で選んでから入れてください。'
@@ -778,8 +779,11 @@ export function DaycareVitalsMealsPage({ staff = undefined, actorId = null }: Da
     const vital = k !== null && cur !== null && cur.day === k.day ? (cur.live.find((v) => v.client_key === slot.key) ?? null) : null
     return vitalShownValue(pendingRow('vitals', targetOf(slot)), vital, f).v !== null
   }
+  /** 押した時の操作の番号を付けて知らせる（応答を待つ間に別の操作をしたら Command＋Z の対象にしない・lib/undoKey.ts） */
+  const lunchFromNow = () => ({ show: showSince(lunch.show) })
   /** 印を付ける（undoable＝〔元に戻す〕の知らせを出す。〔元に戻す〕から呼ぶ時は出さない）。値のある欄には付けない（値が優先） */
   const markUnmeasured = async (slot: DaycareVitalSlot, field: DaycareVitalField, undoable: boolean) => {
+    const lunch = lunchFromNow()
     const k = parseDaycareVitalKey(slot.key)
     const busy = umKey(slot, field)
     if (k === null || umBusyRef.current.has(busy) || hasValueNow(slot, field)) return
@@ -803,6 +807,7 @@ export function DaycareVitalsMealsPage({ staff = undefined, actorId = null }: Da
   }
   /** 印を外す（quiet＝値を保存した後の片づけ。失敗を出さない） */
   const clearUnmeasured = async (slot: DaycareVitalSlot, field: DaycareVitalField, row: DaycareVitalUnmeasured, undoable: boolean, quiet = false) => {
+    const lunch = lunchFromNow()
     const busy = umKey(slot, field)
     if (umBusyRef.current.has(busy)) return
     setUmBusyOf(busy, true)
@@ -1546,7 +1551,8 @@ export function DaycareVitalsMealsPage({ staff = undefined, actorId = null }: Da
       // 今日の画面の改善 2回目（2026-10-24）: どの幅でも画面の下に出す（定時バイタルと同じ置き場所と並び）。
       // 押した時の動き（桁がそろうと次へ・KT の次はテンキーを閉じて同じ方の主食へ＝2026-11-09 計画B3・血圧の上は下と組で送る）と文言は変えない
       <section ref={setKpBox} aria-label="テンキー" className="dc-keypad fixed inset-x-0 bottom-14 z-40 border-t border-border-strong bg-surface p-3 lg:bottom-0">
-        <div className="mx-auto max-w-md">
+        {/* data-undo-block: 出ている間は Command＋Z の「元に戻す」を働かせない（欄を使わずに値を打っている途中のため・lib/undoKey.ts） */}
+        <div data-undo-block="" className="mx-auto max-w-md">
           <div className="mb-2" aria-live="polite">
             {/* 2026-11-10 計画D（仮置き）: 見出しの段は1段の並び（名前と欄の名前は残りの幅で折り返す・全文のまま）。〔⚐ 申し送り〕の幅と値の幅を
                 決めておき、状態が変わっても・値を打っても、同じ欄の間で段の高さが動かないようにする（反証 推測） */}

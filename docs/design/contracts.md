@@ -505,7 +505,8 @@ LoadingBlock({ label? })
 ErrorBlock({ message, onRetry? })
 EmptyBlock({ message, actionLabel?, onAction? })
 ConfirmDialog({ open, title, body?, confirmLabel?, danger?, onConfirm, onCancel })
-useToast(): { toast: ReactNode; show(msg: string, undo?: () => void): void }   // Undo は8秒
+useToast(): { toast: ReactNode; show(msg: string, undo?: () => void, opts?: { since?: number }): void }   // Undo は8秒。出た直後（別の操作をするまで）は Command＋Z（Ctrl＋Z）でも押せる。窓・小窓・テンキー（data-undo-block）が出ている間は働かない（src/lib/undoKey.ts）
+                                             // 保存を待ってから出す時は、処理の頭（await より前）で undoActionSeq() を取り since で渡す（待つ間に別の操作があれば、知らせは出すがキーの対象にしない）
 SegmentPicker({ options: { value: string; label: string }[], value, onChange, ariaLabel? })
 StaffPickerModal({ open, staff: Staff[], onPick(id: number), onClose?, title? })   // かな絞込付き・行高44px
 ResidentPickerModal({ open, residents: Resident[], onPick(id: number | null), onClose, allowAll? })  // allowAll=「スタッフへ（全体）」= null

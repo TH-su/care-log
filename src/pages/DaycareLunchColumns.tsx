@@ -58,6 +58,8 @@ import {
 } from '../lib/daycarePerson'
 import type { LunchAmountField, MealSaveKind } from '../lib/daycarePerson'
 import type { DaycareAttendance, DaycarePlanRow, DaycarePlanSource, FluidIntake, Meal, Resident } from '../lib/types'
+import { undoActionSeq } from '../lib/undoKey'
+import type { ShowToast } from '../lib/undoKey'
 
 const ERR_LOAD = 'デイの記録を読み込めませんでした。通信状態を確認して、再試行してください。'
 const MSG_NO_RECORDER = '記録者が選ばれていません。上の「記録者」で選んでから入れてください。'
@@ -149,7 +151,7 @@ export interface DaycareLunchColumns {
    * 同じ知らせの部品に出す（2026-11-10 未測定: バイタルの〔未測定〕の〔元に戻す〕も同じ所に出す＝知らせを2つ重ねない）。
    * undo を渡すと〔元に戻す〕つき（8秒）
    */
-  show: (msg: string, undo?: () => void) => void
+  show: ShowToast
   /** 静かに読み直す（画面の購読が食事・水分の変更と、送信待ちが送れて減った時に呼ぶ） */
   reload: () => void
 }
@@ -308,8 +310,10 @@ export function useDaycareLunchColumns({
   const saveMeal = (
     t: MealTarget,
     patch: Partial<Record<MealField, number | string | null>>,
-    opts: { rebase?: Record<string, unknown>; undoable?: boolean } = {},
+    o: { rebase?: Record<string, unknown>; undoable?: boolean } = {},
   ): Promise<void> => {
+    // 順番待ち・応答待ちの間に別の操作をしたら、知らせを Command＋Z の対象にしない（lib/undoKey.ts）
+    const opts = { ...o, since: undoActionSeq() }
     const why = precheck()
     if (why !== null) {
       setMealFor(t, { kind: 'error', text: why })
@@ -339,7 +343,7 @@ export function useDaycareLunchColumns({
   const sendMeal = async (
     t: MealTarget,
     patch: Partial<Record<MealField, number | string | null>>,
-    opts: { rebase?: Record<string, unknown>; undoable?: boolean },
+    opts: { rebase?: Record<string, unknown>; undoable?: boolean; since: number },
   ) => {
     const before = mealShownFor(t)
     const cur = mealRowFor(t)?.meal ?? null
@@ -396,7 +400,7 @@ export function useDaycareLunchColumns({
           const base: Record<string, unknown> = {}
           for (const f of Object.keys(patch)) base[f] = patch[f as MealField] ?? null
           void saveMeal(t, undoPatch, { rebase: base, undoable: false })
-        })
+        }, { since: opts.since })
       }
     } catch (e) {
       const text = e instanceof DbError ? e.message : '保存できませんでした。通信状態を確認して、もう一度押してください。'

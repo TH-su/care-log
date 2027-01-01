@@ -59,6 +59,8 @@ import { resultForBathed } from '../lib/bath'
 import { fmtDayLabel, todayIso } from '../lib/format'
 import { BATH_CANCEL_REASON_LABEL, BATH_RESULT_LABEL, DAYCARE_ABSENT_REASONS, DAYCARE_ABSENT_REASON_LABEL } from '../lib/types'
 import type { BathCancelReason, BathRecord, BathResult, DaycareAbsentReason, DaycareAttendance } from '../lib/types'
+import { undoActionSeq } from '../lib/undoKey'
+import type { ShowToast } from '../lib/undoKey'
 
 // ── 文言（何が起きたか＋次にどうするか） ──
 export const MSG_CONFLICT = '他の端末が先にこの方の記録を保存・変更しました。最新の内容に読み直しました。確かめてから、もう一度押してください。'
@@ -138,7 +140,7 @@ export interface DaycareOpsOptions {
   scheduleReload: () => void
   /** 開所の最初のタップ（今日だけ）: その日の予定の写しを作る（作れなくても記録は止めない） */
   ensureOpened: () => Promise<void>
-  show: (msg: string, undo?: () => void) => void
+  show: ShowToast
   /** 行の知らせを消す合図（日付の切り替え・〔最新に更新〕。今日の画面の読み込みと同じ時に消す） */
   resetKey: unknown
   /** 段1b の旗（daycare_day_todo_enabled）が入っている。休みの取り消しの窓で、到着を入れるか予定に戻すかを選ぶ */
@@ -295,6 +297,7 @@ export function useDaycareAttendanceOps(o: DaycareOpsOptions): {
 
   // ── 到着（＝在席） ──
   const onArrive = async (row: DaycareBoardRow) => {
+    const since = undoActionSeq() // 応答を待つ間に別の操作をしたら、知らせを Command＋Z の対象にしない（lib/undoKey.ts）
     if (!precheck(row)) return
     if (day !== todayIso()) {
       // 過去の日: 事務所のログインは時刻を入れる小窓（予定の開始を初めの値に）。現場は止める
@@ -307,11 +310,12 @@ export function useDaycareAttendanceOps(o: DaycareOpsOptions): {
     const res = await writeAttendance(row, { arrived_at: t, left_at: null, absent: false, absent_reason: null })
     setRowBusy(row.residentId, false)
     if (res === 'failed') return
-    show(`${nameOf(row.residentId)}さんの到着を記録しました（${hmShort(t)}・在席）`, res === null ? undefined : () => void undo(res, { arrived_at: null }))
+    show(`${nameOf(row.residentId)}さんの到着を記録しました（${hmShort(t)}・在席）`, res === null ? undefined : () => void undo(res, { arrived_at: null }), { since })
   }
 
   // ── 帰宅 ──
   const onLeave = async (row: DaycareBoardRow) => {
+    const since = undoActionSeq()
     if (!precheck(row)) return
     if (day !== todayIso()) {
       if (canEditPastDaycareTimes(role)) openTime(row, 'leave')
@@ -323,7 +327,7 @@ export function useDaycareAttendanceOps(o: DaycareOpsOptions): {
     const res = await writeAttendance(row, { left_at: t })
     setRowBusy(row.residentId, false)
     if (res === 'failed') return
-    show(`${nameOf(row.residentId)}さんの帰宅を記録しました（${hmShort(t)}）`, res === null ? undefined : () => void undo(res, { left_at: null }))
+    show(`${nameOf(row.residentId)}さんの帰宅を記録しました（${hmShort(t)}）`, res === null ? undefined : () => void undo(res, { left_at: null }), { since })
   }
 
   /** 元に戻す（トーストから・rev 照合。他の端末が先に変えていたら読み直して知らせる）。戻り値は書けたか（送信待ちを含む） */
@@ -342,6 +346,7 @@ export function useDaycareAttendanceOps(o: DaycareOpsOptions): {
 
   // ── 欠席（理由を選んだ時点で記録） ──
   const onAbsentPick = async (row: DaycareBoardRow, reason: DaycareAbsentReason) => {
+    const since = undoActionSeq()
     setAbsentFor(null)
     if (!precheck(row)) return
     setRowBusy(row.residentId, true)
@@ -359,6 +364,7 @@ export function useDaycareAttendanceOps(o: DaycareOpsOptions): {
     show(
       `${nameOf(row.residentId)}さんを休みにしました（${DAYCARE_ABSENT_REASON_LABEL[reason]}）`,
       res === null ? undefined : () => void undoAbsent(res, prev, bathTouched),
+      { since },
     )
     scheduleReload()
   }
@@ -459,6 +465,7 @@ export function useDaycareAttendanceOps(o: DaycareOpsOptions): {
   }
 
   const restNow = async (row: DaycareBoardRow) => {
+    const since = undoActionSeq()
     const id = row.residentId
     const patch = { absent: true, absent_reason: 'later' as const, arrived_at: null, left_at: null }
     // 押した時に、この後に 12:30 の自動の入浴が来るはずだったか（休みで作った入浴の行を〔元に戻す〕で自動と同じ区分にしてよいか）
@@ -496,6 +503,7 @@ export function useDaycareAttendanceOps(o: DaycareOpsOptions): {
     show(
       `${nameOf(id)}さんを休みにしました（${place.reasonHint}）`,
       saved === null ? undefined : () => void undoRest(row, saved, before, beforeAutoBath, bath),
+      { since },
     )
     scheduleReload()
   }
@@ -594,6 +602,7 @@ export function useDaycareAttendanceOps(o: DaycareOpsOptions): {
     setTimeFor({ row, mode })
   }
   const saveTime = async () => {
+    const since = undoActionSeq()
     const t = timeFor
     if (t === null) return
     const arrived_at = timeArr === '' ? null : timeArr
@@ -621,11 +630,11 @@ export function useDaycareAttendanceOps(o: DaycareOpsOptions): {
     if (prev?.absent === true) {
       // 過去の日の〔来た〕: 休みの記録から直したので、入浴の「入浴していない（欠席）」も外す
       const lifted = await liftAbsentBath(t.row)
-      show(word, res === null ? undefined : () => void undoCame(t.row, res, lifted))
+      show(word, res === null ? undefined : () => void undoCame(t.row, res, lifted), { since })
       scheduleReload()
       return
     }
-    show(word, res === null ? undefined : () => void undo(res, { arrived_at: prev?.arrived_at ?? null, left_at: prev?.left_at ?? null }))
+    show(word, res === null ? undefined : () => void undo(res, { arrived_at: prev?.arrived_at ?? null, left_at: prev?.left_at ?? null }), { since })
   }
 
   // ── 段1b「確かめること」（2026-12-23・本人指示）: 承認が遅れた休み・追加・時間の変更、来所だけの方を1回押して直す ──
@@ -694,6 +703,7 @@ export function useDaycareAttendanceOps(o: DaycareOpsOptions): {
    * 過去の日で時刻が決まっていない時は、時刻の小窓を出す（事務所のログイン）
    */
   const onCame = async (row: DaycareBoardRow, at?: string) => {
+    const since = undoActionSeq()
     if (!precheck(row)) return
     const id = row.residentId
     if (day !== todayIso() && (at === undefined || !canEditPastDaycareTimes(role))) {
@@ -707,7 +717,7 @@ export function useDaycareAttendanceOps(o: DaycareOpsOptions): {
     const lifted = res === 'failed' ? false : await liftAbsentBath(row)
     setRowBusy(id, false)
     if (res === 'failed') return
-    show(`${nameOf(id)}さんの到着を ${hmShort(t)} で記録しました`, res === null ? undefined : () => void undoCame(row, res, lifted))
+    show(`${nameOf(id)}さんの到着を ${hmShort(t)} で記録しました`, res === null ? undefined : () => void undoCame(row, res, lifted), { since })
     scheduleReload()
   }
 
@@ -787,6 +797,7 @@ export function useDaycareAttendanceOps(o: DaycareOpsOptions): {
 
   /** 到着を、変更後の来る時刻で入れる・直す */
   const onArriveAt = async (row: DaycareBoardRow, start: string) => {
+    const since = undoActionSeq()
     if (row.attendance?.absent === true) {
       await onCame(row, start)
       return
@@ -813,6 +824,7 @@ export function useDaycareAttendanceOps(o: DaycareOpsOptions): {
                 if (afterWrite(id, r) && bathBack) setMsg(id, { tone: 'info', text: `到着を元に戻しました。入浴は「未」のままです。入浴した場合は、${place.bathRedo}から記録してください。` })
               })
               .catch((e) => setMsg(id, { tone: 'danger', text: errText(e, true) })),
+      { since },
     )
     scheduleReload()
   }
@@ -833,6 +845,7 @@ export function useDaycareAttendanceOps(o: DaycareOpsOptions): {
 
   /** 帰りを、変更後の帰る時刻に直す */
   const onLeaveAt = async (row: DaycareBoardRow, end: string) => {
+    const since = undoActionSeq()
     if (!precheck(row)) return
     const id = row.residentId
     const prev = row.attendance
@@ -848,12 +861,14 @@ export function useDaycareAttendanceOps(o: DaycareOpsOptions): {
             void updateDaycareAttendance(res, { left_at: prev?.left_at ?? null, left_auto: prev?.left_auto === true }, { editedBy: actorId })
               .then((r) => afterWrite(id, r))
               .catch((e) => setMsg(id, { tone: 'danger', text: errText(e, true) })),
+      { since },
     )
     scheduleReload()
   }
 
   /** 帰る時刻が後ろへ変わった方の、入れてしまった帰りを取り消す（在席に戻す。帰る時刻を過ぎると「帰り 未」に数える） */
   const onUnleave = async (row: DaycareBoardRow) => {
+    const since = undoActionSeq()
     const prev = row.attendance
     if (!precheck(row) || prev === null) return
     const id = row.residentId
@@ -869,6 +884,7 @@ export function useDaycareAttendanceOps(o: DaycareOpsOptions): {
             void updateDaycareAttendance(res, { left_at: prev.left_at, left_auto: prev.left_auto === true }, { editedBy: actorId })
               .then((r) => afterWrite(id, r))
               .catch((e) => setMsg(id, { tone: 'danger', text: errText(e, true) })),
+      { since },
     )
     scheduleReload()
   }
@@ -916,6 +932,7 @@ export function useDaycareAttendanceOps(o: DaycareOpsOptions): {
    * 1人ずつの時刻は確かめていないので「予定の時刻のまま」の印（left_auto）を付ける（後で帰る時刻の変更が承認された時に知らせられる）
    */
   const leaveAll = async (list: readonly { row: DaycareBoardRow; end: string }[]) => {
+    const since = undoActionSeq()
     if (actorId === null) {
       show(MSG_NO_RECORDER)
       return
@@ -945,6 +962,7 @@ export function useDaycareAttendanceOps(o: DaycareOpsOptions): {
     show(
       missed === 0 ? `${done}名の帰りを予定の時刻で入れました` : `${done}名の帰りを入れました。${missed}名は入っていません（もう一度押してください）`,
       missed === 0 && saved.length === done ? () => void Promise.all(saved.map((r) => undo(r, { left_at: null }))).then(scheduleReload) : undefined,
+      { since },
     )
     scheduleReload()
   }

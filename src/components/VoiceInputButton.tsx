@@ -14,6 +14,7 @@ import { createWebSpeechEngine, iosStandalone, voiceErrorMessage, webSpeechSuppo
 import type { VoiceEngine, VoiceErrorKind, VoiceState } from '../lib/voiceEngine'
 import { DEFAULT_VOICE_TERMS, mergeVoiceTerms, parseVoiceTerms, tidyDictation } from '../lib/voiceText'
 import type { VoiceTerm } from '../lib/voiceText'
+import { dropUndoTargets } from '../lib/undoKey'
 
 export interface VoiceInputButtonProps {
   /** 整えた確定の文を受け取る（入力欄へ入れる） */
@@ -95,7 +96,10 @@ export function VoiceInputButton({ onText, disabled = false, targetLabel, loadSe
     interimRef.current = ''
     if (engineRef.current !== null && pending.trim() !== '') {
       const text = tidyDictation(pending, termsRef.current)
-      if (text !== '') onTextRef.current(text)
+      if (text !== '') {
+        dropUndoTargets() // 押す・打つを伴わずに文が変わるので、前の知らせを Command＋Z の対象から外す
+        onTextRef.current(text)
+      }
     }
     releaseRef.current()
   }, [])
@@ -149,7 +153,10 @@ export function VoiceInputButton({ onText, disabled = false, targetLabel, loadSe
         onFinal: (t) => {
           interimRef.current = ''
           const text = tidyDictation(t, termsRef.current)
-          if (text !== '') onTextRef.current(text)
+          if (text !== '') {
+            dropUndoTargets() // 押す・打つを伴わずに文が変わるので、前の知らせを Command＋Z の対象から外す
+            onTextRef.current(text)
+          }
         },
         onState: (s, e) => {
           setState(s)

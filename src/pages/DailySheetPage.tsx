@@ -295,6 +295,8 @@ import type { ReadChecksState, UnreadSource } from '../hooks/useReadChecks'
 import type { UnreadSummary, UnreadWho } from '../lib/readCheck'
 import { buildCheckPanel, buildUnreadSummary } from '../lib/readCheck'
 import { attendDisplayNames, attendRedDays, planAutoAttendance, quietAttendanceDay, undoAttendanceRows } from '../lib/attendanceAuto'
+import { undoActionSeq } from '../lib/undoKey'
+import type { ShowToast } from '../lib/undoKey'
 
 // ══════════════════════════════════════════════════════════════
 // 定数・文言
@@ -2413,7 +2415,7 @@ interface DaySheetProps {
   onLoaded: (day: string) => void
   /** 日付セルのカレンダーで別の日が選ばれた */
   onPickDay: (iso: string) => void
-  show: (msg: string, undo?: () => void) => void
+  show: ShowToast
   /**
    * この日の4欄（日勤・16時以降・デイ・夜勤の順）がロックの時刻を過ぎたかの印（'1'＝過ぎた・'0'＝まだ。例 '1100'）。
    * 親が1分ごと・画面に戻った時・次のロックの時刻に作り直し、変わった時だけこの枠を描き直す（2026-10-15 仕様 §2）
@@ -4770,7 +4772,7 @@ function DaySheet({
   )
 
   const persistAttendance = useCallback(
-    async (dayIso: string, rows: Attendance[], prev: Attendance[], undoLabel: string | null) => {
+    async (dayIso: string, rows: Attendance[], prev: Attendance[], undoLabel: string | null, since: number) => {
       setRowStatus('attendance', null)
       const next = rows.map((a, i) => ({ ...a, sort: i }))
       try {
@@ -4803,7 +4805,7 @@ function DaySheet({
             // 送る一覧は「外す前の一覧」ではなく、戻す時点の一覧にこの操作の分だけを戻したもの（2026-11-19 反証 medium1:
             // その間に自動入力・ほかの端末が足した人を外さない。外すと取り消し済みになり、二度と自動では入らない）
             enqueueAttendanceRef.current(dayIso, (cur) => ({ rows: undoAttendanceRows(prev, next, cur), undoLabel: null }))
-          })
+          }, { since })
         }
       } catch (err) {
         // 一部だけサーバーへ載った失敗は巻き戻さない（載った分を「保存されていない」と見せない）。
@@ -4826,6 +4828,8 @@ function DaySheet({
    */
   const enqueueAttendance = useCallback(
     (dayIso: string, build: (prev: Attendance[]) => AttendancePlan) => {
+      // 順番待ち・応答待ちの間に別の操作をしたら、知らせを Command＋Z の対象にしない（lib/undoKey.ts）
+      const since = undoActionSeq()
       const chain = attendanceChainRef.current
       const job = async () => {
         if (!aliveRef.current) return
@@ -4834,7 +4838,7 @@ function DaySheet({
         const prev = attendanceRef.current
         const plan = build(prev)
         if (plan === null) return
-        await persistAttendance(dayIso, plan.rows, prev, plan.undoLabel)
+        await persistAttendance(dayIso, plan.rows, prev, plan.undoLabel, since)
       }
       const prevChain = chain.get(dayIso) ?? Promise.resolve()
       const nextChain = prevChain

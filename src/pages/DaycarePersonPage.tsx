@@ -127,6 +127,7 @@ import type { ResidentTargets } from '../lib/vitalAlerts'
 import { addDays, fmtDayLabel, todayIso } from '../lib/format'
 import { DAYCARE_ABSENT_REASON_LABEL, LEVEL_MARK } from '../lib/types'
 import type { BathRecord, DaycareAttendance, DaycareDay, DaycarePlanRow, DaycarePlanSource, FluidIntake, Meal, Resident, Staff } from '../lib/types'
+import { undoActionSeq } from '../lib/undoKey'
 
 const ERR_LOAD = 'デイの記録を読み込めませんでした。通信状態を確認して、再試行してください。'
 const MSG_NO_RECORDER = '記録者が選ばれていません。上の「記録者」で選んでから入れてください。'
@@ -693,6 +694,7 @@ export function DaycarePersonPage({ staff = undefined, actorId = null }: Daycare
     patch: Partial<Record<MealField, number | string | null>>,
     opts: { rebase?: Record<string, unknown>; undoable?: boolean } = {},
   ) => {
+    const since = undoActionSeq() // 応答を待つ間に別の操作をしたら、知らせを Command＋Z の対象にしない（lib/undoKey.ts）
     const why = precheck()
     if (why !== null) {
       setMealFor(t, { kind: 'error', text: why })
@@ -757,7 +759,7 @@ export function DaycarePersonPage({ staff = undefined, actorId = null }: Daycare
           const base: Record<string, unknown> = {}
           for (const f of Object.keys(patch)) base[f] = patch[f as MealField] ?? null
           void saveMeal(t, undoPatch, { rebase: base, undoable: false })
-        })
+        }, { since })
       }
     } catch (e) {
       const text = e instanceof DbError ? e.message : '保存できませんでした。通信状態を確認して、もう一度押してください。'
@@ -874,6 +876,7 @@ export function DaycarePersonPage({ staff = undefined, actorId = null }: Daycare
   }, [queuedFluids, data])
 
   const addFluid = async (ml: number) => {
+    const since = undoActionSeq()
     const rid = residentId
     const d = day
     const key = personKeyOf(rid, d)
@@ -919,7 +922,7 @@ export function DaycarePersonPage({ staff = undefined, actorId = null }: Daycare
       setData((prev) => (prev === null || prev.day !== saved.taken_on ? prev : { ...prev, fluids: [...prev.fluids, saved] }))
       setFluidMsg((m) => (m !== null && m.key === key ? null : m))
       if (residentRef.current === rid && dayRef.current === d) {
-        show(`${nameOf(rid)}さんの水分 ＋${fmtMl(ml)} を記録しました`, () => void removeFluid(saved, true))
+        show(`${nameOf(rid)}さんの水分 ＋${fmtMl(ml)} を記録しました`, () => void removeFluid(saved, true), { since })
       }
     } catch (e) {
       setFluidMsg({ key, tone: 'danger', text: e instanceof DbError ? e.message : '保存できませんでした。通信状態を確認して、もう一度押してください。' })

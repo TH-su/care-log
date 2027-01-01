@@ -8,10 +8,12 @@
 // - console 出力を持たない
 
 import { normalizeReporterName, REPORTER_NAME_MAX } from '../lib/reporterName'
-import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type { CSSProperties, ReactNode, RefObject } from 'react'
 import { hasNoteAlias, LEVEL_MARK, noteDisplayName } from '../lib/types'
 import type { Level, Resident, Staff } from '../lib/types'
+import { registerUndoTarget, undoActionSeq } from '../lib/undoKey'
+import type { ShowToast, ToastOptions } from '../lib/undoKey'
 
 // ══════════════════════════════════════════════════════════════
 // Chip
@@ -461,14 +463,16 @@ const TOAST_UNDO_MS = 8000
 /** Undo 無しトーストの表示時間（仮定値。契約に定めが無いため 4 秒） */
 const TOAST_PLAIN_MS = 4000
 
-interface ToastState {
+interface ToastState extends ToastOptions {
   msg: string
   undo?: () => void
 }
 
-export function useToast(): { toast: ReactNode; show: (msg: string, undo?: () => void) => void } {
+export function useToast(): { toast: ReactNode; show: ShowToast } {
   const [state, setState] = useState<ToastState | null>(null)
   const timerRef = useRef<number | null>(null)
+  const undoButtonRef = useRef<HTMLButtonElement | null>(null)
+  const toastBoxRef = useRef<HTMLDivElement | null>(null)
 
   const clearTimer = useCallback(() => {
     if (timerRef.current !== null) {
@@ -485,9 +489,9 @@ export function useToast(): { toast: ReactNode; show: (msg: string, undo?: () =>
   }, [clearTimer])
 
   const show = useCallback(
-    (msg: string, undo?: () => void) => {
+    (msg: string, undo?: () => void, opts?: ToastOptions) => {
       clearTimer()
-      setState({ msg, undo })
+      setState({ msg, undo, since: opts?.since })
       timerRef.current = window.setTimeout(
         () => setState(null),
         undo ? TOAST_UNDO_MS : TOAST_PLAIN_MS,
@@ -495,6 +499,29 @@ export function useToast(): { toast: ReactNode; show: (msg: string, undo?: () =>
     },
     [clearTimer],
   )
+
+  /** 「元に戻す」を押す（ボタンと Command＋Z で同じ道） */
+  const pressUndo = useCallback(
+    (fn: () => void) => {
+      hide()
+      fn()
+    },
+    [hide],
+  )
+
+  // 出た直後（別の操作をするまで）だけ Command＋Z（Ctrl＋Z）でも押せるようにする（lib/undoKey.ts）。消えた・置き換わった・画面を離れた時は
+  // 描き直しと同時に外す（useEffect だと、消えてから外れるまでに間が空く）
+  const undo = state?.undo
+  useLayoutEffect(() => {
+    if (!undo) return
+    // 保存の応答を待つ間に別の操作があった: 知らせとボタンは出すが、キーでは戻さない（直前の操作ではないため）
+    if (state.since !== undefined && undoActionSeq() > state.since) return
+    return registerUndoTarget({
+      press: () => pressUndo(undo),
+      isShown: () => undoButtonRef.current?.isConnected === true,
+      contains: (t) => t instanceof Node && toastBoxRef.current?.contains(t) === true,
+    })
+  }, [state, undo, pressUndo])
 
   const toast = useMemo(
     () => (
@@ -507,6 +534,7 @@ export function useToast(): { toast: ReactNode; show: (msg: string, undo?: () =>
         style={{ top: 'var(--toast-top, auto)', bottom: 'var(--toast-bottom, 5rem)' }}
       >
         <div
+          ref={toastBoxRef}
           role="status"
           aria-live="polite"
           className={
@@ -520,14 +548,11 @@ export function useToast(): { toast: ReactNode; show: (msg: string, undo?: () =>
               {/* 本文は最低でも約10文字分（入りきらなければ1行いっぱい）の幅を持つ。狭い画面・大きい文字では
                   ボタンが次の行へ回り、本文が1文字ずつ縦に並ばない。広い画面では従来どおり1行に並ぶ */}
               <span className="min-w-[min(10em,100%)] flex-1 text-base text-ink">{state.msg}</span>
-              {state.undo ? (
+              {undo ? (
                 <button
                   type="button"
-                  onClick={() => {
-                    const fn = state.undo
-                    hide()
-                    fn?.()
-                  }}
+                  ref={undoButtonRef}
+                  onClick={() => pressUndo(undo)}
                   className="min-h-tap shrink-0 rounded border border-primary px-3 text-base font-bold text-primary"
                 >
                   元に戻す
@@ -546,7 +571,7 @@ export function useToast(): { toast: ReactNode; show: (msg: string, undo?: () =>
         </div>
       </div>
     ),
-    [state, hide],
+    [state, undo, hide, pressUndo],
   )
 
   return { toast, show }

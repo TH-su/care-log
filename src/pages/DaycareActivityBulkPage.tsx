@@ -96,6 +96,7 @@ import { addDays, fmtDayLabel, todayIso } from '../lib/format'
 import type { DaycareAttendance, DaycareDay, DaycarePlanRow, DaycarePlanSource, Resident, Staff } from '../lib/types'
 import { careNotesPath } from '../lib/daycareRoutes'
 import { useTableFit } from '../lib/useTableFit'
+import { undoActionSeq } from '../lib/undoKey'
 import { DaycareNav } from './DaycarePage'
 
 const ERR_LOAD = 'デイの記録を読み込めませんでした。通信状態を確認して、再試行してください。'
@@ -152,6 +153,8 @@ interface UndoItem {
   before: ActivityParticipation
   name: string
   queued: boolean
+  /** 消す操作の番号（応答を待つ間に別の操作をしたら、知らせを Command＋Z の対象にしない・lib/undoKey.ts）。offerUndoFromNow が付ける */
+  since?: number
 }
 /** 〔元に戻す〕のトーストが出ている長さ（ui.tsx の TOAST_UNDO_MS と同じ）。この間に続けて消した分は1つのトーストでまとめて戻す */
 const UNDO_WINDOW_MS = 8000
@@ -659,11 +662,20 @@ export function DaycareActivityBulkPage({ staff = undefined, actorId = null }: D
         undoBatch.current = { at: 0, items: [] }
         void undoAll(items)
       },
+      // いま応答が返った分の番号で見る
+      { since: it.since },
     )
+  }
+
+  /** 押した時の操作の番号を付けて offerUndo に渡す（消す処理の頭＝await より前で作る） */
+  const offerUndoFromNow = () => {
+    const since = undoActionSeq()
+    return (...its: UndoItem[]) => offerUndo(...its.map((it) => ({ ...it, since })))
   }
 
   /** 不参加の次＝消す。確かめは挟まず、トーストの〔元に戻す〕で消す前の度合いに戻す（取り消しが送信待ちの時も出す＝親の補足 2026-10-26） */
   const remove = async (a: DaycareActivity, name: string) => {
+    const offerUndo = offerUndoFromNow()
     const key = `${a.resident_id}:${a.day}`
     const why = precheck()
     if (why !== null) {
@@ -760,6 +772,7 @@ export function DaycareActivityBulkPage({ staff = undefined, actorId = null }: D
 
   /** 〔空に戻す〕: その項目の記録を1人ずつ取り消す。消した分は1つのトーストの〔元に戻す〕で全員分を戻せる */
   const runClear = async (l: string) => {
+    const offerUndo = offerUndoFromNow()
     setClearAsk(null)
     const d = day
     const why = precheck()
@@ -1005,7 +1018,7 @@ export function DaycareActivityBulkPage({ staff = undefined, actorId = null }: D
           {readable && targets.length > 0 ? <DaycareUnfilledCount counts={unfilled} /> : null}
         </div>
         <p className="text-sm leading-snug text-ink2">
-          枠を押すたびに「参加 → 一部 → 見学 → 不参加 → 消す」と変わります（消した時は画面の下に出る〔元に戻す〕で戻せます）。列の見出しを押すと、記録の無い方にまとめて「参加」で入れます（休みの方は表に出ません・もう記録がある方は変えません）。間違えて入れた時は、同じ見出しから〔空に戻す〕でまとめて空にできます。到着を押す前でも入れられます。
+          枠を押すたびに「参加 → 一部 → 見学 → 不参加 → 消す」と変わります（消した時は画面の下に出る〔元に戻す〕で戻せます）。消した直後なら、Mac は Command＋Z、Windows は Ctrl＋Z でも戻せます（入力欄の中では文字の取り消しになります）。列の見出しを押すと、記録の無い方にまとめて「参加」で入れます（休みの方は表に出ません・もう記録がある方は変えません）。間違えて入れた時は、同じ見出しから〔空に戻す〕でまとめて空にできます。到着を押す前でも入れられます。
         </p>
         {data.activities === null && !missing ? (
           <div role="alert" className="space-y-2 rounded border border-danger bg-danger-bg p-2 text-base text-ink">

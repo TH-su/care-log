@@ -61,6 +61,8 @@ import { lockState } from '../lib/noteLock'
 import { noteTimeFor } from '../lib/nextMorning'
 import type { Note } from '../lib/types'
 import { ConfirmDialog } from './ui'
+import { showSince } from '../lib/undoKey'
+import type { ShowToast } from '../lib/undoKey'
 
 // 文は1人の画面の部品（DaycareNoteMark.tsx）と同じ
 const MSG_QUEUED = '電波が届かないため、この端末に保存しました（電波が戻ると自動で送信します）。'
@@ -97,7 +99,7 @@ interface Options {
   /** 画面の〔最新に更新〕の回数（変わったら印も読み直す） */
   refreshKey: number
   /** 画面の知らせ（undo を渡すと〔元に戻す〕つき・8秒） */
-  show: (msg: string, undo?: () => void) => void
+  show: ShowToast
 }
 
 /** 行の「⚐ 申し送り」1つ */
@@ -387,8 +389,12 @@ export function useDaycareNoteMarksDay({ day, actorId, canWrite, blockedReason, 
     }
   }
 
+  /** 押した時の操作の番号を付けて知らせる（応答を待つ間に別の操作をしたら Command＋Z の対象にしない・lib/undoKey.ts） */
+  const showFromNow = () => showSince(show)
+
   /** 「⚐ 申し送り」: 送る直前に読み直して世代を決め、区分「デイ」の申し送りを1件作る（送り先は押した時の人・日） */
   const sendAdd = async (rid: number, d: string, rec: MarkRecord, text: string, name: string) => {
+    const show = showFromNow()
     const k = keyOf(rid, d, rec)
     const why = precheck()
     if (why !== null) {
