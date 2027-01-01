@@ -471,6 +471,7 @@ export function useToast(): { toast: ReactNode; show: (msg: string, undo?: () =>
   const [state, setState] = useState<ToastState | null>(null)
   const timerRef = useRef<number | null>(null)
   const undoButtonRef = useRef<HTMLButtonElement | null>(null)
+  const toastBoxRef = useRef<HTMLDivElement | null>(null)
 
   const clearTimer = useCallback(() => {
     if (timerRef.current !== null) {
@@ -507,7 +508,7 @@ export function useToast(): { toast: ReactNode; show: (msg: string, undo?: () =>
     [hide],
   )
 
-  // 出ている間だけ Command＋Z（Ctrl＋Z）で押せるようにする（lib/undoKey.ts）。消えた・置き換わった・画面を離れた時は
+  // 出た直後（別の操作をするまで）だけ Command＋Z（Ctrl＋Z）でも押せるようにする（lib/undoKey.ts）。消えた・置き換わった・画面を離れた時は
   // 描き直しと同時に外す（useEffect だと、消えてから外れるまでに間が空く）
   const undo = state?.undo
   useLayoutEffect(() => {
@@ -515,6 +516,7 @@ export function useToast(): { toast: ReactNode; show: (msg: string, undo?: () =>
     return registerUndoTarget({
       press: () => pressUndo(undo),
       isShown: () => undoButtonRef.current?.isConnected === true,
+      contains: (t) => t instanceof Node && toastBoxRef.current?.contains(t) === true,
     })
   }, [state, undo, pressUndo])
 
@@ -529,6 +531,7 @@ export function useToast(): { toast: ReactNode; show: (msg: string, undo?: () =>
         style={{ top: 'var(--toast-top, auto)', bottom: 'var(--toast-bottom, 5rem)' }}
       >
         <div
+          ref={toastBoxRef}
           role="status"
           aria-live="polite"
           className={

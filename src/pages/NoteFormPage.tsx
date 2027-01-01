@@ -1598,7 +1598,7 @@ export function NoteFormPage() {
             {saving ? '登録しています…' : '登録する'}
           </button>
           <p className="text-sm text-ink2">
-            登録のあと8秒間は「元に戻す」で取り消せます。Mac は Command＋Z、Windows は Ctrl＋Z でも同じです（入力欄の中では文字の取り消しになります）。
+            登録のあと8秒間は「元に戻す」で取り消せます。登録の直後なら、Mac は Command＋Z、Windows は Ctrl＋Z でも戻せます（入力欄の中では文字の取り消しになります）。
           </p>
         </fieldset>
       </form>

@@ -1546,7 +1546,8 @@ export function DaycareVitalsMealsPage({ staff = undefined, actorId = null }: Da
       // 今日の画面の改善 2回目（2026-10-24）: どの幅でも画面の下に出す（定時バイタルと同じ置き場所と並び）。
       // 押した時の動き（桁がそろうと次へ・KT の次はテンキーを閉じて同じ方の主食へ＝2026-11-09 計画B3・血圧の上は下と組で送る）と文言は変えない
       <section ref={setKpBox} aria-label="テンキー" className="dc-keypad fixed inset-x-0 bottom-14 z-40 border-t border-border-strong bg-surface p-3 lg:bottom-0">
-        <div className="mx-auto max-w-md">
+        {/* data-undo-block: 出ている間は Command＋Z の「元に戻す」を働かせない（欄を使わずに値を打っている途中のため・lib/undoKey.ts） */}
+        <div data-undo-block="" className="mx-auto max-w-md">
           <div className="mb-2" aria-live="polite">
             {/* 2026-11-10 計画D（仮置き）: 見出しの段は1段の並び（名前と欄の名前は残りの幅で折り返す・全文のまま）。〔⚐ 申し送り〕の幅と値の幅を
                 決めておき、状態が変わっても・値を打っても、同じ欄の間で段の高さが動かないようにする（反証 推測） */}

@@ -44,7 +44,9 @@ try {
   const { flushSync } = await import('react-dom')
   const { createRoot } = await import('react-dom/client')
   const ui = await import('../src/components/ui.tsx')
-  R = { h: React.createElement, React, flushSync, createRoot, ...ui }
+  const { CellPopover } = await import('../src/components/CellPopover.tsx')
+  const { VoiceInputButton } = await import('../src/components/VoiceInputButton.tsx')
+  R = { CellPopover, VoiceInputButton, h: React.createElement, React, flushSync, createRoot, ...ui }
 } catch (e) {
   loadError = e
 }
@@ -343,6 +345,149 @@ else {
       await settle()
       assert.equal(document.listenerCount('keydown'), base)
       assert.equal(base, 0)
+    })
+  })
+
+  describe('知らせの後に別の操作をしたら働かない（直前の操作でない記録を戻さない・反証レビュー 2027-01-01）', () => {
+    const fire = (type, target, props = {}) => target.dispatchEvent(miniEvent(type, props))
+    for (const [label, act] of [
+      ['別の場所を押した', (s) => fire('pointerdown', s.box.querySelector('[id="other"]'))],
+      ['別のキーを打った', () => press({ key: '5' })],
+      ['欄に文字が入った', (s) => fire('input', s.box.querySelector('[id="f"]'))],
+      ['変換を始めた', (s) => fire('compositionstart', s.box.querySelector('[id="f"]'))],
+      ['Command＋Shift＋Z を押した', () => press({ metaKey: true, shiftKey: true })],
+    ]) {
+      it(`${label}: キーは働かず、知らせとボタンは今までどおり`, async () => {
+        const undo = mock.fn()
+        const s = await mount({ extra: h('div', null, h('button', { id: 'other', type: 'button' }, '別'), h('input', { id: 'f', type: 'text' })) })
+        await s.show('記録しました', undo)
+        act(s)
+        assert.equal(cmdZ().defaultPrevented, false)
+        await settle()
+        assert.equal(undo.mock.callCount(), 0)
+        assert.match(s.text(), /記録しました/)
+        s.button('元に戻す').click()
+        await settle()
+        assert.equal(undo.mock.callCount(), 1)
+        // 次に出た知らせでは、また働く
+        await s.show('もう1件', undo)
+        cmdZ()
+        assert.equal(undo.mock.callCount(), 2)
+      })
+    }
+
+    it('別の操作で、出ている2つとも外れる', async () => {
+      const first = mock.fn()
+      const second = mock.fn()
+      const a = await mount()
+      const b = await mount()
+      await a.show('先の知らせ', first)
+      await b.show('後の知らせ', second)
+      fire('pointerdown', document.body)
+      cmdZ()
+      cmdZ()
+      assert.deepEqual([first.mock.callCount(), second.mock.callCount()], [0, 0])
+    })
+
+    it('知らせのボタンの上で押しただけでは外れない', async () => {
+      const undo = mock.fn()
+      const s = await mount()
+      await s.show('記録しました', undo)
+      fire('pointerdown', s.button('元に戻す'))
+      cmdZ()
+      assert.equal(undo.mock.callCount(), 1)
+    })
+
+    for (const key of ['Meta', 'Control', 'Shift', 'Alt', 'CapsLock']) {
+      it(`修飾キーだけ（${key}）では外れず、続く Z で戻る`, async () => {
+        const undo = mock.fn()
+        const s = await mount()
+        await s.show('記録しました', undo)
+        press({ key })
+        cmdZ()
+        assert.equal(undo.mock.callCount(), 1)
+      })
+    }
+
+    it('知らせを出した操作の続きで届く、チェックの input では外れない', async () => {
+      const undo = mock.fn()
+      const s = await mount({ extra: h('input', { id: 'f', type: 'checkbox' }) })
+      const box = s.box.querySelector('[id="f"]')
+      box.type = 'checkbox'
+      await s.show('記録しました', undo)
+      fire('input', box)
+      cmdZ()
+      assert.equal(undo.mock.callCount(), 1)
+    })
+
+    it('テンキー（data-undo-block）が出ている間は、ボタンにフォーカスがあっても働かない', async () => {
+      const undo = mock.fn()
+      const s = await mount({ extra: h('section', { 'data-undo-block': '' }, h('button', { id: 'key5', type: 'button' }, '5')) })
+      await s.show('記録しました', undo)
+      s.box.querySelector('[id="key5"]').focus()
+      assert.equal(cmdZ().defaultPrevented, false)
+      assert.equal(undo.mock.callCount(), 0)
+      const page = readFileSync(new URL('../src/pages/DaycareVitalsMealsPage.tsx', import.meta.url), 'utf8')
+      assert.match(page, /aria-label="テンキー"[^>]*>\s*(?:\{\/\*[^\n]*\*\/\}\s*)?<div data-undo-block=""/)
+    })
+
+    it('小窓（CellPopover）が開いている間は働かない', async () => {
+      const undo = mock.fn()
+      const s = await mount({ extra: h('div', null, h(R.CellPopover, { label: '小窓', onClose() {} }, h('button', { type: 'button' }, '選ぶ'))) })
+      await s.show('記録しました', undo)
+      s.button('選ぶ').focus()
+      assert.equal(cmdZ().defaultPrevented, false)
+      assert.equal(undo.mock.callCount(), 0)
+      document.activeElement = document.body
+      await s.redraw(true, null)
+      cmdZ()
+      assert.equal(undo.mock.callCount(), 1)
+    })
+
+    it('聞き取り中の音声の文が欄に入ったら外れる（ボタンを押さずに文が変わる道）', async () => {
+      let rec = null
+      window.SpeechRecognition = class {
+        constructor() {
+          rec = this
+        }
+        start() {
+          this.onstart?.()
+        }
+        stop() {}
+        abort() {}
+      }
+      try {
+        const undo = mock.fn()
+        const got = []
+        const s = await mount({
+          extra: h(R.VoiceInputButton, { onText: (t) => got.push(t), targetLabel: '本文', loadSettings: async () => ({ enabled: true, terms: null }) }),
+        })
+        s.button('音声入力で本文に入れる').click()
+        await settle()
+        await s.show('記録しました', undo)
+        rec.onresult({ resultIndex: 0, results: [Object.assign([{ transcript: '話した文' }], { isFinal: true })] })
+        await settle()
+        assert.equal(got.length, 1)
+        cmdZ()
+        assert.equal(undo.mock.callCount(), 0)
+      } finally {
+        delete window.SpeechRecognition
+      }
+    })
+
+    it('受け手は、全部の知らせが対象から外れたら残らない', async () => {
+      const types = ['pointerdown', 'keydown', 'input', 'compositionstart']
+      const count = () => types.map((t) => document.listenerCount(t) + window.listenerCount(t))
+      const before = count()
+      assert.deepEqual(before, [0, 0, 0, 0]) // ここまでの試験の分も残っていない
+      const s = await mount()
+      await s.show('記録しました', () => {})
+      assert.notDeepEqual(count(), before)
+      fire('pointerdown', document.body)
+      assert.deepEqual(count(), before)
+      await s.show('もう1件', () => {})
+      s.unmount()
+      assert.deepEqual(count(), before)
     })
   })
 

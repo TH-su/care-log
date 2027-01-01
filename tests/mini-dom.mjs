@@ -132,6 +132,21 @@ class MiniElement extends MiniNode {
   focus() {
     this.ownerDocument.activeElement = this
   }
+  // 配置は持たない（吹き出しの位置決めが動けばよいので、大きさは全部 0）
+  getBoundingClientRect() {
+    return { left: 0, top: 0, right: 0, bottom: 0, width: 0, height: 0 }
+  }
+  get offsetWidth() {
+    return 0
+  }
+  get offsetHeight() {
+    return 0
+  }
+  scrollIntoView() {}
+  setSelectionRange(start, end) {
+    this.selectionStart = start
+    this.selectionEnd = end
+  }
   click() {
     this.dispatchEvent(miniEvent('click'))
   }
@@ -202,6 +217,10 @@ export function installMiniDom() {
     getSelection: () => null,
   })
   document.defaultView = window
+  globalThis.Node = MiniNode
+  globalThis.Element = MiniElement
+  globalThis.HTMLElement = MiniElement
+  globalThis.requestAnimationFrame = (fn) => setImmediate(fn)
   globalThis.window = window
   globalThis.document = document
   return document
