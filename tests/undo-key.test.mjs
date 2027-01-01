@@ -1,0 +1,358 @@
+// Command＋Z（Windows は Ctrl＋Z）で、出ている知らせの「元に戻す」を押せること（2027-01-01 本人指示）。
+// 実行: npm test
+// 本物の src/components/ui.tsx（useToast・useToastHost・ModalShell）を本物の React で描き、キーを押した結果だけを見る
+// （戻す関数が何回呼ばれたか・知らせが消えたか・ブラウザの文字の取り消しを止めていないか）。DOM は tests/mini-dom.mjs。
+// 個人情報は扱わない（文はすべて架空）。
+
+import { afterEach, beforeEach, describe, it, mock } from 'node:test'
+import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
+import { registerLoadFailure } from './ts-load.mjs'
+import { installMiniDom, miniEvent } from './mini-dom.mjs'
+
+// react-dom の本番の版を使う（開発の版は DOM をもっと広く使うため）。この試験のプロセスだけに効く
+process.env.NODE_ENV = 'production'
+const document = installMiniDom()
+
+let R = null
+let loadError = null
+try {
+  const { registerHooks } = await import('node:module')
+  const { default: ts } = await import('typescript')
+  registerHooks({
+    resolve(specifier, context, next) {
+      if (/^\.\.?\//.test(specifier) && !/\.\w+$/.test(specifier)) {
+        for (const ext of ['.ts', '.tsx']) {
+          try {
+            return next(specifier + ext, context)
+          } catch {
+            // 次の拡張子を試す
+          }
+        }
+      }
+      return next(specifier, context)
+    },
+    load(url, context, next) {
+      if (!url.endsWith('.tsx')) return next(url, context)
+      const source = ts.transpileModule(readFileSync(new URL(url), 'utf8'), {
+        compilerOptions: { module: 'ESNext', target: 'ES2022', jsx: 'react-jsx' },
+      }).outputText
+      return { format: 'module', source, shortCircuit: true }
+    },
+  })
+  const { default: React } = await import('react')
+  const { flushSync } = await import('react-dom')
+  const { createRoot } = await import('react-dom/client')
+  const ui = await import('../src/components/ui.tsx')
+  R = { h: React.createElement, React, flushSync, createRoot, ...ui }
+} catch (e) {
+  loadError = e
+}
+
+if (!R) registerLoadFailure('Command＋Z で「元に戻す」', loadError, 'この Node は型の除去か解決フックを持たない（古い Node）', { hooks: true })
+else {
+  const { h, flushSync, createRoot } = R
+  const roots = new Set()
+
+  /** 描き直しと effect が終わるまで待つ（時計は差し替えていても setImmediate は本物） */
+  const settle = async () => {
+    for (let i = 0; i < 5; i++) await new Promise((r) => setImmediate(r))
+  }
+
+  /** 画面を1つ描く。戻り値の show で知らせを出す。hook で useToast / useToastHost を選ぶ */
+  async function mount({ hook = R.useToast, extra = null, drawToast = true } = {}) {
+    const box = document.createElement('div')
+    document.body.appendChild(box)
+    const root = createRoot(box)
+    const api = { show: null }
+    function Screen({ draw, children }) {
+      const { toast, show } = hook()
+      api.show = show
+      return h('div', null, h('p', null, '本文'), children, draw ? toast : null)
+    }
+    const draw = (d, children) => flushSync(() => root.render(h(Screen, { draw: d }, children)))
+    draw(drawToast, extra)
+    const entry = {
+      unmount() {
+        if (!roots.delete(entry)) return
+        flushSync(() => root.unmount())
+        document.body.removeChild(box)
+      },
+    }
+    roots.add(entry)
+    await settle()
+    return {
+      box,
+      unmount: entry.unmount,
+      redraw: async (d, children = extra) => {
+        draw(d, children)
+        await settle()
+      },
+      show: async (msg, undo) => {
+        api.show(msg, undo)
+        await settle()
+      },
+      text: () => box.textContent,
+      button: (label) => box.querySelectorAll('button').find((b) => b.textContent === label || b.getAttribute('aria-label') === label) ?? null,
+    }
+  }
+
+  /** キーを押す（戻り値は押したイベント） */
+  function press(props = {}, target = document.activeElement) {
+    const ev = miniEvent('keydown', { key: 'z', metaKey: false, ctrlKey: false, shiftKey: false, altKey: false, isComposing: false, repeat: false, ...props })
+    target.dispatchEvent(ev)
+    return ev
+  }
+  const cmdZ = (target) => press({ metaKey: true }, target)
+
+  beforeEach(() => mock.timers.enable({ apis: ['setTimeout'] }))
+  afterEach(() => {
+    for (const r of [...roots]) r.unmount()
+    mock.timers.reset()
+    document.activeElement = document.body
+  })
+
+  for (const [name, hook] of [
+    ['useToast', R.useToast],
+    ['useToastHost', R.useToastHost],
+  ]) {
+    describe(`Command＋Z で「元に戻す」（${name}）`, () => {
+      for (const [label, props] of [
+        ['Command＋Z', { metaKey: true }],
+        ['Ctrl＋Z', { ctrlKey: true }],
+        ['CapsLock の大文字 Z', { metaKey: true, key: 'Z' }],
+      ]) {
+        it(`${label}: 戻す関数が1回だけ呼ばれ、知らせが消える`, async () => {
+          const undo = mock.fn()
+          const s = await mount({ hook })
+          await s.show('記録しました', undo)
+          assert.match(s.text(), /記録しました/)
+          const ev = press(props)
+          await settle()
+          assert.equal(undo.mock.callCount(), 1)
+          assert.equal(ev.defaultPrevented, true)
+          assert.doesNotMatch(s.text(), /記録しました/)
+          press(props)
+          assert.equal(undo.mock.callCount(), 1)
+        })
+      }
+
+      it('描き直しを待たずに続けて2回押しても1回だけ', async () => {
+        const undo = mock.fn()
+        const s = await mount({ hook })
+        await s.show('記録しました', undo)
+        cmdZ()
+        cmdZ()
+        await settle()
+        assert.equal(undo.mock.callCount(), 1)
+      })
+
+      it('ボタンは今までどおり1回で戻り、その後のキーは働かない', async () => {
+        const undo = mock.fn()
+        const s = await mount({ hook })
+        await s.show('記録しました', undo)
+        s.button('元に戻す').click()
+        await settle()
+        assert.equal(undo.mock.callCount(), 1)
+        assert.doesNotMatch(s.text(), /記録しました/)
+        assert.equal(cmdZ().defaultPrevented, false)
+        assert.equal(undo.mock.callCount(), 1)
+      })
+
+      it('8秒たって消えた後は働かない（消える直前までは出ている）', async () => {
+        const undo = mock.fn()
+        const s = await mount({ hook })
+        await s.show('記録しました', undo)
+        mock.timers.tick(7999)
+        await settle()
+        assert.match(s.text(), /記録しました/)
+        mock.timers.tick(1)
+        await settle()
+        assert.doesNotMatch(s.text(), /記録しました/)
+        assert.equal(cmdZ().defaultPrevented, false)
+        assert.equal(undo.mock.callCount(), 0)
+      })
+
+      it('✕で閉じた後・画面を離れた後は働かない', async () => {
+        const undo = mock.fn()
+        const s = await mount({ hook })
+        await s.show('記録しました', undo)
+        s.button('通知を閉じる').click()
+        await settle()
+        assert.equal(cmdZ().defaultPrevented, false)
+        await s.show('もう1件', undo)
+        s.unmount()
+        await settle()
+        assert.equal(cmdZ().defaultPrevented, false)
+        assert.equal(undo.mock.callCount(), 0)
+      })
+    })
+  }
+
+  describe('Command＋Z が働かない時', () => {
+    for (const [label, make] of [
+      ['INPUT', () => h('input', { id: 'f', type: 'text' })],
+      ['TEXTAREA', () => h('textarea', { id: 'f' })],
+      ['SELECT', () => h('select', { id: 'f' })],
+      ['contentEditable の中', () => h('div', { contentEditable: 'true', suppressContentEditableWarning: true }, h('b', { id: 'f' }, '文'))],
+    ]) {
+      it(`${label} で押した時は、ブラウザの文字の取り消しに任せる`, async () => {
+        const undo = mock.fn()
+        const s = await mount({ extra: make() })
+        await s.show('記録しました', undo)
+        const field = s.box.querySelector('[id="f"]')
+        // 押した場所が欄の時と、フォーカスだけが欄にある時の両方
+        assert.equal(cmdZ(field).defaultPrevented, false)
+        field.focus()
+        assert.equal(cmdZ(document.body).defaultPrevented, false)
+        await settle()
+        assert.equal(undo.mock.callCount(), 0)
+        assert.match(s.text(), /記録しました/)
+        // 欄の外へ出れば働く
+        document.activeElement = document.body
+        cmdZ()
+        assert.equal(undo.mock.callCount(), 1)
+      })
+    }
+
+    for (const [label, props] of [
+      ['Shift＋Command＋Z', { metaKey: true, shiftKey: true }],
+      ['Alt＋Command＋Z', { metaKey: true, altKey: true }],
+      ['変換中', { metaKey: true, isComposing: true }],
+      ['押しっぱなしの繰り返し', { metaKey: true, repeat: true }],
+      ['Z だけ', {}],
+      ['Command＋X', { metaKey: true, key: 'x' }],
+      ['ほかの部品が先に受けたキー', { metaKey: true, defaultPrevented: true }],
+      ['key の無いイベント', { metaKey: true, key: undefined }],
+    ]) {
+      it(label, async () => {
+        const undo = mock.fn()
+        const s = await mount()
+        await s.show('記録しました', undo)
+        const before = props.defaultPrevented ?? false
+        assert.equal(press(props).defaultPrevented, before)
+        await settle()
+        assert.equal(undo.mock.callCount(), 0)
+        assert.match(s.text(), /記録しました/)
+      })
+    }
+
+    it('窓（ModalShell）が開いている間。閉じれば働く', async () => {
+      const undo = mock.fn()
+      const modal = (open) => h(R.ModalShell, { open, label: '窓', onClose() {} }, h('p', null, '窓の中'))
+      const s = await mount({ extra: modal(true) })
+      await s.show('記録しました', undo)
+      assert.match(s.text(), /窓の中/)
+      assert.equal(cmdZ().defaultPrevented, false)
+      assert.equal(undo.mock.callCount(), 0)
+      await s.redraw(true, modal(false))
+      cmdZ()
+      assert.equal(undo.mock.callCount(), 1)
+    })
+
+    it('開いている dialog がある間。閉じた dialog は妨げない', async () => {
+      const undo = mock.fn()
+      const s = await mount({ extra: h('dialog', { open: true }) })
+      await s.show('記録しました', undo)
+      assert.equal(cmdZ().defaultPrevented, false)
+      assert.equal(undo.mock.callCount(), 0)
+      await s.redraw(true, h('dialog', { open: false }))
+      cmdZ()
+      assert.equal(undo.mock.callCount(), 1)
+    })
+
+    it('「元に戻す」の無い知らせだけの時', async () => {
+      const s = await mount()
+      await s.show('保存しました')
+      assert.equal(cmdZ().defaultPrevented, false)
+      await settle()
+      assert.match(s.text(), /保存しました/)
+    })
+
+    it('知らせを画面に描いていない時（見えない物は戻さない）。描けば働く', async () => {
+      const undo = mock.fn()
+      const s = await mount({ drawToast: false })
+      await s.show('記録しました', undo)
+      assert.equal(cmdZ().defaultPrevented, false)
+      assert.equal(undo.mock.callCount(), 0)
+      await s.redraw(true)
+      cmdZ()
+      assert.equal(undo.mock.callCount(), 1)
+    })
+  })
+
+  describe('知らせが2つ以上の時', () => {
+    it('後に出た1つだけを戻し、もう1回押すと残りの1つを戻す', async () => {
+      const first = mock.fn()
+      const second = mock.fn()
+      // 描いた順と出した順を逆にする（描いた順で選んでいないことを見る）
+      const b = await mount()
+      const a = await mount({ hook: R.useToastHost })
+      await a.show('先の知らせ', first)
+      await b.show('後の知らせ', second)
+      cmdZ()
+      await settle()
+      assert.deepEqual([first.mock.callCount(), second.mock.callCount()], [0, 1])
+      assert.match(a.text(), /先の知らせ/)
+      assert.doesNotMatch(b.text(), /後の知らせ/)
+      cmdZ()
+      await settle()
+      assert.deepEqual([first.mock.callCount(), second.mock.callCount()], [1, 1])
+      assert.equal(cmdZ().defaultPrevented, false)
+    })
+
+    it('後の画面を離れたら、残っている方を戻す', async () => {
+      const first = mock.fn()
+      const second = mock.fn()
+      const a = await mount()
+      const b = await mount()
+      await a.show('先の知らせ', first)
+      await b.show('後の知らせ', second)
+      b.unmount()
+      await settle()
+      cmdZ()
+      assert.deepEqual([first.mock.callCount(), second.mock.callCount()], [1, 0])
+    })
+
+    it('同じ画面で知らせが置き換わったら、新しい方だけを戻す', async () => {
+      const old = mock.fn()
+      const next = mock.fn()
+      const s = await mount()
+      await s.show('前の知らせ', old)
+      await s.show('新しい知らせ', next)
+      cmdZ()
+      await settle()
+      cmdZ()
+      assert.deepEqual([old.mock.callCount(), next.mock.callCount()], [0, 1])
+      // 「元に戻す」の無い知らせに置き換わった時は、前の分も戻さない
+      await s.show('前の知らせ', old)
+      await s.show('保存しました')
+      assert.equal(cmdZ().defaultPrevented, false)
+      assert.equal(old.mock.callCount(), 0)
+    })
+
+    it('キーの受け手は document に1つだけで、全部の画面を離れたら残らない', async () => {
+      const base = document.listenerCount('keydown')
+      const a = await mount()
+      const b = await mount({ hook: R.useToastHost })
+      await a.show('先の知らせ', () => {})
+      await b.show('後の知らせ', () => {})
+      assert.equal(document.listenerCount('keydown'), base + 1)
+      a.unmount()
+      b.unmount()
+      await settle()
+      assert.equal(document.listenerCount('keydown'), base)
+      assert.equal(base, 0)
+    })
+  })
+
+  it('戻す関数がすぐ次の知らせを出しても、その知らせは残る（ボタンと同じ）', async () => {
+    const s = await mount()
+    let show = null
+    await s.show('記録しました', () => show('元に戻しました'))
+    show = s.show
+    cmdZ()
+    await settle()
+    assert.match(s.text(), /元に戻しました/)
+  })
+}

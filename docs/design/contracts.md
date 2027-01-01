@@ -505,7 +505,7 @@ LoadingBlock({ label? })
 ErrorBlock({ message, onRetry? })
 EmptyBlock({ message, actionLabel?, onAction? })
 ConfirmDialog({ open, title, body?, confirmLabel?, danger?, onConfirm, onCancel })
-useToast(): { toast: ReactNode; show(msg: string, undo?: () => void): void }   // Undo は8秒
+useToast(): { toast: ReactNode; show(msg: string, undo?: () => void): void }   // Undo は8秒。出ている間は Command＋Z（Ctrl＋Z）でも押せる（src/lib/undoKey.ts）
 SegmentPicker({ options: { value: string; label: string }[], value, onChange, ariaLabel? })
 StaffPickerModal({ open, staff: Staff[], onPick(id: number), onClose?, title? })   // かな絞込付き・行高44px
 ResidentPickerModal({ open, residents: Resident[], onPick(id: number | null), onClose, allowAll? })  // allowAll=「スタッフへ（全体）」= null

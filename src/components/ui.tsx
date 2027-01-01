@@ -8,10 +8,11 @@
 // - console 出力を持たない
 
 import { normalizeReporterName, REPORTER_NAME_MAX } from '../lib/reporterName'
-import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type { CSSProperties, ReactNode, RefObject } from 'react'
 import { hasNoteAlias, LEVEL_MARK, noteDisplayName } from '../lib/types'
 import type { Level, Resident, Staff } from '../lib/types'
+import { registerUndoTarget } from '../lib/undoKey'
 
 // ══════════════════════════════════════════════════════════════
 // Chip
@@ -469,6 +470,7 @@ interface ToastState {
 export function useToast(): { toast: ReactNode; show: (msg: string, undo?: () => void) => void } {
   const [state, setState] = useState<ToastState | null>(null)
   const timerRef = useRef<number | null>(null)
+  const undoButtonRef = useRef<HTMLButtonElement | null>(null)
 
   const clearTimer = useCallback(() => {
     if (timerRef.current !== null) {
@@ -496,6 +498,26 @@ export function useToast(): { toast: ReactNode; show: (msg: string, undo?: () =>
     [clearTimer],
   )
 
+  /** 「元に戻す」を押す（ボタンと Command＋Z で同じ道） */
+  const pressUndo = useCallback(
+    (fn: () => void) => {
+      hide()
+      fn()
+    },
+    [hide],
+  )
+
+  // 出ている間だけ Command＋Z（Ctrl＋Z）で押せるようにする（lib/undoKey.ts）。消えた・置き換わった・画面を離れた時は
+  // 描き直しと同時に外す（useEffect だと、消えてから外れるまでに間が空く）
+  const undo = state?.undo
+  useLayoutEffect(() => {
+    if (!undo) return
+    return registerUndoTarget({
+      press: () => pressUndo(undo),
+      isShown: () => undoButtonRef.current?.isConnected === true,
+    })
+  }, [state, undo, pressUndo])
+
   const toast = useMemo(
     () => (
       // ライブリージョンは常設し、中身だけ差し替える（読み上げの取りこぼし防止）。
@@ -520,14 +542,11 @@ export function useToast(): { toast: ReactNode; show: (msg: string, undo?: () =>
               {/* 本文は最低でも約10文字分（入りきらなければ1行いっぱい）の幅を持つ。狭い画面・大きい文字では
                   ボタンが次の行へ回り、本文が1文字ずつ縦に並ばない。広い画面では従来どおり1行に並ぶ */}
               <span className="min-w-[min(10em,100%)] flex-1 text-base text-ink">{state.msg}</span>
-              {state.undo ? (
+              {undo ? (
                 <button
                   type="button"
-                  onClick={() => {
-                    const fn = state.undo
-                    hide()
-                    fn?.()
-                  }}
+                  ref={undoButtonRef}
+                  onClick={() => pressUndo(undo)}
                   className="min-h-tap shrink-0 rounded border border-primary px-3 text-base font-bold text-primary"
                 >
                   元に戻す
@@ -546,7 +565,7 @@ export function useToast(): { toast: ReactNode; show: (msg: string, undo?: () =>
         </div>
       </div>
     ),
-    [state, hide],
+    [state, undo, hide, pressUndo],
   )
 
   return { toast, show }

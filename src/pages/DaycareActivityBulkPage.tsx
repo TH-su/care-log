@@ -1005,7 +1005,7 @@ export function DaycareActivityBulkPage({ staff = undefined, actorId = null }: D
           {readable && targets.length > 0 ? <DaycareUnfilledCount counts={unfilled} /> : null}
         </div>
         <p className="text-sm leading-snug text-ink2">
-          枠を押すたびに「参加 → 一部 → 見学 → 不参加 → 消す」と変わります（消した時は画面の下に出る〔元に戻す〕で戻せます）。列の見出しを押すと、記録の無い方にまとめて「参加」で入れます（休みの方は表に出ません・もう記録がある方は変えません）。間違えて入れた時は、同じ見出しから〔空に戻す〕でまとめて空にできます。到着を押す前でも入れられます。
+          枠を押すたびに「参加 → 一部 → 見学 → 不参加 → 消す」と変わります（消した時は画面の下に出る〔元に戻す〕で戻せます）。〔元に戻す〕は、Mac は Command＋Z、Windows は Ctrl＋Z でも同じです（入力欄の中では文字の取り消しになります）。列の見出しを押すと、記録の無い方にまとめて「参加」で入れます（休みの方は表に出ません・もう記録がある方は変えません）。間違えて入れた時は、同じ見出しから〔空に戻す〕でまとめて空にできます。到着を押す前でも入れられます。
         </p>
         {data.activities === null && !missing ? (
           <div role="alert" className="space-y-2 rounded border border-danger bg-danger-bg p-2 text-base text-ink">
