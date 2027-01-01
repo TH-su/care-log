@@ -45,6 +45,8 @@ import {
 } from '../lib/daycareActivity'
 import type { ActivityParticipation, DaycareActivity } from '../lib/daycareActivity'
 import { ConfirmDialog } from './ui'
+import { undoActionSeq } from '../lib/undoKey'
+import type { ShowToast } from '../lib/undoKey'
 
 const MSG_NO_RECORDER = '記録者が選ばれていません。上の「記録者」で選んでから入れてください。'
 const MSG_QUEUED = '電波が届かないため、この端末に保存しました（電波が戻ると自動で送信します）。'
@@ -66,7 +68,7 @@ interface Props {
   today: string
   actorId: number | null
   /** 画面のトースト（〔元に戻す〕つき） */
-  show: (msg: string, undo?: () => void) => void
+  show: ShowToast
   /** 画面の〔最新に更新〕の回数（変わったら活動も読み直す） */
   refreshKey?: number
   /** 各行の下に置く物（段階2c の〔申し送りにする〕。この部品は申し送りへ書かない） */
@@ -252,6 +254,7 @@ export function DaycareActivitySection({ residentId, residentName, day, actorId,
 
   /** 1項目を足す（送り先は押した時の人・日に固定）。戻り値は成功したか（前回コピーで続けるかの判断に使う） */
   const add = async (rawLabel: string, participation: ActivityParticipation = 'full', quietUndo = false): Promise<boolean> => {
+    const since = undoActionSeq() // 応答を待つ間に別の操作をしたら、知らせを Command＋Z の対象にしない（lib/undoKey.ts）
     const rid = residentId
     const d = day
     const key = `${rid}:${d}`
@@ -294,7 +297,7 @@ export function DaycareActivitySection({ residentId, residentName, day, actorId,
       }
       setMsg((m) => (m !== null && m.key === key ? null : m))
       if (!quietUndo && here.current.residentId === rid && here.current.day === d) {
-        show(`${residentName}さんの活動「${label}」を記録しました`, () => void remove(row, true))
+        show(`${residentName}さんの活動「${label}」を記録しました`, () => void remove(row, true), { since })
       }
       return true
     } catch (e) {

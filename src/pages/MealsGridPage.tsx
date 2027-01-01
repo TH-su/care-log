@@ -95,6 +95,7 @@ import { fetchMealsSheet, fetchResidentTargets, loadVitalThresholds } from '../l
 import { MEAL_CHART_SLOTS } from '../lib/chart'
 import { fluidProgress, mealLowLabel, mealLowStreaks, mealShade } from '../lib/vitalAlerts'
 import type { ResidentTargets } from '../lib/vitalAlerts'
+import { undoActionSeq } from '../lib/undoKey'
 
 // ── 定数 ─────────────────────────────────────────────────────
 
@@ -1547,7 +1548,7 @@ export function MealsGridPage({
    * 成功したら送って成功した欄だけを消す（保存中に押した別の欄を落とさない＝再審 A）
    */
   const runSave = useCallback(
-    async (residentId: number, slotAt: MealSlot, isUndo: boolean) => {
+    async (residentId: number, slotAt: MealSlot, isUndo: boolean, since: number) => {
       const key = mealKey(residentId, slotAt)
       const phase = phasesRef.current[key]
       if (holdsNormalSave(phase)) {
@@ -1645,7 +1646,7 @@ export function MealsGridPage({
           // （他の端末の値を黙って上書きしない＝指摘 M2）
           showRef.current(overwriteText(before, send), () => {
             saveMealRef.current(residentId, before, slotAt, true, afterSave)
-          })
+          }, { since })
         }
       } catch (e) {
         if (!aliveRef.current) return
@@ -1658,10 +1659,12 @@ export function MealsGridPage({
   /** 1行の保存を行ごとの順番待ちに積む（構造規約 R-F。積んだ時点の値は持ち越さない） */
   const enqueueSave = useCallback(
     (residentId: number, slotAt: MealSlot, isUndo = false) => {
+      // 順番待ち・応答待ちの間に別の操作をしたら、知らせを Command＋Z の対象にしない（lib/undoKey.ts）
+      const since = undoActionSeq()
       const key = mealKey(residentId, slotAt)
       const p = phasesRef.current[key]
       if (p !== 'conflict' && p !== 'queued') setPhase(key, 'saving')
-      enqueue(key, () => runSave(residentId, slotAt, isUndo))
+      enqueue(key, () => runSave(residentId, slotAt, isUndo, since))
     },
     [enqueue, runSave, setPhase],
   )

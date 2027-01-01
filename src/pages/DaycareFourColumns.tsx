@@ -58,6 +58,7 @@ import { noteTimeFor } from '../lib/nextMorning'
 import { plainText } from '../lib/richText'
 import { fmtTimeHM } from '../lib/format'
 import type { Note, Resident, Staff } from '../lib/types'
+import type { ShowToast } from '../lib/undoKey'
 
 // 機能訓練の小さな窓（2026-12-26 本人の指示「機能訓練もこの表の中で入力できるようにして」）。保存の処理はこの表に写さず、
 // 機能訓練の画面の「1人分だけの窓の形」（embed）をそのまま使う。欄を押した時に初めて読み込む（表の表示を遅くしない）
@@ -101,7 +102,7 @@ export interface DaycareFourInput {
   dayNotes: DaycareDayNoteRow[] | null
   reloadNotes: () => void
   /** 画面の知らせ */
-  show: (msg: string, undo?: () => void) => void
+  show: ShowToast
   /** 排泄ケアアプリへ移る直前に受け渡しのキーを書く（画面の一覧から） */
   handoff: () => void
 }

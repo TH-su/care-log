@@ -118,6 +118,7 @@ import {
 import type { Edits } from '../lib/rowSync'
 import { registerUnsaved } from '../lib/leaveGuard'
 import type { MealField } from '../lib/conflict'
+import { undoActionSeq } from '../lib/undoKey'
 
 // ── 定数 ─────────────────────────────────────────────────────
 
@@ -2135,7 +2136,7 @@ export function MealsSheetPage({
    * isUndo は Undo トーストから呼ばれた保存（結果の知らせ方だけが違う）
    */
   const runSave = useCallback(
-    async (t: SaveTarget, isUndo: boolean) => {
+    async (t: SaveTarget, isUndo: boolean, since: number) => {
       const key = mealKey(t.residentId, t.day, t.slot)
       const phase = phasesRef.current[key]
       // 競合中は、くらべて選ぶで選ぶまで送らない（5画面共通の規約）
@@ -2240,7 +2241,7 @@ export function MealsSheetPage({
           // （他の端末の値を黙って上書きしない＝指摘 M2）
           showRef.current(overwriteText(before, send), () => {
             saveMealRef.current(t, before, true, afterSave)
-          })
+          }, { since })
         }
       } catch (e) {
         if (!aliveRef.current) return
@@ -2255,10 +2256,12 @@ export function MealsSheetPage({
   /** 1食の保存を行ごとの順番待ちに積む（構造規約 R-F。積んだ時点の値は持ち越さない） */
   const enqueueSave = useCallback(
     (t: SaveTarget, isUndo = false) => {
+      // 順番待ち・応答待ちの間に別の操作をしたら、知らせを Command＋Z の対象にしない（lib/undoKey.ts）
+      const since = undoActionSeq()
       const key = mealKey(t.residentId, t.day, t.slot)
       const p = phasesRef.current[key]
       if (p !== 'conflict' && p !== 'queued') setPhase(key, 'saving')
-      enqueue(key, () => runSave(t, isUndo))
+      enqueue(key, () => runSave(t, isUndo, since))
     },
     [enqueue, runSave, setPhase],
   )

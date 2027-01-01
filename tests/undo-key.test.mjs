@@ -46,7 +46,8 @@ try {
   const ui = await import('../src/components/ui.tsx')
   const { CellPopover } = await import('../src/components/CellPopover.tsx')
   const { VoiceInputButton } = await import('../src/components/VoiceInputButton.tsx')
-  R = { CellPopover, VoiceInputButton, h: React.createElement, React, flushSync, createRoot, ...ui }
+  const undoKey = await import('../src/lib/undoKey.ts')
+  R = { CellPopover, VoiceInputButton, seq: () => undoKey.undoActionSeq(), h: React.createElement, React, flushSync, createRoot, ...ui }
 } catch (e) {
   loadError = e
 }
@@ -90,8 +91,8 @@ else {
         draw(d, children)
         await settle()
       },
-      show: async (msg, undo) => {
-        api.show(msg, undo)
+      show: async (msg, undo, opts) => {
+        api.show(msg, undo, opts)
         await settle()
       },
       text: () => box.textContent,
@@ -475,19 +476,118 @@ else {
       }
     })
 
-    it('受け手は、全部の知らせが対象から外れたら残らない', async () => {
-      const types = ['pointerdown', 'keydown', 'input', 'compositionstart']
-      const count = () => types.map((t) => document.listenerCount(t) + window.listenerCount(t))
-      const before = count()
-      assert.deepEqual(before, [0, 0, 0, 0]) // ここまでの試験の分も残っていない
+    it('戻すキーの受け手は、全部の知らせが対象から外れたら残らない。操作を数える受け手は window に1組だけで、増えも減りもしない', async () => {
+      const types = ['pointerdown', 'keydown', 'input', 'compositionstart', 'click']
+      const watching = () => types.map((t) => window.listenerCount(t))
+      const undoKeys = () => document.listenerCount('keydown')
+      assert.deepEqual([undoKeys(), ...watching()], [0, 1, 1, 1, 1, 1]) // ここまでの試験の分も残っていない
       const s = await mount()
       await s.show('記録しました', () => {})
-      assert.notDeepEqual(count(), before)
+      assert.deepEqual([undoKeys(), ...watching()], [1, 1, 1, 1, 1, 1])
       fire('pointerdown', document.body)
-      assert.deepEqual(count(), before)
+      assert.deepEqual([undoKeys(), ...watching()], [0, 1, 1, 1, 1, 1])
       await s.show('もう1件', () => {})
       s.unmount()
-      assert.deepEqual(count(), before)
+      assert.deepEqual([undoKeys(), ...watching()], [0, 1, 1, 1, 1, 1])
+    })
+
+    it('読み上げソフトなどの click だけの操作でも外れる', async () => {
+      const undo = mock.fn()
+      const s = await mount({ extra: h('button', { id: 'other', type: 'button' }, '別') })
+      await s.show('記録しました', undo)
+      s.box.querySelector('[id="other"]').click()
+      assert.equal(cmdZ().defaultPrevented, false)
+      assert.equal(undo.mock.callCount(), 0)
+    })
+  })
+
+  describe('応答が遅れて、次の操作の後に出た知らせ（since・2回目の反証レビュー 2027-01-01）', () => {
+    const down = (el) => el.dispatchEvent(miniEvent('pointerdown'))
+    const tap = (el) => {
+      down(el)
+      el.dispatchEvent(miniEvent('click', { detail: 1 }))
+    }
+    /** A を押すと番号を取り、answer() で知らせが出る画面 */
+    async function screen() {
+      const undo = mock.fn()
+      let since = null
+      const a = h('button', { id: 'a', type: 'button', onClick: () => (since = R.seq()) }, 'A')
+      const s = await mount({ extra: h('div', null, a, h('button', { id: 'b', type: 'button' }, 'B'), h('input', { id: 'f', type: 'text' })) })
+      const el = (id) => s.box.querySelector(`[id="${id}"]`)
+      return { s, undo, el, answer: () => s.show('Aを記録しました', undo, { since }) }
+    }
+
+    for (const [label, other] of [
+      ['B を押した', ({ el }) => tap(el('b'))],
+      ['B を click だけで押した', ({ el }) => el('b').click()],
+      ['別のキーを打った', () => press({ key: '5' })],
+      ['欄に文字が入った', ({ el }) => el('f').dispatchEvent(miniEvent('input'))],
+      ['変換を始めた', ({ el }) => el('f').dispatchEvent(miniEvent('compositionstart'))],
+    ]) {
+      it(`A を押す → ${label} → A の知らせが出る: キーでは戻らず、ボタンは効く`, async () => {
+        const x = await screen()
+        tap(x.el('a'))
+        other(x)
+        await x.answer()
+        assert.match(x.s.text(), /Aを記録しました/)
+        assert.equal(cmdZ().defaultPrevented, false)
+        assert.equal(x.undo.mock.callCount(), 0)
+        x.s.button('元に戻す').click()
+        await settle()
+        assert.equal(x.undo.mock.callCount(), 1)
+      })
+    }
+
+    for (const [label, act] of [
+      ['押す', (x) => tap(x.el('a'))],
+      ['click だけ', (x) => x.el('a').click()],
+    ]) {
+      it(`A を${label} → すぐ応答: 今までどおりキーで戻る`, async () => {
+        const x = await screen()
+        act(x)
+        press({ key: 'Meta' }) // 修飾キーの先押しは別の操作に数えない
+        await x.answer()
+        cmdZ()
+        assert.equal(x.undo.mock.callCount(), 1)
+      })
+    }
+
+    for (const [label, id, calls] of [
+      ['何も無い所を押して確定した（続く click も同じ1回）: キーで戻る', 'blank', 1],
+      ['別のボタンを押して確定した（そのボタンの操作が続く）: キーでは戻らない', 'b', 0],
+    ]) {
+      it(`欄の外の押し始めで保存が走る画面で、${label}`, async () => {
+        const undo = mock.fn()
+        let since = null
+        // 欄の確定（blur）は、次に押した所の押し始めの直後に起きる
+        const s = await mount({ extra: h('div', { role: 'region', tabIndex: -1, onPointerDown: () => (since = R.seq()) }, h('span', { id: 'blank' }, '空き'), h('button', { id: 'b', type: 'button' }, h('span', { id: 'b-in' }, 'B'))) })
+        tap(s.box.querySelector(`[id="${id === 'b' ? 'b-in' : id}"]`))
+        await s.show('Aを記録しました', undo, { since })
+        cmdZ()
+        assert.equal(undo.mock.callCount(), calls)
+      })
+    }
+
+    it('前の知らせを Command＋Z で戻しても、応答を待っている次の知らせは外れない', async () => {
+      const x = await screen()
+      const first = mock.fn()
+      const other = await mount()
+      tap(x.el('a'))
+      await other.show('先の知らせ', first)
+      cmdZ()
+      assert.equal(first.mock.callCount(), 1)
+      await x.answer()
+      cmdZ()
+      assert.equal(x.undo.mock.callCount(), 1)
+    })
+
+    it('since を渡さない呼び出しは、今までどおり出た時から対象になる', async () => {
+      const undo = mock.fn()
+      const s = await mount({ extra: h('button', { id: 'b', type: 'button' }, 'B') })
+      tap(s.box.querySelector('[id="b"]'))
+      await s.show('記録しました', undo)
+      cmdZ()
+      assert.equal(undo.mock.callCount(), 1)
     })
   })
 

@@ -41,6 +41,14 @@ class MiniNode extends MiniEventTarget {
   get lastChild() {
     return this.childNodes.at(-1) ?? null
   }
+  get nextElementSibling() {
+    let n = this.nextSibling
+    while (n && n.nodeType !== 1) n = n.nextSibling
+    return n
+  }
+  get childElementCount() {
+    return this.childNodes.filter((c) => c.nodeType === 1).length
+  }
   get nextSibling() {
     const s = this.parentNode?.childNodes
     return s ? (s[s.indexOf(this) + 1] ?? null) : null
@@ -108,7 +116,7 @@ class MiniElement extends MiniNode {
     this.tagName = this.nodeName
     this.namespaceURI = 'http://www.w3.org/1999/xhtml'
     this.attrs = new Map()
-    this.style = { setProperty() {} }
+    this.style = { setProperty() {}, removeProperty() {}, getPropertyValue: () => '' }
   }
   setAttribute(k, v) {
     this.attrs.set(k.toLowerCase(), String(v))
@@ -150,6 +158,10 @@ class MiniElement extends MiniNode {
   click() {
     this.dispatchEvent(miniEvent('click'))
   }
+  closest(sel) {
+    for (let n = this; n && n.nodeType === 1; n = n.parentNode) if (matches(n, sel)) return n
+    return null
+  }
   querySelectorAll(sel) {
     return this.childNodes.flatMap((c) => (c.nodeType === 1 ? [...(matches(c, sel) ? [c] : []), ...c.querySelectorAll(sel)] : []))
   }
@@ -179,6 +191,9 @@ class MiniDocument extends MiniNode {
   }
   querySelector(sel) {
     return this.documentElement.querySelector(sel)
+  }
+  querySelectorAll(sel) {
+    return this.documentElement.querySelectorAll(sel)
   }
 }
 
@@ -215,6 +230,9 @@ export function installMiniDom() {
     setTimeout: (...a) => globalThis.setTimeout(...a),
     clearTimeout: (id) => globalThis.clearTimeout(id),
     getSelection: () => null,
+    getComputedStyle: () => ({}),
+    requestAnimationFrame: (fn) => setImmediate(fn),
+    cancelAnimationFrame: (id) => clearImmediate(id),
   })
   document.defaultView = window
   globalThis.Node = MiniNode

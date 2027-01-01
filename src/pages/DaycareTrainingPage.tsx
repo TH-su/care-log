@@ -118,6 +118,7 @@ import type { DaycareAttendance, DaycareDay, DaycarePlanRow, DaycarePlanSource, 
 import { useTableFit } from '../lib/useTableFit'
 import { DaycareNav } from './DaycarePage'
 import { registerUnsaved } from '../lib/leaveGuard'
+import { showSince } from '../lib/undoKey'
 
 const ERR_LOAD = 'デイの記録を読み込めませんでした。通信状態を確認して、再試行してください。'
 const MSG_NO_RECORDER = '記録者が選ばれていません。上の「記録者」で選んでから入れてください。'
@@ -696,6 +697,9 @@ export function DaycareTrainingPage({ staff = undefined, actorId = null, embed =
 
   /** 新しい記録を送る。小窓を閉じてよい（保存した・送信待ち）時は true。先の記録があった時は、その記録の小窓に替えるので false */
   const saveNew = async (rid: number, d: string, input: TrainingInput, quick: boolean): Promise<boolean> => {
+    // 応答を待つ間に別の操作をしたら、知らせを Command＋Z の対象にしない（lib/undoKey.ts）。小さな窓の形は、保存が済むまで窓を閉じず
+    // ほかを押せないので、呼び出し元の知らせへそのまま出す
+    const show = embed?.show ?? showSince(showHere)
     if (Object.keys(trainingInputErrors(input)).length > 0) return false
     setBusy(true)
     try {

@@ -88,7 +88,7 @@ else {
   let root = null
 
   /** 画面を開き、書きかけ（夜勤・全体あて・記入者なし）を登録して「登録しました」を出す */
-  async function openAndSubmit() {
+  async function openAndSubmit(submit = (form) => form.dispatchEvent(miniEvent('submit'))) {
     calls.insert.length = 0
     calls.remove.length = 0
     store.clear()
@@ -101,7 +101,7 @@ else {
     // 「書きかけを復元しました」の窓を閉じて続ける
     tap(box.querySelectorAll('button').find((b) => b.textContent === 'キャンセル'))
     await settle()
-    box.querySelector('form').dispatchEvent(miniEvent('submit'))
+    submit(box.querySelector('form'))
     await settle()
     assert.equal(calls.insert.length, 1, '登録が1回送られる')
     assert.match(box.textContent, /登録しました/)
@@ -124,6 +124,19 @@ else {
   describe('申し送りの登録の後の Command＋Z', () => {
     it('登録の直後なら、取り消して入力をフォームに戻す', async () => {
       const box = await openAndSubmit()
+      cmdZ()
+      await settle()
+      assert.deepEqual(calls.remove, [901])
+      assert.equal(body(box), '登録する架空の文')
+    })
+
+    it('登録のボタンを click だけで押しても（読み上げソフトなど）、その click で外れず、直後なら取り消せる', async () => {
+      const box = await openAndSubmit((form) => {
+        const b = form.querySelectorAll('button').find((x) => x.textContent === '登録する')
+        // ブラウザと同じく、送信のボタンの click の後に submit が起きる
+        b.click()
+        form.dispatchEvent(miniEvent('submit'))
+      })
       cmdZ()
       await settle()
       assert.deepEqual(calls.remove, [901])

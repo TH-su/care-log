@@ -12,7 +12,8 @@ import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useSta
 import type { CSSProperties, ReactNode, RefObject } from 'react'
 import { hasNoteAlias, LEVEL_MARK, noteDisplayName } from '../lib/types'
 import type { Level, Resident, Staff } from '../lib/types'
-import { registerUndoTarget } from '../lib/undoKey'
+import { registerUndoTarget, undoActionSeq } from '../lib/undoKey'
+import type { ShowToast, ToastOptions } from '../lib/undoKey'
 
 // ══════════════════════════════════════════════════════════════
 // Chip
@@ -462,12 +463,12 @@ const TOAST_UNDO_MS = 8000
 /** Undo 無しトーストの表示時間（仮定値。契約に定めが無いため 4 秒） */
 const TOAST_PLAIN_MS = 4000
 
-interface ToastState {
+interface ToastState extends ToastOptions {
   msg: string
   undo?: () => void
 }
 
-export function useToast(): { toast: ReactNode; show: (msg: string, undo?: () => void) => void } {
+export function useToast(): { toast: ReactNode; show: ShowToast } {
   const [state, setState] = useState<ToastState | null>(null)
   const timerRef = useRef<number | null>(null)
   const undoButtonRef = useRef<HTMLButtonElement | null>(null)
@@ -488,9 +489,9 @@ export function useToast(): { toast: ReactNode; show: (msg: string, undo?: () =>
   }, [clearTimer])
 
   const show = useCallback(
-    (msg: string, undo?: () => void) => {
+    (msg: string, undo?: () => void, opts?: ToastOptions) => {
       clearTimer()
-      setState({ msg, undo })
+      setState({ msg, undo, since: opts?.since })
       timerRef.current = window.setTimeout(
         () => setState(null),
         undo ? TOAST_UNDO_MS : TOAST_PLAIN_MS,
@@ -513,6 +514,8 @@ export function useToast(): { toast: ReactNode; show: (msg: string, undo?: () =>
   const undo = state?.undo
   useLayoutEffect(() => {
     if (!undo) return
+    // 保存の応答を待つ間に別の操作があった: 知らせとボタンは出すが、キーでは戻さない（直前の操作ではないため）
+    if (state.since !== undefined && undoActionSeq() > state.since) return
     return registerUndoTarget({
       press: () => pressUndo(undo),
       isShown: () => undoButtonRef.current?.isConnected === true,
