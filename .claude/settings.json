@@ -105,6 +105,8 @@
     "pdf-viewer@synced": false,
     "pdf-viewer@inline": false,
     "cowork-plugin-management@synced": false,
-    "cowork-plugin-management@inline": false
+    "cowork-plugin-management@inline": false,
+    "keiei-ai-team@synced": false,
+    "keiei-ai-team@inline": false
   }
 }
