@@ -12,7 +12,9 @@
       "ShowOnboardingRolePicker",
       "SearchPlugins",
       "SuggestPluginInstall",
-      "SuggestSkills"
+      "SuggestSkills",
+      "mcp__claude-artifacts",
+      "mcp__Claude_Docs"
     ]
   },
   "skillOverrides": {
